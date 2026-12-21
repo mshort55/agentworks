@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from tools.build import BUILD
+from tools.fleet import WORKER_SKILLS
 
 COMMAND = Path("cli/bin/agentworks")
 
@@ -34,6 +35,10 @@ def inputs(verified):
     trees = {"plugin": inventory(BUILD / "plugin")}
     if verified is not None:
         trees["cli"] = inventory(BUILD / "cli")
+        for name, digest in verified.manifest["files"].items():
+            scopes = ("plugin", "cli") if Path(name).parts[1] in WORKER_SKILLS else ("plugin",)
+            if any(trees[scope].get(name, [None])[0] != digest for scope in scopes):
+                raise ValueError("The staged files differ from the verified private inputs.")
     return {
         "files": trees,
         "fleet": verified.manifest if verified else None,

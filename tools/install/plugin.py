@@ -101,13 +101,18 @@ def settings(home, old="", new=""):
     if config.is_symlink():
         raise ValueError("Refusing to replace a linked Codex configuration.")
     before = config.read_bytes() if config.exists() else b""
-    if old and before.count(old.encode()) != 1:
+    if old and (
+        not old.startswith("\n# Managed by agentworks\n")
+        or not old.endswith("\n# End agentworks\n")
+        or set(_config(old.encode())) != {"marketplaces", "plugins"}
+        or before.count(old.encode()) != 1
+    ):
         raise ValueError("The managed Codex registration changed. Reconcile it before continuing.")
     rest = before.replace(old.encode(), b"", 1) if old else before
     other = _config(rest)
     if NAME in other.get("marketplaces", {}) or SELECTOR in other.get("plugins", {}):
         raise ValueError("An existing agentworks registration is outside this installation.")
-    after = rest + new.encode()
+    after = before if old == new else rest + new.encode()
     parsed = _config(after)
     if new and parsed.get("plugins", {}).get(SELECTOR, {}).get("enabled") is not True:
         raise ValueError("Codex configuration does not enable agentworks.")
