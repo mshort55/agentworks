@@ -1,6 +1,6 @@
 # Modified for agentworks distribution. See NOTICE.
-ARG SPECFLOW_BASE
-FROM ${SPECFLOW_BASE} AS base
+ARG AGENTWORKS_BASE
+FROM ${AGENTWORKS_BASE} AS base
 
 # The base digest fixes Git, gh 2.100.0, Python 3.12 and Node 24.21.0.
 FROM base AS jira
@@ -49,8 +49,8 @@ wire_api = "responses"
 supports_websockets = false
 TOML
 
-ARG SPECFLOW_BUILD
-RUN test "${#SPECFLOW_BUILD}" = 64 && echo "$SPECFLOW_BUILD" > /etc/specflow-build
+ARG AGENTWORKS_BUILD
+RUN test "${#AGENTWORKS_BUILD}" = 64 && echo "$AGENTWORKS_BUILD" > /etc/agentworks-build
 
 USER sandbox
 RUN set -eu; \

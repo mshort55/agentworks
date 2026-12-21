@@ -1,0 +1,5 @@
+interface:
+  display_name: "agentworks Guided"
+  short_description: "Deliver approved work in this session"
+policy:
+  allow_implicit_invocation: false

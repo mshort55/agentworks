@@ -1,0 +1,62 @@
+# Modified for agentworks distribution. See NOTICE.
+name: agentworks validation recovery
+on:
+  workflow_run:
+    workflows: [agentworks, agentworks PR watches]
+    types: [completed]
+permissions: {}
+jobs:
+  recover:
+    if: >-
+      (github.event.workflow_run.event == 'push' ||
+       (github.event.workflow_run.conclusion == 'cancelled' &&
+        (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))) &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.actor.login == github.repository_owner &&
+      github.event.workflow_run.triggering_actor.login == github.repository_owner &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    environment: agentworks-worker
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Check the pinned bootstrap before exposing credentials
+        run: echo "BOOTSTRAP_SHA256  bootstrap.py" | sha256sum --check --strict -
+      - run: python3 -I -B -S bootstrap.py
+        env:
+          AGENTWORKS_CLI_IMAGE_DIGEST: ${{ vars.AGENTWORKS_CLI_IMAGE_DIGEST }}
+          AGENTWORKS_RELEASE_SHA256: ${{ vars.AGENTWORKS_RELEASE_SHA256 }}
+          AGENTWORKS_WORKER_CLIENT_SECRET: ${{ secrets.AGENTWORKS_WORKER_CLIENT_SECRET }}
+          AGENTWORKS_CLI_SHA256: ${{ vars.AGENTWORKS_CLI_SHA256 }}
+          AGENTWORKS_AUDIT_TOKEN: ${{ secrets.AGENTWORKS_AUDIT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+  record-interruption:
+    environment: agentworks-worker
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+    needs: recover
+    if: >-
+      always() && needs.recover.result == 'failure' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Check the pinned bootstrap before exposing credentials
+        run: echo "BOOTSTRAP_SHA256  bootstrap.py" | sha256sum --check --strict -
+      - run: python3 -I -B -S bootstrap.py
+        env:
+          AGENTWORKS_AUDIT_TOKEN: ${{ secrets.AGENTWORKS_AUDIT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          AGENTWORKS_RELEASE_SHA256: ${{ vars.AGENTWORKS_RELEASE_SHA256 }}
+          RECOVERY_FAILED: 'true'

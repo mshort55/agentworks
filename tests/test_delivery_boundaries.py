@@ -1,3 +1,4 @@
+# Modified for agentworks distribution. See NOTICE.
 """Focused checks with no GitHub, Jira or gateway credentials."""
 
 import base64
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Boundaries(unittest.TestCase):
     def test_declined_publication(self):
-        with patch.object(sys, "path", [str(ROOT / "skills/specflow-guided"), *sys.path]):
+        with patch.object(sys, "path", [str(ROOT / "skills/agentworks-guided"), *sys.path]):
             import publish
 
         with (
@@ -27,11 +28,11 @@ class Boundaries(unittest.TestCase):
         write.assert_not_called()
 
     def test_validation_replay(self):
-        from automation import specflow
+        from automation import agentworks
 
         # The release bundles these two Guided helpers alongside the hosted modules.
-        with patch.object(specflow, "__path__", [*specflow.__path__, str(ROOT / "skills/specflow-guided")]):
-            from automation.specflow import actions, intake, readiness
+        with patch.object(agentworks, "__path__", [*agentworks.__path__, str(ROOT / "skills/agentworks-guided")]):
+            from automation.agentworks import actions, intake, readiness
 
         selection = dict(files={"plan": base64.b64encode(b"change").decode()},
                          plans=["plan"], targets=["test/repo"])
@@ -55,11 +56,11 @@ class Boundaries(unittest.TestCase):
         repo.put.assert_not_called()
 
     def test_denied_transfer(self):
-        from automation.specflow import transfer
+        from automation.agentworks import transfer
 
         proof = dict(private_https=True, secret_stdin=True, safe_restart=True, domain="test.invalid")
         with patch.object(transfer.targets, "transfer", return_value=proof):
-            source = "sf-" + "1" * 16
+            source = "aw-" + "1" * 16
             self.assertEqual(transfer.host({"workspace": "dev"}, source),
                              f"dev--{source}--git.test.invalid")
             proof["private_https"] = False
