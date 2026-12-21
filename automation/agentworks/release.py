@@ -19,25 +19,23 @@ WORKER = (*DIRECT, "codebase-design")
 WORKER_SHA256 = ""
 
 
-def worker(skills):
+def encode_worker(skills):
     """Bundle once, including license files, nested guides and helpers."""
     data = {}
     for name in WORKER:
         folder = skills / name
-        front = (folder / "SKILL.md").read_text().split("---")[1]
-        requires = re.search(r"(?m)^  fleet-requires: (.+)$", front)
-        dependencies = requires[1].strip(' "').split() if requires else []
-        if dependencies != (["codebase-design"] if name == "tdd" else []):
-            raise ValueError(f"Unexpected worker dependencies for {name}")
-        if name in ("code-review", "codebase-design", "diagnosing-bugs", "pr", "tdd",
-                    "writing-for-agents") and MATT not in front:
-            raise ValueError(f"Unexpected Matt revision for {name}")
+        if folder.is_symlink() or not (folder / "SKILL.md").is_file():
+            raise ValueError(f"Missing or unsafe Worker skill {name}")
         for path in folder.rglob("*"):
             if path.is_symlink():
                 raise ValueError("Cannot pin a symlink")
             if path.is_file() and "__pycache__" not in path.parts:
                 data[str(path.relative_to(skills))] = base64.b64encode(path.read_bytes()).decode()
-    content = json.dumps(data, sort_keys=True).encode()
+    return json.dumps(data, sort_keys=True).encode()
+
+
+def worker(skills):
+    content = encode_worker(skills)
     if sha256(content).hexdigest() != WORKER_SHA256:
         raise ValueError("Review the Worker selection and refresh the approved file digest")
     return content
@@ -49,6 +47,8 @@ def bundle(config, *, installed=False):
     files["bootstrap.py"] = (package.parent / "bootstrap.py").read_bytes()
     files["worker.json"] = ((package.parent / "worker.json").read_bytes() if installed
                             else worker(package.parents[1] / "skills"))
+    if sha256(files["worker.json"]).hexdigest() != WORKER_SHA256:
+        raise ValueError("Restore the verified Worker bundle")
     for module in MODULES:
         files[f"agentworks/{module}.py"] = (package / f"{module}.py").read_bytes()
     shared = package if installed else package.parents[1] / "skills/agentworks-guided"

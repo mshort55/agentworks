@@ -31,17 +31,28 @@ class Boundaries(unittest.TestCase):
         from automation import agentworks
 
         # The release bundles these two Guided helpers alongside the hosted modules.
-        with patch.object(agentworks, "__path__", [*agentworks.__path__, str(ROOT / "skills/agentworks-guided")]):
+        with patch.object(
+            agentworks, "__path__", [*agentworks.__path__, str(ROOT / "skills/agentworks-guided")]
+        ):
             from automation.agentworks import actions, intake, readiness
 
-        selection = dict(files={"plan": base64.b64encode(b"change").decode()},
-                         plans=["plan"], targets=["test/repo"])
+        selection = dict(
+            files={"plan": base64.b64encode(b"change").decode()},
+            plans=["plan"],
+            targets=["test/repo"],
+        )
         pin = "a" * 64
         run = intake.validation_id(selection, pin)
         request = dict(operation="validate", selection=selection, release=pin)
         repo = Mock()
-        receipt = dict(validation=run, run=run, revision="first", stage="complete",
-                       delivery_enabled=False, release=pin)
+        receipt = dict(
+            validation=run,
+            run=run,
+            revision="first",
+            stage="complete",
+            delivery_enabled=False,
+            release=pin,
+        )
         repo.read.return_value = json.dumps(receipt), "receipt"
         with (
             patch.object(actions.release, "bundle", return_value={}),
@@ -58,11 +69,14 @@ class Boundaries(unittest.TestCase):
     def test_denied_transfer(self):
         from automation.agentworks import transfer
 
-        proof = dict(private_https=True, secret_stdin=True, safe_restart=True, domain="test.invalid")
+        proof = dict(
+            private_https=True, secret_stdin=True, safe_restart=True, domain="test.invalid"
+        )
         with patch.object(transfer.targets, "transfer", return_value=proof):
             source = "aw-" + "1" * 16
-            self.assertEqual(transfer.host({"workspace": "dev"}, source),
-                             f"dev--{source}--git.test.invalid")
+            self.assertEqual(
+                transfer.host({"workspace": "dev"}, source), f"dev--{source}--git.test.invalid"
+            )
             proof["private_https"] = False
             with self.assertRaisesRegex(ValueError, "Unverified private transfer"):
                 transfer.host({"workspace": "dev"}, source)
