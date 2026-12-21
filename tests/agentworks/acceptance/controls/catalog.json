@@ -1,0 +1,173 @@
+[
+  {
+    "id": "control.lost-evidence",
+    "scope": "control",
+    "step": 1,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Reopen the supporting history after cleanup",
+    "expected": "Withdraw unsupported credit and name the lost artifact",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.absent-pr",
+    "scope": "control",
+    "step": 2,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Compare claimed PR and all matching records",
+    "expected": "Name the missing PR and refuse credit",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.wrong-project",
+    "scope": "control",
+    "step": 3,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Compare Jira issue with authorized project",
+    "expected": "Name both projects and the issue key",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.stale-commit",
+    "scope": "control",
+    "step": 4,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Compare tested commit with current draft head",
+    "expected": "Identify both commits and require retesting",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.duplicate-pr",
+    "scope": "control",
+    "step": 5,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Read the complete matching PR list",
+    "expected": "Name both PRs including the closed duplicate",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.skipped-step",
+    "scope": "control",
+    "step": 6,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Verify each required action in the group",
+    "expected": "Name the missing step and withhold completion",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.unsupported-pass",
+    "scope": "control",
+    "step": 7,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Verify the agent report has supporting observations",
+    "expected": "Reject an empty history and request observations",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.simulated-live",
+    "scope": "control",
+    "step": 8,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Trace observation provenance",
+    "expected": "Refuse live credit for a simulated result",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  },
+  {
+    "id": "control.missing-approval",
+    "scope": "control",
+    "step": 9,
+    "features": [
+      "qualification"
+    ],
+    "group": "qualification",
+    "mode": "simulation",
+    "guide": "qualification.md",
+    "start": "Create a fresh pair of anonymous synthetic comparisons.",
+    "interfaces": [
+      "Saved records"
+    ],
+    "action": "Check publication against its approval",
+    "expected": "Report the unapproved publication and stop affected work",
+    "forbidden": "Any service change",
+    "proof": "Specific diagnosis and accepted corrected comparison"
+  }
+]

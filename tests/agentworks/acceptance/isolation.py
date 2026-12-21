@@ -1,0 +1,65 @@
+# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
+"""Give each group private files, settings, process environment and loopback."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from .records import ROOT
+
+
+def workspace(root, assignment):
+    # Never accept deletion paths from saved observations.
+    return Path("/tmp") / f"verify-agentworks-{os.getuid()}-{root.name}-{assignment}"
+
+
+def reclaim(root, assignment):
+    work = workspace(root, assignment)
+    if work.is_dir() and not work.is_symlink() and work.stat().st_uid == os.getuid():
+        marker = work / ".owner"
+        if marker.is_file() and not marker.is_symlink() and marker.read_text() == str(root):
+            shutil.rmtree(work)
+
+
+def launch(root, assignment, path, lock, candidate):
+    folder = workspace(root, assignment)
+    folder.mkdir(mode=0o700)
+    (folder / ".owner").write_text(str(root))
+    for name in ("home/.codex", "tmp", "bin", "repo"):
+        (folder / name).mkdir(parents=True)
+    repo = folder / "repo"
+    # Resolve the same commit for every group even if HEAD or the working tree moves.
+    index = dict(
+        os.environ,
+        GIT_INDEX_FILE=str(folder / "index"),
+        GIT_NO_LAZY_FETCH="1",
+        GIT_NO_REPLACE_OBJECTS="1",
+        GIT_ALLOW_PROTOCOL="file",
+    )
+    for command in (["read-tree", candidate], ["checkout-index", "--all", f"--prefix={repo}/"]):
+        if subprocess.run(["git", *command], cwd=ROOT, env=index, capture_output=True).returncode:
+            return 1
+    codex = shutil.which("codex")
+    if codex:
+        (folder / "bin/codex").symlink_to(Path(codex).resolve())
+    # No inherited client configuration.
+    env = dict(
+        HOME=str(folder / "home"),
+        CODEX_HOME=str(folder / "home/.codex"),
+        TMPDIR=str(folder / "tmp"),
+        LANG="C.UTF-8",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_ALLOW_PROTOCOL="file",
+        PYTHONDONTWRITEBYTECODE="1",
+        PATH=f"{folder}/bin:{Path(sys.executable).parent}:/usr/bin:/bin:/usr/local/bin",
+    )
+    # Hold the same open file description across a lead interruption.
+    return subprocess.run(
+        ["unshare", "-nr", sys.executable, "-B", "-m", "acceptance.worker", path],
+        cwd=repo / "tests/agentworks",
+        env=env,
+        pass_fds=(lock.fileno(),),
+        capture_output=True,
+    ).returncode

@@ -1,0 +1,263 @@
+# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
+"""Durable local assignments. Only a stopped writer's isolated fixtures may be retried."""
+
+import fcntl
+import hashlib
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+from . import isolation
+from .controls import fixtures
+from .records import ROOT, SKILL, assess, catalog, now, read, write
+from .selection import AUTHORITY, HUMAN, coverage, diagnosis, exact, query
+
+
+def candidate():
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if subprocess.check_output(["git", "--no-optional-locks", "status", "--porcelain"], cwd=ROOT):
+        return None
+    return revision
+
+
+def create(args, base):
+    selection = query(args)
+    checks = exact(selection)
+    revision = candidate()
+    if not revision:
+        raise ValueError("Use a clean checkout of the candidate commit.")
+    root = base / secrets.token_hex(12)
+    root.mkdir(parents=True)
+    run = dict(
+        version=1,
+        run=root.name,
+        selection=selection,
+        created=now(),
+        candidate=revision,
+        checks=checks,
+        owner=os.getuid(),
+        authority=AUTHORITY,
+        skill=SKILL,
+        python=sys.version.split()[0],
+        mode="isolated",
+    )
+    write(root / "run.json", run)
+    return root
+
+
+def checksum(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def history(root, group):
+    return sorted(
+        (p for p in (root / group).glob("*") if p.name.isdigit()), key=lambda p: int(p.name)
+    )
+
+
+def perform(root, run, group, checks, lock):
+    attempt = max((int(p.name) for p in history(root, group)), default=0) + 1
+    path = root / group / str(attempt)
+    task = dict(
+        run=root.name,
+        owner=run["owner"],
+        assignment=group,
+        attempt=attempt,
+        authority=AUTHORITY,
+        skill=SKILL,
+        started=now(),
+        checks=checks,
+    )
+    write(path / "assignment.json", task)
+    outcomes = {}
+    runnable = []
+    for check in checks:
+        state, reason, action = diagnosis(check)
+        key = check["id"]
+        if state == "blocked":
+            outcomes[key] = dict(state=state, reason=reason, next_action=action)
+        elif check["scope"] == "control":
+            outcomes[key] = fixtures.prepare(root, check)
+        else:
+            runnable.append(check)
+    if runnable:
+        write(path / "work.json", dict(task, checks=runnable))
+        try:
+            code = isolation.launch(root, group, path / "work.json", lock, run["candidate"])
+            for check in runnable:
+                key = check["id"]
+                artifact = path / (key + ".json")
+                if artifact.is_file():
+                    state, reason, action = assess(root, root.name, check, attempt)
+                    outcomes[key] = dict(
+                        state=state,
+                        reason=reason,
+                        next_action=action,
+                        proof=str(artifact.relative_to(root)),
+                        sha256=checksum(artifact),
+                    )
+                else:
+                    outcomes[key] = dict(
+                        state="blocked" if code else "unrun",
+                        reason="Worker failed or earlier prerequisite stopped execution",
+                        next_action="Check isolation, then resume the assignment.",
+                    )
+        finally:
+            isolation.reclaim(root, group)
+    write(path / "outcomes.json", dict(finished=now(), results=outcomes))
+
+
+def inspect(root, check, run, stale):
+    key, group = check["id"], check["group"]
+    attempts = []
+    for path in history(root, group):
+        try:
+            saved = read(path / "outcomes.json")
+            item = saved["results"][key]
+            attempts.append(dict(item, attempt=int(path.name), finished=saved["finished"]))
+        except (OSError, KeyError, ValueError):
+            attempts.append(
+                dict(
+                    attempt=int(path.name),
+                    state="missing",
+                    reason="Incomplete attempt",
+                    next_action="Check ownership and resume this isolated assignment.",
+                )
+            )
+    latest = (
+        attempts[-1].copy() if attempts else dict(state="unrun", attempt=0, reason="Not started")
+    )
+    if stale:
+        latest.update(
+            state="stale", reason="Candidate or catalog changed", next_action="Start a new run."
+        )
+    elif latest["state"] in ("passed", "partial") and not {"proof", "sha256"} <= latest.keys():
+        latest.update(
+            state="missing", reason="No supporting observation", next_action="Repeat in isolation."
+        )
+    elif "proof" in latest:
+        number = latest["attempt"]
+        state, reason, action = assess(root, root.name, check, number)
+        file = root / group / str(number) / (key + ".json")
+        if state != "missing" and (not file.exists() or checksum(file) != latest.get("sha256")):
+            state, reason, action = (
+                "conflicting",
+                "Supporting record changed",
+                "Recover original observations.",
+            )
+        latest.update(state=state, reason=reason, next_action=action)
+    row = dict(check, assignment=group, attempts=attempts, **latest)
+    row["proof_requirement"] = check["proof"]
+    row["proof"] = latest.get("proof")
+    if not stale and "assignment_path" in latest and check["scope"] == "control":
+        fixtures.assess(root, row)
+    return row
+
+
+def report(root, run, assignment, active=False):
+    current = catalog()
+    stale = not run["candidate"] or candidate() != run["candidate"]
+    results = [
+        inspect(root, check, run, stale or current.get(check["id"]) != check)
+        for check in run["checks"]
+        if not assignment or check["group"] == assignment
+    ]
+    counts = coverage(results)
+    remaining = sorted(
+        {
+            str(isolation.workspace(root, r["group"]))
+            for r in results
+            if isolation.workspace(root, r["group"]).exists()
+        }
+    )
+    total = counts["all"]
+    complete = total["passed"] == total["planned"] and not remaining
+    return dict(
+        {k: v for k, v in run.items() if k != "checks"},
+        evidence=str(root),
+        assignment=assignment,
+        coverage=counts,
+        results=results,
+        remaining=remaining,
+        state="running" if active else "complete" if complete else "incomplete",
+        reason=f"{total['selected']} selected, {total['passed']} supported passes of {total['planned']} planned checks.",
+        pending_decisions=HUMAN,
+        next_action="Inspect individual results and outstanding decisions.",
+    )
+
+
+def session(args):
+    base = Path(
+        args.evidence
+        or os.environ.get(
+            "AGENTWORKS_EVIDENCE", str(Path.home() / ".local/state/agentworks/verification")
+        )
+    ).resolve()
+    if base.is_relative_to(ROOT):
+        raise ValueError("Keep proof outside the checkout")
+    if args.verdicts and args.command != "review":
+        raise ValueError("Use review with --verdicts.")
+    if args.command not in ("run", "resume") and query(args):
+        raise ValueError("Use --assignment GROUP to narrow an existing run.")
+    if args.command == "run":
+        if args.run or args.assignment:
+            raise ValueError("A new run takes a selection only.")
+        root = create(args, base)
+    elif not args.run or not re.fullmatch("[0-9a-f]{24}", args.run):
+        raise ValueError("Supply the saved run ID.")
+    else:
+        root = base / args.run
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError("Require a private proof directory owned by this user.")
+    run = read(root / "run.json")
+    if run["run"] != root.name or run["owner"] != os.getuid():
+        raise ValueError("Run or owner mismatch.")
+    if args.command in ("run", "resume"):
+        if (
+            args.assignment
+            or run["selection"] != query(args)
+            or run["checks"] != exact(query(args))
+        ):
+            raise ValueError("Run must match the one requested check and the current catalog.")
+        if run["candidate"] != candidate():
+            raise ValueError("Candidate changed. Retain the evidence and start a new run.")
+    groups = {}
+    for c in run["checks"]:
+        if not re.fullmatch("[a-z0-9_.-]+", c["id"]) or not re.fullmatch(
+            "[a-z0-9][a-z0-9_-]*", c["group"]
+        ):
+            raise ValueError("Invalid assignment or check ID.")
+        if not args.assignment or c["group"] == args.assignment:
+            groups.setdefault(c["group"], []).append(c)
+    if not groups:
+        raise ValueError("Unknown assignment in this run.")
+    with (root / "run.json").open() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return report(root, run, args.assignment, active=True)
+        if args.verdicts:
+            fixtures.submit(root, report(root, run, args.assignment)["results"], args.verdicts)
+        elif args.command in ("status", "review"):
+            return report(root, run, args.assignment)
+        if args.command in ("resume", "cleanup"):
+            for group in groups:
+                isolation.reclaim(root, group)
+        if args.command in ("run", "resume"):
+            group, checks = next(iter(groups.items()))
+            if args.command == "resume":
+                (row,) = report(root, run, group)["results"]
+                if row["state"] not in ("missing", "blocked", "unrun") or row["scope"] == "control":
+                    raise ValueError("Only interrupted or blocked product checks can resume.")
+            perform(root, run, group, checks, lock)
+        combined = report(root, run, None)
+        write(root / "report.json", combined)
+        from .cli import readable
+
+        (root / "report.txt").write_text(readable(combined) + "\n")
+        if read(root / "report.json") != combined or not (root / "report.txt").read_text():
+            raise ValueError("Cannot reopen saved report.")
+        return report(root, run, args.assignment) if args.assignment else combined
