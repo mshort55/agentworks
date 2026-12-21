@@ -1,13 +1,14 @@
 """Synthetic inputs for use in disposable checkouts only."""
 
 from pathlib import Path
+from secrets import token_hex
 
 
 def plant_markers(checkout: Path) -> dict[str, bytes]:
     markers = {
-        "fleet-dependencies.json": b"synthetic-local-pin",
-        ".build/skills/private/SKILL.md": b"synthetic-private-skill",
-        ".scratch/plan.md": b"synthetic-private-plan",
+        "fleet-dependencies.json": token_hex(24).encode("ascii"),
+        ".build/skills/private/SKILL.md": token_hex(24).encode("ascii"),
+        ".scratch/plan.md": token_hex(24).encode("ascii"),
     }
     for name, marker in markers.items():
         path = checkout / name
