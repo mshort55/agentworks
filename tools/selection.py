@@ -5,7 +5,23 @@ import unittest
 
 USAGE = "Select one method with uv run inv test --case tests.module.Class.test_method"
 # Review nested calls and fixture setup before adding a method here.
-CASES = frozenset({"tests.test_selection.Selection.test_exact_only"})
+CASES = frozenset(
+    {
+        "tests.test_selection.Selection.test_exact_only",
+        "tests.test_fleet.Fleet.test_confirm_pin",
+        "tests.test_fleet.Fleet.test_rebuild",
+        "tests.test_imports.Imports.test_regeneration",
+        "tests.test_entries.Entries.test_onboarding",
+        "tests.test_entries.Entries.test_advice",
+        "tests.test_privacy.Privacy.test_public_package",
+        "tests.agentworks.test_verifier.Selection.test_exact_check",
+        "tests.test_delivery_boundaries.Boundaries.test_declined_publication",
+        "tests.test_delivery_boundaries.Boundaries.test_validation_replay",
+        "tests.test_delivery_boundaries.Boundaries.test_denied_transfer",
+        "tests.test_routing.Routing.test_playground",
+        "tests.test_routing.Routing.test_worker_integrity",
+    }
+)
 
 
 def select(arguments, case):

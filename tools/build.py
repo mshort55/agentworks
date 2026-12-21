@@ -9,22 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build"
 ARCHIVE = BUILD / "agentworks-source.zip"
-PUBLIC_FILES = (
-    ".gitignore",
-    "AGENTS.md",
-    "CONTRIBUTING.md",
-    "LICENSE",
-    "README.md",
-    "pyproject.toml",
-    "tasks.py",
-    "tests/__init__.py",
-    "tests/fixtures.py",
-    "tests/test_selection.py",
-    "tools/__init__.py",
-    "tools/build.py",
-    "tools/selection.py",
-    "uv.lock",
-)
+PUBLIC_FILES = tuple(Path(__file__).with_name("public-files.txt").read_text().splitlines())
 
 
 def git(*args):
@@ -40,10 +25,22 @@ def package():
     check_build_directory()
     BUILD.mkdir(mode=0o700, exist_ok=True)
     revision = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    committed = git("cat-file", "blob", f"{revision}:tools/public-files.txt").decode().splitlines()
+    if list(PUBLIC_FILES) != sorted(set(committed)) or list(PUBLIC_FILES) != committed:
+        raise ValueError("Review and commit the public file list before packaging")
     with tempfile.TemporaryDirectory(dir=BUILD) as staging:
         output = Path(staging) / ARCHIVE.name
         with ZipFile(output, "w") as archive:
             for name in PUBLIC_FILES:
+                if (
+                    not name
+                    or name.startswith(("/", ".build/", ".scratch/", ".git/"))
+                    or name == "fleet-dependencies.json"
+                    or ".." in Path(name).parts
+                    or "\\" in name
+                    or ":" in name
+                ):
+                    raise ValueError("Unsafe public input")
                 entry = git("ls-tree", revision, "--", name)
                 if not entry.startswith((b"100644 blob ", b"100755 blob ")):
                     raise ValueError(f"Missing or unsafe public input {name}")
