@@ -1,11 +1,16 @@
 """Controlled GitHub Actions contexts for isolated delivery scenarios."""
 
+from __future__ import annotations
+
 import json
 import os
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
-from unittest import TestCase
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from unittest import TestCase
 
 
 def serve(test: TestCase, home: Path) -> None:
