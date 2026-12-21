@@ -178,6 +178,93 @@ class Install(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.personal)
         self.assertTrue(self.manifest.read_bytes() == pin)
 
+    def test_coexistence(self):
+        from contextlib import chdir
+        from tests.agentworks.acceptance.loopback import run
+
+        # Install a dedicated synthetic Fleet plugin first. The duplicate personal
+        # skills let the same request prove qualified and standalone resolution.
+        other = self.home / "fleet"
+        for name in (".agents/plugins/marketplace.json", ".codex-plugin/plugin.json"):
+            target = other / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((self.repo / name).read_text().replace("agentworks", "fleet"))
+        for source, root in [("fleet", other), ("personal", self.codex)]:
+            for name in ("tdd", "codebase-design", "to-spec", "agentworks-setup"):
+                target = root / "skills" / name / "SKILL.md"
+                target.parent.mkdir(parents=True)
+                target.write_text(
+                    f"---\nname: {name}\ndescription: {source} fixture\n---\n\nUnique {source} {name} fixture.\n"
+                )
+        with chdir(self.home):
+            for args in (["marketplace", "add", str(other)], ["add", "fleet@fleet"]):
+                result = subprocess.run(
+                    ["codex", "plugin", *args], env=self.env, capture_output=True, timeout=30
+                )
+                self.assertEqual(result.returncode, 0)
+        original = self.config.read_bytes()
+        self.action("install.install(); staging.clean()")
+        (plugin,) = self.codex.glob("plugins/cache/agentworks/agentworks/*/skills")
+        (other_skills,) = self.codex.glob("plugins/cache/fleet/fleet/*/skills")
+        self.assertEqual(len(list(plugin.glob("*/SKILL.md"))), 31)
+        selection = {
+            "$agentworks:" + name: plugin / name / "SKILL.md"
+            for name in (
+                "agentworks-guided",
+                "agentworks-automated",
+                "ask-agentworks",
+                "to-spec",
+                "tdd",
+            )
+        }
+        # Read both handoffs from the actual installed callers.
+        for caller, callee in [("to-spec", "agentworks-setup"), ("tdd", "codebase-design")]:
+            body = selection["$agentworks:" + caller].read_text()
+            name = re.search(r"\$agentworks:" + callee + r"\b", body)
+            self.assertIsNotNone(name)
+            selection[name[0]] = plugin / callee / "SKILL.md"
+        selection["$fleet:tdd"] = other_skills / "tdd/SKILL.md"
+        selection["$tdd"] = self.codex / "skills/tdd/SKILL.md"
+        prompt = " ".join(selection) + " Inspect only. No delivery or other action."
+        observed = set()
+
+        def respond(body):
+            for message in body["input"]:
+                if message.get("role") != "user":
+                    continue
+                text = message["content"][0]["text"]
+                if not text.startswith("<skill>"):
+                    continue
+                for name, path in selection.items():
+                    if (
+                        any(str(p) in text for p in (path, path.resolve()))
+                        and path.read_text().strip() in text
+                    ):
+                        observed.add(name)
+            return "message", "Inspected."
+
+        with chdir(self.home):
+            response = run(
+                [
+                    "codex",
+                    "exec",
+                    "--ephemeral",
+                    "--skip-git-repo-check",
+                    "--sandbox",
+                    "read-only",
+                    prompt,
+                ],
+                respond,
+                env={key: self.env[key] for key in ("PATH", "CODEX_HOME", "HOME")},
+            )
+        self.assertEqual(response.returncode, 0)
+        print("Codex injected instructions and paths verified:", sorted(observed), flush=True)
+        self.assertEqual(observed, set(selection))
+        self.action("install.uninstall()")
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertTrue(selection["$fleet:tdd"].is_file())
+        self.assertTrue(selection["$tdd"].is_file())
+
 
 INSTALLED = """
 import json,sys
