@@ -1,0 +1,92 @@
+"""Build immutable release directories. Keep the active CLI and plugin on one pointer."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from tools.build import BUILD
+
+COMMAND = Path("cli/bin/agentworks")
+
+
+def inventory(tree):
+    """Compare all regular files including executable bits, rejecting symlink traversal."""
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError("Expected a real release directory.")
+    records = {}
+    for path in tree.rglob("*"):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("Only regular files are allowed in a release.")
+        if path.is_file():
+            records[str(path.relative_to(tree))] = [
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+                bool(path.stat().st_mode & 0o111),
+            ]
+    return records
+
+
+def inputs(verified):
+    """Private receipt fields used to decide if an upgrade is needed."""
+    trees = {"plugin": inventory(BUILD / "plugin")}
+    if verified is not None:
+        trees["cli"] = inventory(BUILD / "cli")
+    return {
+        "files": trees,
+        "fleet": verified.manifest if verified else None,
+        "checkout": str(verified.checkout) if verified else None,
+    }
+
+
+def _validate_cli(root):
+    """Reconstruct a dummy release using the standalone runtime without uv or Invoke."""
+    command = root / COMMAND
+    if not command.is_file() or not os.access(command, os.X_OK):
+        raise ValueError("The staged agentworks command must be executable.")
+    script = """
+import json, sys
+sys.path.insert(0, 'automation')
+from agentworks import release
+if len(release.WORKER) != 10 or len(set(release.WORKER)) != 10:
+    raise ValueError()
+bundle = release.bundle({})
+if len(bundle) != 45 or len(json.loads(bundle['worker.json'])) != 42:
+    raise ValueError()
+print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA256}))
+"""
+    try:
+        output = subprocess.check_output(
+            ["python3", "-IB", "-c", script],
+            cwd=root / "cli",
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            env={"PATH": os.environ["PATH"]},
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise ValueError(
+            "The installed CLI could not reconstruct its Worker and release."
+        ) from None
+    return json.loads(output)
+
+
+def copy(root, record):
+    """Copy only the new build, then compare it before registration."""
+    for name, expected in record["files"].items():
+        target = root / name
+        shutil.copytree(BUILD / name, target, symlinks=True)
+        if inventory(target) != expected:
+            raise ValueError("Release contents changed while installing.")
+    if record["fleet"]:
+        return _validate_cli(root)
+    return None
+
+
+def switch(current, release):
+    """Activate both verified copies with one atomic filesystem operation."""
+    with tempfile.TemporaryDirectory(dir=current.parent) as scratch:
+        swap = Path(scratch) / "next"
+        swap.symlink_to(release, target_is_directory=True)
+        os.replace(swap, current)
