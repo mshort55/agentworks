@@ -179,7 +179,7 @@ def dispatch(checkout, key):
 if name in ("openshell", "codex") and (
     (root / "delivery").exists() or (root / "delivery-job").exists()
 ):
-    pass
+    import service  # noqa: F401 - dispatch the controlled service on import
 
 if name == "gh":
     if args[0] == "dispatch":
@@ -353,7 +353,7 @@ if name == "gh":
         sys.exit(1)
     # Delivery regressions can dispatch concurrent, interrupted or replayed jobs.
     if (root / "delivery").exists() and ("/actions/runs/" in path or "/contents/requests/" in path):
-        pass
+        import service  # noqa: F401 - dispatch the controlled service on import
     if "/actions/runs/" in path and path.endswith("/jobs"):
         reply(actions_runner.running(json.loads((root / "run").read_bytes()), failure))
     if "/actions/runs/" in path:
@@ -381,6 +381,7 @@ if name == "gh":
             sys.exit(1)
         reply(dict(commit=dict(sha=sha)))
     os.environ["HOME"] = str(root)
+    import service  # noqa: F401 - dispatch the controlled service on import
 
 if name == "docker":
     import registry_fixture
