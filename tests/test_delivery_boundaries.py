@@ -27,7 +27,11 @@ class Boundaries(unittest.TestCase):
         write.assert_not_called()
 
     def test_validation_replay(self):
-        from automation.specflow import actions, intake, readiness
+        from automation import specflow
+
+        # The release bundles these two Guided helpers alongside the hosted modules.
+        with patch.object(specflow, "__path__", [*specflow.__path__, str(ROOT / "skills/specflow-guided")]):
+            from automation.specflow import actions, intake, readiness
 
         selection = dict(files={"plan": base64.b64encode(b"change").decode()},
                          plans=["plan"], targets=["test/repo"])
