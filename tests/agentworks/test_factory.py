@@ -9,9 +9,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from functools import cache
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import runner
@@ -23,9 +24,14 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@cache
-def ready_installation() -> Readiness:
-    """Run both hosted probes once. Each scenario gets its own writable copy."""
+# Registry and permissions evidence expire after one hour. Refresh the
+# template halfway through that window, even in long-lived test workers.
+STARTED = monotonic()
+
+
+@lru_cache(maxsize=1)
+def ready_installation(generation: int) -> Readiness:
+    """Run both hosted probes once per generation. Callers only copy the result."""
     from test_readiness import Readiness
 
     fixture = Readiness()
@@ -82,7 +88,7 @@ class FactoryFixture(Commands):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.home = Path(home.name)
-        installed = ready_installation()
+        installed = ready_installation(int((monotonic() - STARTED) // 1800))
         shutil.copytree(installed.home, self.home, symlinks=True, dirs_exist_ok=True)
         self.env = {
             key: value.replace(str(installed.home), home.name)

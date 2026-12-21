@@ -101,7 +101,7 @@ class Shared(TypedDict, total=False):
     checkpoint: Callable[[Observation], None]
     cleanup: Callable[[], None]
     sample: Observation
-    fixtures: dict[str, Observation]
+    fixtures: dict[tuple[str, bool, str, tuple[str, ...]], Observation]
 
 
 class Driver(Protocol):

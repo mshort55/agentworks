@@ -6,6 +6,7 @@ import base64
 import json
 import shutil
 import subprocess
+import time
 import traceback
 from collections import Counter
 from copy import deepcopy
@@ -393,10 +394,25 @@ def gather(check: Check, shared: Shared) -> JsonObject:
     digest = inventory_digest(selection["worker"], selection["files"])
     observed: list[JsonObject] = []
     cache = shared.setdefault("fixtures", {})
+    setup = check["scope"] == "setup"
     for fixture in check.get("fixtures", []):
-        if fixture not in cache:
-            cache[fixture] = observe(fixture, setup=check["scope"] == "setup")
-        observed.append(dict(cache[fixture], expected_worker=digest))
+        key = (fixture, setup, digest, tuple(check.get("requires", [])))
+        started = time.monotonic()
+        previous = cache.get(key)
+        if previous is None:
+            variant = observe(fixture, setup=setup)
+            if "failure" not in variant:
+                cache[key] = deepcopy(variant)
+        else:
+            variant = dict(deepcopy(previous))
+        observed.append(
+            dict(
+                variant,
+                expected_worker=digest,
+                reused=previous is not None,
+                seconds=round(time.monotonic() - started, 4),
+            )
+        )
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",
