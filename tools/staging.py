@@ -35,6 +35,21 @@ def copy_skill(skills, name, destination):
             copy_file(path, destination / path.relative_to(skills))
 
 
+def verify_imports(skills):
+    """Validate staged upstream bytes, including the copies used by onboarding."""
+    expected = json.loads((ROOT / "tools/imports/distribution.json").read_bytes())
+    roots = {f"skills/{name}": skills / name for name in imports.SKILLS}
+    roots["tools/imports/templates"] = skills / "agentworks-setup/templates"
+    actual = {
+        f"{name}/{path.relative_to(root)}": hashlib.sha256(path.read_bytes()).hexdigest()
+        for name, root in roots.items()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    if actual != expected:
+        raise ValueError("Staged public imports differ from the reviewed distribution")
+
+
 def substitute(path, marker, replacement):
     source = path.read_text()
     if source.count(marker) != 1:
@@ -118,6 +133,7 @@ def build(fleet_root="", *, saved=None):
         skills = plugin / "skills"
         for name in PLANNING + (DELIVERY if verified else ()):
             copy_skill(ROOT / "skills", name, skills)
+        verify_imports(skills)
         if verified:
             for name, data in verified.files.items():
                 target = plugin / name

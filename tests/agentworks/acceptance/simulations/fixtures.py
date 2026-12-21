@@ -170,8 +170,6 @@ def archive(case):
     return observations
 
 
-
-
 def setup_state(home):
     def digest(path):
         if path.is_file():

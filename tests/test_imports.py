@@ -13,6 +13,23 @@ from tools.imports.generate import NOTICE, ROOT, generate, validate
 
 
 class Imports(unittest.TestCase):
+    def test_distribution(self):
+        from tools.staging import copy_skill, verify_imports
+
+        with tempfile.TemporaryDirectory() as directory:
+            skills = Path(directory)
+            for name in (*SKILLS, "agentworks-setup"):
+                copy_skill(ROOT / "skills", name, skills)
+            verify_imports(skills)
+            extra = skills / "tdd/extra"
+            extra.write_text("unexpected")
+            with self.assertRaisesRegex(ValueError, "distribution"):
+                verify_imports(skills)
+            extra.unlink()
+            (skills / "pr/LICENSE").write_text("missing credit")
+            with self.assertRaisesRegex(ValueError, "distribution"):
+                verify_imports(skills)
+
     def test_regeneration(self):
         # Use the installed public layout as a fixture, with a synthetic PR notice.
         roots = [ROOT / "skills" / name for name in SKILLS] + [ROOT / "tools/imports/templates"]
