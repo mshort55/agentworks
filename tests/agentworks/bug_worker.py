@@ -336,6 +336,28 @@ def implement(task: JsonObject) -> JsonObject:
     )
 
 
+def final_check() -> subprocess.CompletedProcess[str]:
+    if MODE != "final-failure":
+        return check("final")
+
+    # Extend the selected test on both heads without committing the extra assertion.
+    test = PRODUCT / "test_pages.py"
+    original = test.read_text()
+    method = "def test_page_count(self):"
+    try:
+        test.write_text(
+            original.replace(
+                method,
+                f"{method}\n"
+                "        from pathlib import Path\n"
+                "        self.assertIn('partial page', Path('pages.py').read_text())",
+            )
+        )
+        return check("final")
+    finally:
+        test.write_text(original)
+
+
 def verify(task: JsonObject) -> JsonObject:
     assert ("$" + role("architecture")) in task["goal"] and ("$" + role("commits")) in task["goal"]
     assert (PRODUCT / "AGENTS.md").read_text().startswith("Run " + TEST)
@@ -380,17 +402,13 @@ def verify(task: JsonObject) -> JsonObject:
         message = git("log", "-1", "--format=%B")
         assert "Signed-off-by: Developer" in message and "Jira: " + bug.ISSUE in message
         assert "Co-authored with agentworks AI agents" in message
-        if MODE == "final-failure":
-            (PRODUCT / "test_style.py").write_text(
-                "from pathlib import Path\nassert 'partial page' in Path('pages.py').read_text()\n"
-            )
         if MODE == "omit-final":
             break
-        result = check("final")
-        (PRODUCT / "test_style.py").unlink(missing_ok=True)
+        result = final_check()
         if result.returncode == 0:
             break
         assert MODE == "final-failure" and not failures
+        assert result.returncode == 1 and "'partial page' not found in" in result.stderr
         failures.append(dict(head=head, check=TEST))
         (PRODUCT / "pages.py").write_text("# Include the last partial page.\n" + bug.FIX)
         commit("docs: clarify why the CLI rounds up")
