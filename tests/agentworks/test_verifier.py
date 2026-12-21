@@ -61,6 +61,7 @@ class Selection(unittest.TestCase):
             patch.object(selection, "catalog", return_value={"tiny.one": row}),
         ):
             root = Path(folder) / ("e" * 24)
+            root.mkdir(mode=0o700)
             session.write(
                 root / "run.json",
                 dict(
@@ -149,6 +150,7 @@ class Selection(unittest.TestCase):
             )
             altered = dict(row, fixtures=["example.Fixture.test_another"])
             root = Path(tmp) / ("e" * 24)
+            root.mkdir(mode=0o700)
             session.write(
                 root / "run.json",
                 dict(
