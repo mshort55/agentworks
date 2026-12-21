@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """File-backed gh api double that reads the actual head from a local bare repo."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
 import json
 import subprocess
 import sys
@@ -10,7 +17,7 @@ import pagination as bug
 
 home = Path.home()
 store = home / "pulls.json"
-pulls = json.loads(store.read_text()) if store.exists() else []
+pulls: list[JsonObject] = json.loads(store.read_text()) if store.exists() else []
 api, path, *flags = sys.argv[1:]
 if (home / "signals").exists():
     draft = pulls[0]
@@ -34,7 +41,7 @@ if path == "user":
     sys.exit()
 if path == f"repos/{bug.TARGET}/issues/1/comments":
     store = home / "comments.json"
-    comments = json.loads(store.read_bytes()) if store.exists() else []
+    comments: list[JsonObject] = json.loads(store.read_bytes()) if store.exists() else []
     if "--input" in flags:
         body = json.load(sys.stdin)["body"]
         comments.append(

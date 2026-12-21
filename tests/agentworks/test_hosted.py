@@ -4,9 +4,9 @@ import json
 import subprocess
 import sys
 import tempfile
-import unittest
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 
 import provider_fixture
 import registry_fixture
@@ -19,11 +19,101 @@ sys.path.insert(0, str(ROOT / "automation"))
 from agentworks import image, release, sandbox
 
 
-class Hosted(unittest.TestCase):
-    codex = "controlled"
-    project = None
+class WorkerProof(TypedDict):
+    name: str
+    sandbox: str
+    policy: str
+    image: str
+    files: dict[str, str]
+    skills: list[str]
+    permissions: dict[str, str]
 
-    def setUp(self):
+
+class Proof(TypedDict):
+    login: str
+    repository: str
+    attempt: str
+    sandbox: str
+    worker: WorkerProof
+    scope: dict[str, str | int]
+    project: str
+    mcp: str
+    shell: str
+
+
+class Job(TypedDict):
+    access: float
+    expires: float
+    attempt: str
+    seconds: float
+    cleanup: dict[str, str]
+
+
+class SetupResult(TypedDict):
+    """Fields asserted by setup tests across the different responses."""
+
+    state: str
+    steps: dict[str, str]
+    blocker: str
+    capabilities: dict[str, str]
+    cleanup: dict[str, str]
+    first_incomplete: str
+    action: str
+    reason: str
+    responsible: str
+    proof: Proof
+    execution: str
+    link: str
+    release: str
+    jobs: list[Job]
+    approval: str
+    next_action: str
+    checks: dict[str, dict[str, str]]
+    resources: dict[str, str]
+    changes: dict[str, str]
+    attempt: str
+    notification: dict[str, str]
+    warnings: list[str]
+    laptop_offline: str
+    offline_observation: dict[str, object]
+
+
+class Config(image.ImageConfig):
+    jira_site: str
+    jira_email: str
+    owner: str
+    owner_id: int
+    repository_id: int
+    branch: str
+    gateway: str
+    gateway_id: str
+    endpoint: str
+    issuer: str
+    audience: str
+    client_id: str
+    workspace: str
+    workspace_id: str
+    denied_workspace_id: str
+    workspace_mode: str
+    workspace_version: int
+    sandbox: str
+    project: str | None
+    tools: dict[str, str]
+    denied_workspace: str
+    principal: str
+    policy: str
+    cli_version: str
+    codex: str
+    target: str
+    installation: str
+    providers: dict[str, dict[str, str | int]]
+
+
+class HostedFixture(test_factory.Commands):
+    codex = "controlled"
+    project: str | None = None
+
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
@@ -38,7 +128,7 @@ class Hosted(unittest.TestCase):
         self.env.update(
             AGENTWORKS_JIRA_SITE="https://jira.invalid", AGENTWORKS_JIRA_EMAIL="dev@example.test"
         )
-        self.config = dict(
+        self.config = Config(
             jira_site="https://jira.invalid",
             jira_email="dev@example.test",
             owner="dev",
@@ -68,6 +158,7 @@ class Hosted(unittest.TestCase):
             codex=self.codex,
             target="team/app",
             installation="release-1",
+            providers={},
         )
         (self.home / "registry").write_text(
             json.dumps({image.tag(self.config["inputs"]): "sha256:" + "a" * 64})
@@ -125,7 +216,7 @@ class Hosted(unittest.TestCase):
             )
         )
 
-    def setup(self, *args, success=True):
+    def setup(self, *args: str, success: bool = True) -> SetupResult:
         result = subprocess.run(
             [ROOT / "bin/agentworks", "setup", "--json", *args],
             env=self.env,
@@ -137,7 +228,21 @@ class Hosted(unittest.TestCase):
         self.assertNotIn("sensitive", result.stdout + result.stderr)
         return json.loads(result.stdout)
 
-    def test_preview_only_inspects_the_selected_registration(self):
+    def absent(self) -> None:
+        import shutil
+
+        provider_fixture.absent(self.home)
+        shutil.rmtree(self.checkout)
+        shutil.rmtree(self.home / ".config")
+        (self.home / "no-workspace").touch()
+        (self.home / "repo.json").unlink()
+
+    def tick(self, seconds: int) -> None:
+        self.advance_clock(seconds)
+
+
+class Hosted(HostedFixture):
+    def test_preview_only_inspects_the_selected_registration(self) -> None:
         self.env.update(
             OPENSHELL_GATEWAY="personal",
             OPENSHELL_GATEWAY_INSECURE="1",
@@ -181,7 +286,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.baseline_time, self.baseline.stat().st_mtime_ns)
         self.assertFalse((self.checkout / "requests").exists())
 
-    def test_worker_must_be_the_distinct_approved_user(self):
+    def test_worker_must_be_the_distinct_approved_user(self) -> None:
         for variable in (
             "AGENTWORKS_WORKER_CLIENT_SECRET",
             "AGENTWORKS_WORKER_CLIENT_ID",
@@ -199,7 +304,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.baseline_time, self.baseline.stat().st_mtime_ns)
         self.assertNotIn("sensitive", (self.home / "history").read_text())
 
-    def test_only_effective_target_access_and_explicit_denial_prove_isolation(self):
+    def test_only_effective_target_access_and_explicit_denial_prove_isolation(self) -> None:
         for failure, reason in (
             ("missing-control", "workspace"),
             ("same-id", "workspace"),
@@ -224,7 +329,7 @@ class Hosted(unittest.TestCase):
                 self.assertEqual(reason, self.setup("--plan", success=False)["blocker"])
         self.assertFalse((self.checkout / "requests").exists())
 
-    def test_selection_rejects_missing_ambiguous_malformed_or_unexpected_identity(self):
+    def test_selection_rejects_missing_ambiguous_malformed_or_unexpected_identity(self) -> None:
         active = self.home / "config/openshell/active_gateway"
         for failure, reason in (
             ("no-gateway", "gateway"),
@@ -256,9 +361,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.baseline_time, self.baseline.stat().st_mtime_ns)
         self.assertFalse((self.checkout / "requests").exists())
 
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def test_skill_preview_and_terminal_have_the_same_effects(self):
+    def test_skill_preview_and_terminal_have_the_same_effects(self) -> None:
         terminal = self.setup("--plan")
         skill = json.loads(self.invoke_skill("setup", "--plan", "--json"))
         self.assertEqual(terminal, skill)
@@ -274,7 +377,7 @@ class Hosted(unittest.TestCase):
                 & {"PUT", "POST", "PATCH", "create", "import", "update", "select", "login"}
             )
 
-    def test_clean_runner_installs_before_access(self):
+    def test_clean_runner_installs_before_access(self) -> None:
         from hashlib import sha256
 
         wrapper = self.home / ".local/share/agentworks/bin/openshell"
@@ -289,7 +392,7 @@ class Hosted(unittest.TestCase):
         self.assertIn("gateway", operations[operations.index("rm") + 1 :])
         self.assertEqual(2, operations.count("--version"))
 
-    def test_hosted_read(self):
+    def test_hosted_read(self) -> None:
         data = self.setup("--github-user", "dev", "--target", "team/app")
         self.assertEqual("observed", data["state"])
         self.assertEqual("pending", data["capabilities"]["delivery"])
@@ -312,7 +415,7 @@ class Hosted(unittest.TestCase):
         self.assertFalse((self.checkout / "runs").exists())
         self.assertFalse((self.home / "issues.json").exists())
 
-    def test_preview_does_not_dispatch_or_expose_model_output(self):
+    def test_preview_does_not_dispatch_or_expose_model_output(self) -> None:
         self.assertEqual("planned", self.setup("--plan")["state"])
         self.assertFalse((self.checkout / "requests").exists())
         result = self.setup()
@@ -328,7 +431,7 @@ class Hosted(unittest.TestCase):
         path.write_text(json.dumps(result))
         self.assertEqual("evidence", self.setup("--plan", success=False)["blocker"])
 
-    def test_installation_has_real_policy_and_cli_pins_before_dispatch(self):
+    def test_installation_has_real_policy_and_cli_pins_before_dispatch(self) -> None:
         fault = self.home / "fault"
         for problem, blocker in (
             ("release-drift", "installation"),
@@ -343,7 +446,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual("v0.1.12-rhaiv.3", result["resources"]["cli_version"])
         self.assertRegex(result["proof"]["worker"]["policy"], r"^[a-f0-9]{64}$")
 
-    def test_missing_controls_block_probe(self):
+    def test_missing_controls_block_probe(self) -> None:
         (self.home / "fault").write_text("missing-controls")
         result = self.setup(success=False)
         self.assertEqual("qualification", result["blocker"])
@@ -352,7 +455,7 @@ class Hosted(unittest.TestCase):
         self.assertFalse((self.checkout / "requests").exists())
         self.assertFalse((self.home / "worker-jobs").exists())
 
-    def test_failures_are_distinct_and_provider_use_stops_at_denial(self):
+    def test_failures_are_distinct_and_provider_use_stops_at_denial(self) -> None:
         for fault, reason in (
             ("account", "identity"),
             ("destination", "destination"),
@@ -384,7 +487,7 @@ class Hosted(unittest.TestCase):
                     )
                 )
 
-    def assert_rejected_job(self, fault):
+    def assert_rejected_job(self, fault: str) -> None:
         (self.home / "fault").write_text(fault)
         self.setup(success=False)
         history = (self.home / "history").read_text()
@@ -393,40 +496,40 @@ class Hosted(unittest.TestCase):
         self.assertFalse((self.home / "worker-jobs").exists())
         self.assertFalse((self.checkout / "setup/claims").exists())
 
-    def test_reject_actor(self):
+    def test_reject_actor(self) -> None:
         self.assert_rejected_job("wrong-actor")
 
-    def test_reject_ref(self):
+    def test_reject_ref(self) -> None:
         self.assert_rejected_job("wrong-ref")
 
-    def test_reject_workflow(self):
+    def test_reject_workflow(self) -> None:
         self.assert_rejected_job("wrong-workflow")
 
-    def test_reject_repo(self):
+    def test_reject_repo(self) -> None:
         self.assert_rejected_job("wrong-repo")
 
-    def test_reject_event(self):
+    def test_reject_event(self) -> None:
         self.assert_rejected_job("event")
 
-    def test_reject_retry(self):
+    def test_reject_retry(self) -> None:
         self.assert_rejected_job("retry")
 
-    def test_reject_stale_attempt(self):
+    def test_reject_stale_attempt(self) -> None:
         self.assert_rejected_job("stale")
 
-    def test_reject_wrong_revision(self):
+    def test_reject_wrong_revision(self) -> None:
         self.assert_rejected_job("revision")
 
-    def test_reject_modified_request(self):
+    def test_reject_modified_request(self) -> None:
         self.assert_rejected_job("request")
 
-    def test_reject_mismatch_with_immutable_request_commit(self):
+    def test_reject_mismatch_with_immutable_request_commit(self) -> None:
         self.assert_rejected_job("snapshot")
 
-    def test_reject_modified_runtime(self):
+    def test_reject_modified_runtime(self) -> None:
         self.assert_rejected_job("runtime")
 
-    def test_changed_runtime_cannot_import_before_job_verification(self):
+    def test_changed_runtime_cannot_import_before_job_verification(self) -> None:
         command = next(
             x.split("run: ")[1]
             for x in (self.checkout / release.WORKFLOW).read_text().splitlines()
@@ -444,16 +547,7 @@ class Hosted(unittest.TestCase):
         self.assertNotEqual(0, job.returncode)
         self.assertFalse((self.checkout / "imported").exists())
 
-    def absent(self):
-        import shutil
-
-        provider_fixture.absent(self.home)
-        shutil.rmtree(self.checkout)
-        shutil.rmtree(self.home / ".config")
-        (self.home / "no-workspace").touch()
-        (self.home / "repo.json").unlink()
-
-    def test_preview_absent_repository_and_missing_grants(self):
+    def test_preview_absent_repository_and_missing_grants(self) -> None:
         self.absent()
         preview = self.setup("--plan")
         self.assertEqual("planned", preview["state"])
@@ -474,7 +568,7 @@ class Hosted(unittest.TestCase):
         for call in (self.home / "history").read_text().splitlines():
             self.assertFalse({"PUT", "POST", "PATCH", "login"} & set(json.loads(call)))
 
-    def test_create_once_and_resume_interrupted_install(self):
+    def test_create_once_and_resume_interrupted_install(self) -> None:
         self.absent()
         self.assertEqual("apps", self.setup(success=False)["blocker"])
         self.assertFalse((self.home / "repo.json").exists())
@@ -497,7 +591,7 @@ class Hosted(unittest.TestCase):
         for path, data in release.bundle(json.loads(self.baseline.read_text())["config"]).items():
             self.assertEqual(data, (self.checkout / path).read_bytes())
 
-    def test_permissions_and_tree_conflicts_stop_before_repairs(self):
+    def test_permissions_and_tree_conflicts_stop_before_repairs(self) -> None:
         repo = self.home / "repo.json"
         repo.write_text(json.dumps(dict(json.loads(repo.read_bytes()), has_issues=False)))
         for fault in (
@@ -528,7 +622,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual("observed", self.setup()["state"])
         self.assertTrue(json.loads(repo.read_bytes())["has_issues"])
 
-    def test_adopt_only_verified_baseline_and_preserve_history(self):
+    def test_adopt_only_verified_baseline_and_preserve_history(self) -> None:
         history = self.checkout / "notes.md"
         history.write_text("private history")
         old = self.checkout / "agentworks/cli.py"
@@ -555,7 +649,7 @@ class Hosted(unittest.TestCase):
         )
         self.assertEqual(before, {f: f.read_bytes() for f in before})
 
-    def test_alternate_gateway_and_workspace(self):
+    def test_alternate_gateway_and_workspace(self) -> None:
         self.absent()
         register(self.home, self.env, "office")
         self.config.update(gateway="office", workspace="delivery")
@@ -576,27 +670,27 @@ class Hosted(unittest.TestCase):
         self.assertEqual("repository", preview["first_incomplete"])
         self.assertEqual("personal", (self.home / "config/openshell/active_gateway").read_text())
 
-    def test_invalid_arguments_are_sanitized(self):
+    def test_invalid_arguments_are_sanitized(self) -> None:
         invalid = self.setup("--unsupported", "sensitive", success=False)
         self.assertEqual("arguments", invalid["blocker"])
         self.assertEqual("agentworks setup --help", invalid["next_action"])
         self.assertFalse((self.home / "history").exists())
 
-    def test_setup_stops_on_disabled_workflow_and_missing_tools(self):
+    def test_setup_stops_on_disabled_workflow_and_missing_tools(self) -> None:
         (self.home / "fault").write_text("disabled")
         self.assertEqual("access", self.setup(success=False)["blocker"])
         (self.home / "gh").unlink()
         self.assertEqual("login", self.setup("--plan", success=False)["blocker"])
         self.assertFalse((self.checkout / "requests").exists())
 
-    def test_unexpected_provider_material_never_enters_the_release(self):
+    def test_unexpected_provider_material_never_enters_the_release(self) -> None:
         data = json.loads(self.baseline.read_text())
         data["config"]["token"] = "sensitive"
         self.baseline.write_text(json.dumps(data))
         self.assertEqual("installation", self.setup("--apps-reviewed", success=False)["blocker"])
         self.assertFalse((self.checkout / "requests").exists())
 
-    def test_native_denial_identifies_the_separate_workspace(self):
+    def test_native_denial_identifies_the_separate_workspace(self) -> None:
         fault = self.home / "fault"
         for problem in ("interceptor", "wrong-control"):
             fault.write_text(problem)
@@ -604,7 +698,7 @@ class Hosted(unittest.TestCase):
         fault.write_text("tonic")
         self.assertEqual("planned", self.setup("--plan")["state"])
 
-    def test_running_validation_defers_upgrade(self):
+    def test_running_validation_defers_upgrade(self) -> None:
         path = self.checkout / "validations" / ("b" * 64 + ".json")
         path.parent.mkdir()
         path.write_text(json.dumps(dict(status="running")))
@@ -612,7 +706,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.baseline_time, self.baseline.stat().st_mtime_ns)
         self.assertEqual(self.files["factory.json"], (self.checkout / "factory.json").read_bytes())
 
-    def test_expired_grant_needs_another_registration(self):
+    def test_expired_grant_needs_another_registration(self) -> None:
         fault = self.home / "fault"
         fault.write_text("expired-grant")
         rejected = self.setup(success=False)
@@ -624,7 +718,7 @@ class Hosted(unittest.TestCase):
         self.assertNotEqual(rejected["execution"], observed["execution"])
         self.assertEqual(2, len(set((self.home / "worker-jobs").read_text().splitlines())))
 
-    def test_rotation_and_fresh_temporary_registration(self):
+    def test_rotation_and_fresh_temporary_registration(self) -> None:
         self.setup("--plan")
         self.env["AGENTWORKS_WORKER_CLIENT_SECRET"] = "sensitive-rotated"
         self.assertEqual("worker-account", self.setup("--plan", success=False)["blocker"])
@@ -635,7 +729,7 @@ class Hosted(unittest.TestCase):
         self.assertNotIn("sensitive", (self.home / "history").read_text())
         self.assertNotIn("sensitive", self.baseline.read_text())
 
-    def test_existing_dedicated_workspace_needs_explicit_review(self):
+    def test_existing_dedicated_workspace_needs_explicit_review(self) -> None:
         self.absent()
         (self.home / "no-workspace").unlink()
         (self.home / "fault").write_text("unlabelled")
@@ -650,7 +744,7 @@ class Hosted(unittest.TestCase):
         calls = [json.loads(line) for line in (self.home / "history").read_text().splitlines()]
         self.assertFalse(any("workspace" in c and ("create" in c or "add" in c) for c in calls))
 
-    def test_gateway_waits_for_effective_membership_preserving_personal_state(self):
+    def test_gateway_waits_for_effective_membership_preserving_personal_state(self) -> None:
         self.absent()
         personal = self.home / "personal-sandbox"
         personal.write_text("unpublished")
@@ -667,7 +761,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(1, history.count('"member", "add"'))
         self.assertEqual("unpublished", personal.read_text())
 
-    def test_workspace_writes_recover_without_duplicating_or_adopting(self):
+    def test_workspace_writes_recover_without_duplicating_or_adopting(self) -> None:
         self.absent()
         fault = self.home / "fault"
         fault.write_text("workspace-lost")
@@ -682,7 +776,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(1, sum("member" in c and "add" in c for c in calls))
         self.assertNotIn("sensitive", self.baseline.read_text())
 
-    def test_private_image_build_and_reuse(self):
+    def test_private_image_build_and_reuse(self) -> None:
         self.absent()
         (self.home / "fault").write_text("no-workspace")
         (self.home / "registry").write_text("{}")
@@ -701,7 +795,7 @@ class Hosted(unittest.TestCase):
             "registry", self.setup("--registry", "registry.test/dev/new", success=False)["blocker"]
         )
 
-    def test_worker_services(self):
+    def test_worker_services(self) -> None:
         data = self.setup("--jira-project", "LAB")
         proof = data["proof"]
         self.assertEqual("observed", data["capabilities"]["jira"])
@@ -715,7 +809,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual("read", proof["worker"]["permissions"]["jira"])
         self.assertNotIn("sensitive", json.dumps(data))
 
-    def test_missing_registration_and_service_denials(self):
+    def test_missing_registration_and_service_denials(self) -> None:
         self.assertEqual(
             "arguments", self.setup("--jira-user", "sensitive", success=False)["blocker"]
         )
@@ -739,7 +833,7 @@ class Hosted(unittest.TestCase):
                     self.assertEqual("pending", data["capabilities"]["project"])
         self.assertFalse((self.home / "issues.json").exists())
 
-    def test_registry_and_sandbox_policy(self):
+    def test_registry_and_sandbox_policy(self) -> None:
         for fault, reason in (
             ("public-image", "registry"),
             ("push-login", "registry"),
@@ -761,7 +855,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual("both", self.setup()["proof"]["worker"]["sandbox"])
         self.assertEqual("isolation", self.setup("--openshell-only", success=False)["blocker"])
 
-    def test_managed_runtime_upgrade_registers_new_release_after_verifying_old(self):
+    def test_managed_runtime_upgrade_registers_new_release_after_verifying_old(self) -> None:
         import shutil
 
         first = self.setup()
@@ -771,7 +865,7 @@ class Hosted(unittest.TestCase):
         with (alternate / "automation/agentworks/delivery.py").open("a") as runtime:
             runtime.write("\n# Next release\n")
 
-        def upgrade(*args, success=True):
+        def upgrade(*args: str, success: bool = True) -> SetupResult:
             result = subprocess.run(
                 [alternate / "bin/agentworks", "setup", "--json", *args],
                 env=self.env,
@@ -801,7 +895,7 @@ class Hosted(unittest.TestCase):
             ],
         )
 
-    def test_build_input_change_keeps_previous_digest(self):
+    def test_build_input_change_keeps_previous_digest(self) -> None:
         import shutil
 
         first = self.setup()

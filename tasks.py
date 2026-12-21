@@ -1,17 +1,21 @@
 """Development entry points. The installed CLI has no Invoke dependency."""
 
 import sys
-import tomllib
+from collections.abc import Callable
+from functools import partial
 
-from invoke import Exit, task
+from invoke.context import Context
+from invoke.exceptions import Exit
+from invoke.tasks import Task
 
-from tools import ROOT, selection, staging
+from tools import ROOT, selection, staging, typecheck
 from tools import install as installer
-from tools.imports import IMPORTED_PATHS
 from tools.organization import pin
 
+task = Task[Callable[..., None]]
 
-def local(action, *args, **kwargs):
+
+def local[R, **P](action: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     try:
         return action(*args, **kwargs)
     except ValueError as error:
@@ -21,7 +25,7 @@ def local(action, *args, **kwargs):
 
 
 @task
-def build(ctx, org_root=""):
+def build(ctx: Context, org_root: str = "") -> None:
     """Stage the plugin and any verified delivery inputs under .build."""
     verified = local(staging.build, org_root, saved=local(installer.saved))
     if verified:
@@ -29,19 +33,19 @@ def build(ctx, org_root=""):
 
 
 @task
-def install(ctx, org_root="", dev=False):
+def install(ctx: Context, org_root: str = "", dev: bool = False) -> None:
     """Install or upgrade the plugin and CLI. Use --dev for an isolated home."""
     print(local(installer.install, org_root=org_root, dev=dev))
 
 
 @task
-def uninstall(ctx, dev=False):
+def uninstall(ctx: Context, dev: bool = False) -> None:
     """Remove only the selected local agentworks installation."""
     print(local(installer.uninstall, dev=dev))
 
 
-@task(positional=[])
-def pin_org(ctx, revision="", org_root=""):
+@partial(task, positional=[])
+def pin_org(ctx: Context, revision: str = "", org_root: str = "") -> None:
     """Preview a reviewed local revision before replacing the private manifest."""
     if local(pin, revision, org_root, saved=local(installer.saved)):
         print("Saved the reviewed private dependency file.")
@@ -50,13 +54,13 @@ def pin_org(ctx, revision="", org_root=""):
 
 
 @task
-def clean(ctx):
+def clean(ctx: Context) -> None:
     """Remove disposable stages, preserving local settings."""
     local(staging.clean)
 
 
-@task(positional=[])
-def test(ctx, case=""):
+@partial(task, positional=[])
+def test(ctx: Context, case: str = "") -> None:
     """Select a single registered test method with --case."""
     try:
         name = selection.select(sys.argv[1:], case)
@@ -69,10 +73,10 @@ def test(ctx, case=""):
 
 
 @task
-def lint(ctx):
-    """Check all first-party Python, including tests, without executing tests."""
-    ruff = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["ruff"]
-    if set(ruff.get("extend-exclude", [])) != set(IMPORTED_PATHS):
-        raise Exit("Sync Ruff extend-exclude in pyproject.toml with tools.imports.IMPORTED_PATHS.")
+def lint(ctx: Context, strict: bool = False) -> None:
+    """Check first-party Python and tests. Use --strict to require zero typing errors."""
+    local(typecheck.check_scope)
     ctx.run("ruff check .")
     ctx.run("ruff format --check .")
+    if not local(typecheck.check, ROOT, strict=strict):
+        raise Exit("Fix typing errors or reduce the migration baseline.")

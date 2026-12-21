@@ -1,12 +1,18 @@
 """Controlled review subagent and parent, using the actual local fork and tests."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 
 import pagination as bug
 from bug_worker import DISCLOSURE, HOME, PRODUCT, TEST, check, commit, git, log
 
 
-def fix(task):
+def fix(task: JsonObject) -> JsonObject:
     state = task["checks"]
     draft_file = HOME / "draft.json"
     draft = json.loads(draft_file.read_bytes())
@@ -16,7 +22,7 @@ def fix(task):
         if task["permission"]["kind"] == "publisher":
             return dict(head=draft["head"])
         assert task["permission"]["kind"] == "reply"
-        replies = {}
+        replies: dict[str, str] = {}
         for item in pending["decisions"]:
             text = DISCLOSURE + draft["head"] + " " + item["reason"]
             draft.setdefault("replies", {})[item["id"]] = text

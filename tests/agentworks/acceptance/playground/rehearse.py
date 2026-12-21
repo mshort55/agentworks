@@ -6,14 +6,96 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 from ..records import ROOT, now, read, write
 
 REPO = "dev/agentworks-playground"
 
 
+class Pull(TypedDict):
+    html_url: str
+    state: str
+    number: int
+    draft: bool
+    auto_merge: None
+    body: str
+    head: dict[str, object]
+    base: dict[str, object]
+
+
+class Services(TypedDict):
+    repo: dict[str, object]
+    writes: list[str]
+    tree: list[dict[str, str]]
+    initial: dict[str, object]
+    installed: bool
+    refs: dict[str, str]
+    jira: list[dict[str, object]]
+    deliveries: NotRequired[dict[str, dict[str, object]]]
+    prs: NotRequired[list[Pull]]
+
+
+class Reservation(TypedDict):
+    lead: str
+    attempt: str
+    run: str
+    version: int
+    base: str
+    assignments: dict[str, dict[str, str]]
+
+
+class Response(TypedDict):
+    state: str
+    reservation: NotRequired[Reservation]
+
+
+def reservation(response: Response) -> Reservation:
+    assert "reservation" in response, response
+    return response["reservation"]
+
+
+class Interruption(TypedDict):
+    exit: int
+    attempt: str
+    reply: str
+    writes: list[str]
+
+
+class Takeover(TypedDict):
+    race: list[Response]
+    lost: Interruption
+    no_proof: Response
+    conflict: Response
+    conflict_writes: list[str]
+    wrong_scope: Response
+    recovered: Response
+    late: Response
+    stale: Response
+    lead: Response
+    late_lead: Response
+    retained: list[dict[str, object]]
+
+
+class Resume(TypedDict):
+    before: list[Pull]
+    after: list[Pull]
+    command: list[str]
+    resume: dict[str, object]
+
+
+class Journey(Resume):
+    competition: Takeover
+    tests: dict[str, dict[str, object]]
+    takeover: Response
+    stale: Response
+    released: Response
+    history: list[dict[str, object]]
+    retained: Services
+
+
 class Laptops:
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         self.path = root / "services.json"
         write(
             self.path,
@@ -33,12 +115,12 @@ class Laptops:
         )
         from .github import VERSION, files
 
-        tree = []
+        tree: list[dict[str, str]] = []
         for name, value in files().items():
             blob = value.encode()
             sha = hashlib.sha1(f"blob {len(blob)}\0".encode() + blob).hexdigest()
             tree.append(dict(path=name, type="blob", mode="100644", sha=sha))
-        db = read(self.path)
+        db = self.services()
         db.update(
             tree=tree,
             initial=db["repo"],
@@ -47,10 +129,13 @@ class Laptops:
         )
         write(self.path, db)
         (root / "gh").symlink_to(Path(__file__).with_name("controlled.py").resolve())
-        self.history = []
-        self.keys = {}
+        self.history: list[dict[str, object]] = []
+        self.keys: dict[str, Path] = {}
 
-    def owner(self, name):
+    def services(self) -> Services:
+        return cast(Services, read(self.path))
+
+    def owner(self, name: str) -> str:
         if name not in self.keys:
             key = self.path.parent / ("key-" + name)
             key.write_bytes(hashlib.sha256(("synthetic " + name).encode()).digest())
@@ -59,9 +144,9 @@ class Laptops:
             return hashlib.sha256(key.read_bytes()).hexdigest()
         return name
 
-    def call(self, owner, operation, *args, authorize=True):
+    def call(self, owner: str, operation: str, *flags: str, authorize: bool = True) -> Response:
         owner = self.owner(owner)
-        args = list(args)
+        args = list(flags)
         if "--writer" in args:
             i = args.index("--writer") + 1
             args[i] = self.owner(args[i])
@@ -89,25 +174,32 @@ class Laptops:
         result = subprocess.run(cmd, text=True, capture_output=True, env=env, cwd=cwd)
         if not result.stdout:
             raise ValueError(result.stderr)
-        observation = json.loads(result.stdout)
+        observation: Response = json.loads(result.stdout)
         safe = [Path(a).name if a.startswith("/") else a for a in cmd[3:]]
         self.history.append(
             dict(at=now(), command=safe, exit=result.returncode, response=observation)
         )
         return observation
 
-    def race(self):
+    def race(self) -> list[Response]:
         with ThreadPoolExecutor(2) as pool:
-            return list(pool.map(lambda who: self.call(who, "acquire"), ("one", "two")))
+            return list(pool.map(self.call, ("one", "two"), ("acquire", "acquire")))
 
 
-def takeover(lab):
+def takeover(lab: Laptops) -> Takeover:
     race = lab.race()
     (winner,) = [r for r in race if r["state"] == "reserved"]
-    current = winner["reservation"]
+    current = reservation(winner)
     name = "guided-api"
 
-    def send(who, operation, *extra, target=name, attempt=None, proof=None):
+    def send(
+        who: str,
+        operation: str,
+        *extra: str,
+        target: str = name,
+        attempt: str | None = None,
+        proof: object = None,
+    ) -> Response:
         nonlocal current
         if proof:
             path = lab.path.with_name("observation.json")
@@ -123,7 +215,7 @@ def takeover(lab):
             *extra,
         )
         if result["state"] == "updated":
-            current = result["reservation"]
+            current = reservation(result)
         return result
 
     lead = current["lead"]
@@ -147,9 +239,10 @@ def takeover(lab):
         ],
         capture_output=True,
     )
-    db = read(lab.path)
+    db = lab.services()
     assert child.returncode == 75 and not child.stdout
-    proof = dict(
+    issues = db["jira"]
+    proof: dict[str, object] = dict(
         run=current["run"],
         assignment=name,
         version=current["version"],
@@ -160,42 +253,49 @@ def takeover(lab):
         result="stopped",
         evidence="subprocess exited",
         complete=True,
-        issues=read(lab.path)["jira"],
+        issues=issues,
     )
     takeover = (*subject, "--writer", "next")
-    observations = dict(
-        race=race,
-        lost=dict(
-            exit=child.returncode,
-            attempt=api["attempt"],
-            reply=child.stdout.decode(),
-            writes=db["writes"][-1:],
-        ),
-        no_proof=send(lead, "recover", *takeover),
-        conflict=send(lead, "recover", *takeover, proof=dict(proof, issues=proof["issues"] * 2)),
-        conflict_writes=read(lab.path)["writes"][len(db["writes"]) :],
-        wrong_scope=send(
-            lead, "recover", *takeover, proof=dict(proof, issues=[dict(db["jira"][0], run="other")])
-        ),
-        recovered=send(lead, "recover", *takeover, proof=proof),
-        late=send("api", "guard", *decision, attempt=api["attempt"]),
+    lost = Interruption(
+        exit=child.returncode,
+        attempt=api["attempt"],
+        reply=child.stdout.decode(),
+        writes=db["writes"][-1:],
     )
+    no_proof = send(lead, "recover", *takeover)
+    conflict = send(lead, "recover", *takeover, proof=dict(proof, issues=issues * 2))
+    conflict_writes = lab.services()["writes"][len(db["writes"]) :]
+    wrong_scope = send(
+        lead, "recover", *takeover, proof=dict(proof, issues=[dict(db["jira"][0], run="other")])
+    )
+    recovered = send(lead, "recover", *takeover, proof=proof)
+    late = send("api", "guard", *decision, attempt=api["attempt"])
     successor = current["assignments"][name]["attempt"]
-    observations["stale"] = send(
-        "next", "guard", "--checkpoint", "work", "--revision", "b" * 64, attempt=successor
-    )
-    observations["lead"] = send(
+    stale = send("next", "guard", "--checkpoint", "work", "--revision", "b" * 64, attempt=successor)
+    new_lead = send(
         "replacement",
         "recover",
         target="lead",
         proof=dict(proof, owner=lead, attempt=old, assignment="lead", version=current["version"]),
     )
-    observations["late_lead"] = send(lead, "assign", "--writer", lead, target="setup", attempt=old)
-    observations["retained"] = read(lab.path)["jira"]
-    return observations
+    late_lead = send(lead, "assign", "--writer", lead, target="setup", attempt=old)
+    return Takeover(
+        race=race,
+        lost=lost,
+        no_proof=no_proof,
+        conflict=conflict,
+        conflict_writes=conflict_writes,
+        wrong_scope=wrong_scope,
+        recovered=recovered,
+        late=late,
+        stale=stale,
+        lead=new_lead,
+        late_lead=late_lead,
+        retained=lab.services()["jira"],
+    )
 
 
-def resume(lab, item, base, issue):
+def resume(lab: Laptops, item: dict[str, str], base: str, issue: str) -> Resume:
     from urllib.parse import quote
 
     branch = item["branch"]
@@ -211,7 +311,7 @@ def resume(lab, item, base, issue):
         approved={"ui.mjs": hashlib.sha256((root / "guided-ui/ui.mjs").read_bytes()).hexdigest()},
     )
 
-    def matches():
+    def matches() -> list[Pull]:
         rows = subprocess.check_output(
             [
                 "gh",
@@ -235,20 +335,23 @@ def resume(lab, item, base, issue):
         capture_output=True,
         check=True,
     )
-    return dict(before=before, command=command, resume=json.loads(result.stdout), after=matches())
+    return Resume(before=before, command=command, resume=json.loads(result.stdout), after=matches())
 
 
-def journey(lab):
+def journey(lab: Laptops) -> Journey:
     """Exercise ownership and fixture changes. Service responses here are synthetic."""
     from .change import repair
     from .github import files
 
     result = takeover(lab)
-    current = result["lead"]["reservation"]
+    current = reservation(result["lead"])
     lead = current["lead"]
-    sample = dict(competition=result, tests={})
+    tests: dict[str, dict[str, object]] = {}
+    resumed = stale = takeover_check = None
 
-    def send(name, operation, *flags, proof=None):
+    def send(
+        name: str, operation: str, *flags: str, proof: dict[str, object] | None = None
+    ) -> Response:
         nonlocal current
         lead_op = operation in ("assign", "decision", "release")
         actor = (
@@ -275,10 +378,10 @@ def journey(lab):
             actor["owner"], operation, "--assignment", name, "--attempt", actor["attempt"], *flags
         )
         if response["state"] == "updated":
-            current = response["reservation"]
+            current = reservation(response)
         return response
 
-    def decision(name, step, revision):
+    def decision(name: str, step: str, revision: str) -> None:
         flags = ("--checkpoint", step, "--revision", revision)
         send(name, "decision", "--subject", current["assignments"][name]["attempt"], *flags)
         send(name, "guard", *flags)
@@ -303,13 +406,13 @@ def journey(lab):
         if name != "guided-api":
             decision(name, "submit" if automated else "work", digest)
         item = current["assignments"][name]
-        sample["tests"][name] = repair(root, name)
+        tests[name] = repair(root, name)
         head = hashlib.sha1(
             (root / ("tasks.py" if name.endswith("-api") else "ui.mjs")).read_bytes()
         ).hexdigest()
         if not automated:
             decision(name, "publish", head)
-        db = read(lab.path)
+        db = lab.services()
         key = "LAB-7" if name == "guided-api" else "LAB-" + str(number + 7)
         reference = item.get("reference", "agentworks-" + digest[:32])
         if automated:
@@ -336,7 +439,7 @@ def journey(lab):
         url = f"https://github.com/{REPO}/pull/{num}"
         repo = dict(full_name=REPO)
         prs.append(
-            dict(
+            Pull(
                 html_url=url,
                 state="open",
                 number=num,
@@ -348,7 +451,7 @@ def journey(lab):
             )
         )
         write(lab.path, db)
-        proof = dict(
+        proof: dict[str, object] = dict(
             source="Jira MCP",
             complete=True,
             handoff=url,
@@ -360,23 +463,32 @@ def journey(lab):
         )
         send(name, "sync", proof=proof)
         if name == "guided-ui":
-            sample.update(resume(lab, current["assignments"][name], current["base"], key))
+            resumed = resume(lab, current["assignments"][name], current["base"], key)
         if automated:
-            sample["takeover"] = send(name, "guard", "--checkpoint", "submit", "--revision", digest)
-        db = read(lab.path)
+            takeover_check = send(name, "guard", "--checkpoint", "submit", "--revision", digest)
+        db = lab.services()
+        assert "prs" in db
         db["prs"][-1]["draft"] = False
         if automated:
+            assert "deliveries" in db
             db["deliveries"][digest].update(
                 status="complete", stage="handoff", handoff=dict(pr=url, tested=head)
             )
         if name == "guided-api":
             db["prs"][-1]["head"]["sha"] = "e" * 40
             write(lab.path, db)
-            sample["stale"] = send(name, "finish", proof=proof)
+            stale = send(name, "finish", proof=proof)
             db["prs"][-1]["head"]["sha"] = head
         write(lab.path, db)
         send(name, "finish", proof=proof)
-    sample["released"] = send("lead", "release")
-    sample["history"] = lab.history
-    sample["retained"] = read(lab.path)
-    return sample
+    assert resumed is not None and stale is not None and takeover_check is not None
+    return Journey(
+        **resumed,
+        competition=result,
+        tests=tests,
+        takeover=takeover_check,
+        stale=stale,
+        released=send("lead", "release"),
+        history=lab.history,
+        retained=lab.services(),
+    )

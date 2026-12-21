@@ -6,12 +6,23 @@ import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 
 from test_factory import ROOT
 
 
+class SetupResult(TypedDict):
+    state: str
+    steps: dict[str, str]
+    responsible: str
+    action: str
+    cli_version: str
+    next_action: str
+    blocker: str
+
+
 class SetupCLI(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
@@ -46,7 +57,7 @@ esac
 """)
         self.engine.chmod(0o700)
 
-    def run_setup(self, *args, success=False):
+    def run_setup(self, *args: str, success: bool = False) -> SetupResult:
         p = subprocess.run(
             [ROOT / "bin/agentworks", "setup", *args],
             cwd=self.home,
@@ -59,9 +70,10 @@ esac
         self.assertEqual(success, p.returncode == 0, p.stdout + p.stderr)
         self.assertEqual("", p.stderr)
         self.assertNotIn("sensitive", p.stdout)
-        return json.loads(p.stdout) if "--json" in args else p.stdout
+        self.assertIn("--json", args)
+        return json.loads(p.stdout)
 
-    def test_fresh_preview_reports_prerequisites_without_installing(self):
+    def test_fresh_preview_reports_prerequisites_without_installing(self) -> None:
         before = set(self.home.iterdir())
         data = self.run_setup("--plan", "--json", success=True)
         self.assertEqual(
@@ -77,7 +89,7 @@ esac
         self.assertIn("Docker", blocked["next_action"])
         self.assertEqual(before, set(self.home.iterdir()))
 
-    def test_install_reuse_upgrade_and_integrity(self):
+    def test_install_reuse_upgrade_and_integrity(self) -> None:
         self.assertEqual("installed", self.run_setup("--json")["steps"]["cli"])
         self.assertEqual(self.binary.read_bytes(), self.installed.read_bytes())
         self.assertEqual("reuse", self.run_setup("--plan", "--json")["steps"]["cli"])

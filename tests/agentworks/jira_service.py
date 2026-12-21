@@ -1,12 +1,18 @@
 """Controlled Jira MCP stdio transport for the isolated delivery worker."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import os
 import sys
 from pathlib import Path
 
 
-def invoke(tool, args):
+def invoke(tool: str, args: JsonObject) -> JsonObject | list[JsonObject]:
     home = Path.home()
     mode = (home / "mode").read_text()
     assert os.environ["JIRA_SERVER_URL"] == "https://jira.invalid"
@@ -31,6 +37,7 @@ def invoke(tool, args):
         match = re.fullmatch(
             r'issue in linkedIssues\("([A-Z]+-\d+)", "is blocked by"\)', args["jql"]
         )
+        assert match
         saved = json.loads((home / (match[1] + ".json")).read_bytes())
         return [dict(key=key) for key in saved.get("blocks", {})]
     if tool in ("get_issue", "transition_issue", "update_issue", "add_comment", "edit_comment"):

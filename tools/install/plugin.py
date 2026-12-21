@@ -13,7 +13,7 @@ SELECTOR = f"{NAME}@{NAME}"
 CACHE = Path("plugins/cache") / NAME / NAME
 
 
-def _metadata(plugin):
+def _metadata(plugin: Path) -> dict[str, object]:
     descriptor = json.loads((plugin / ".codex-plugin/plugin.json").read_bytes())
     marketplace = json.loads((plugin / ".agents/plugins/marketplace.json").read_bytes())
     if (
@@ -28,8 +28,8 @@ def _metadata(plugin):
     return descriptor
 
 
-def _skills(root):
-    result = {}
+def _skills(root: Path) -> dict[Path, bytes]:
+    result: dict[Path, bytes] = {}
     for path in (root / "skills").rglob("*"):
         if path.is_symlink() or not (path.is_file() or path.is_dir()):
             raise ValueError("Unexpected plugin skill file type.")
@@ -38,7 +38,7 @@ def _skills(root):
     return result
 
 
-def register(home, plugin):
+def register(home: Path, plugin: Path) -> None:
     """Install into a disposable Codex home only. Verify what Codex actually cached."""
     descriptor = _metadata(plugin)
     expected = _skills(plugin)
@@ -69,11 +69,11 @@ def register(home, plugin):
         raise ValueError("Codex did not install the verified plugin contents.")
 
 
-def _config(raw):
+def _config(raw: bytes) -> dict[str, dict[str, dict[str, object]]]:
     return tomllib.loads(raw.decode("utf-8"))
 
 
-def prepare(release, current):
+def prepare(release: Path, current: Path) -> str:
     """Build the cache for a release. Only the stable pointer should appear in settings."""
     source = release / "plugin"
     with tempfile.TemporaryDirectory(dir=release) as sandbox:
@@ -95,7 +95,7 @@ def prepare(release, current):
     return "\n# Managed by agentworks\n" + block.decode().strip() + "\n# End agentworks\n"
 
 
-def settings(home, old="", new=""):
+def settings(home: Path, old: str = "", new: str = "") -> tuple[bytes, bytes]:
     """Return a checked before/after pair without modifying user configuration."""
     config = home / "config.toml"
     if config.is_symlink():

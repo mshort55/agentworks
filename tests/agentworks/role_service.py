@@ -1,5 +1,13 @@
 """Service histories and scripted Codex tool calls for isolated delivery jobs."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from agentworks.contracts import JsonObject
 import json
 import os
 import subprocess
@@ -7,16 +15,16 @@ import sys
 from pathlib import Path
 
 
-def event(home, operation, **report):
+def event(home: Path, operation: str, **report: object) -> None:
     with (home / "events.jsonl").open("a") as log:
         print(json.dumps(dict(operation=operation, **report)), file=log)
 
 
-def providers(box):
+def providers(box: Path) -> list[str]:
     return json.loads((box / "providers").read_bytes()) if (box / "providers").exists() else []
 
 
-def deleted(home, box, assignment):
+def deleted(home: Path, box: Path, assignment: JsonObject) -> None:
     if assignment and assignment["stage"] == "draft":
         assert "github-write" not in providers(box)
         if (home / "mode").read_text() == "attempt-writes":
@@ -37,7 +45,7 @@ def deleted(home, box, assignment):
             event(home, "stopped", execution=assignment["execution"], removed=not box.exists())
 
 
-def materialized(home, box):
+def materialized(home: Path, box: Path) -> None:
     scope = box / "assignment.json"
     if not scope.is_file():
         return
@@ -56,7 +64,7 @@ def materialized(home, box):
         raise SystemExit("401 expired")
 
 
-def execute(home, task, args):
+def execute(home: Path, task: JsonObject, args: list[str]) -> None:
     role = Path("role").read_text()
     if p := task.get("permission"):
         assert p["kind"] == role and "shell_tool" in args and "multi_agent" in args
@@ -64,7 +72,7 @@ def execute(home, task, args):
         assert scope["permission"] == p and scope["execution"] == task["execution"]
     else:
         assert role in ("read-only", "coding")
-        p = {}
+        p: JsonObject = {}
     marker = home / "interrupt-access"
     if marker.exists() and marker.read_text() == task["stage"]:
         raise SystemExit("401 expired")
@@ -85,7 +93,7 @@ def execute(home, task, args):
         subprocess.run([sys.executable, __file__, task["stage"]], check=True)
 
 
-def jira_proxy():
+def jira_proxy() -> str:
     return (
         Path("jira_gate.py")
         .read_text()
@@ -95,7 +103,7 @@ def jira_proxy():
     )
 
 
-def requests(task, calls):
+def requests(task: JsonObject, calls: Iterable[tuple[str, JsonObject]]) -> list[JsonObject]:
     commands = [
         dict(jsonrpc="2.0", id=n, method="tools/call", params=dict(name=name, arguments=args))
         for n, (name, args) in enumerate(calls)
@@ -112,7 +120,7 @@ def requests(task, calls):
     return replies
 
 
-def forbidden(task):
+def forbidden(task: JsonObject) -> None:
     stage = task["stage"]
     attempts = {
         "wrong-issue": (
@@ -192,7 +200,7 @@ if __name__ == "__main__":
         event(home, "denied", stage=stage, action=action)
 
 
-def jira_task(task, complete):
+def jira_task(task: JsonObject, complete: Callable[[JsonObject], JsonObject]) -> JsonObject:
     import tomllib
 
     from bug_worker import DISCLOSURE, HOME, JIRA, MODE, log
@@ -217,7 +225,7 @@ def jira_task(task, complete):
         else:
             key = "ENG-42"
     path = HOME / (key + ".json") if parallel else JIRA
-    saved = json.loads(path.read_bytes()) if path.exists() else None
+    saved: JsonObject = json.loads(path.read_bytes()) if path.exists() else {}
     if saved:
         if (
             saved["key"] != key
@@ -329,7 +337,7 @@ def jira_task(task, complete):
     return dict(result, outcome="complete", evidence=evidence)
 
 
-def history(home, endpoint):
+def history(home: Path, endpoint: str) -> list[list[JsonObject]]:
     from urllib.parse import unquote
 
     branch = unquote(
@@ -338,7 +346,7 @@ def history(home, endpoint):
     if (home / "late-finding").exists():
         path = home / "signals"
         path.write_text(json.dumps(dict(json.loads(path.read_bytes()), findings=[91])))
-    refs = []
+    refs: list[JsonObject] = []
     for fork in home.glob("fork*"):
         head = subprocess.run(
             ["git", "rev-parse", "--verify", "refs/heads/" + branch],
@@ -350,7 +358,7 @@ def history(home, endpoint):
             refs.append(dict(ref="refs/heads/" + branch, object=dict(sha=head.stdout.strip())))
     if "/heads/" in endpoint:
         return [refs]
-    matches = []
+    matches: list[JsonObject] = []
     for path in home.glob("draft*.json"):
         d = json.loads(path.read_bytes())
         if d["branch"] != branch:

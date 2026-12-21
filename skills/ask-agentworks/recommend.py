@@ -2,9 +2,16 @@
 
 import json
 import sys
+from collections.abc import Iterable
 
 
-def recommend(intent, skills=(), verified=False, cli=False, hosted=False):
+def recommend(
+    intent: str,
+    skills: Iterable[str] = (),
+    verified: bool = False,
+    cli: bool = False,
+    hosted: bool = False,
+) -> str:
     installed = set(skills)
     if intent == "plan":
         for name in ("grill-with-docs", "to-spec", "prototype"):

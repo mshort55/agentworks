@@ -1,5 +1,14 @@
 """Private sandbox reservations survive a lost CLI reply or an interrupted job."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .gateway import Workspace
 import json
 import re
 import secrets
@@ -7,30 +16,30 @@ import secrets
 from .github import Repository
 
 
-def scope(config):
+def scope(config: JsonObject) -> JsonObject:
     return {
         key: config[key]
         for key in ("installation", "gateway_id", "workspace", "workspace_id", "image")
     }
 
 
-def valid_id(value):
+def valid_id(value: object) -> bool | re.Match[str] | None:
     return isinstance(value, str) and re.fullmatch("[a-zA-Z0-9_.-]{1,128}", value)
 
 
-def path(name):
+def path(name: str) -> str:
     if not isinstance(name, str) or not re.fullmatch("aw-[a-f0-9]{16}", name):
         raise ValueError("Invalid sandbox name")
     return f"sandboxes/{name}.json"
 
 
-def index(execution):
+def index(execution: str) -> str:
     if not isinstance(execution, str) or not re.fullmatch("[a-f0-9]{32}", execution):
         raise ValueError("Invalid sandbox execution")
     return f"sandboxes/executions/{execution}.json"
 
 
-def reserve(workspace, execution, role):
+def reserve(workspace: Workspace, execution: str, role: str) -> str:
     """Claim a fresh DNS label and index it before any gateway mutation."""
     repo = Repository(workspace.config["owner"])
     name = "aw-" + secrets.token_hex(8)
@@ -51,11 +60,11 @@ def reserve(workspace, execution, role):
     return name
 
 
-def read(repo, config, name):
+def read(repo: Repository, config: JsonObject, name: str) -> tuple[JsonObject, str]:
     raw, sha = repo.read(path(name))
     saved = json.loads(raw or "{}")
     if (
-        not isinstance(saved, dict)
+        not is_object(saved)
         or saved.get("name") != name
         or any(saved.get(k) != v for k, v in scope(config).items())
         or not isinstance(saved.get("marker"), str)
@@ -68,11 +77,11 @@ def read(repo, config, name):
     return saved, sha
 
 
-def lookup(workspace, name):
+def lookup(workspace: Workspace, name: str) -> JsonObject:
     return read(Repository(workspace.config["owner"]), workspace.config, name)[0]
 
 
-def reservations(config, execution):
+def reservations(config: JsonObject, execution: str) -> list[JsonObject]:
     repo = Repository(config["owner"])
     raw, _ = repo.read(index(execution))
     names = json.loads(raw or "[]")
@@ -84,11 +93,11 @@ def reservations(config, execution):
     return records
 
 
-def by_execution(workspace, execution):
+def by_execution(workspace: Workspace, execution: str) -> list[str]:
     return [record["name"] for record in reservations(workspace.config, execution)]
 
 
-def start(workspace, name):
+def start(workspace: Workspace, name: str) -> JsonObject:
     """Fence a second create even if the first command never returned."""
     repo = Repository(workspace.config["owner"])
     saved, sha = read(repo, workspace.config, name)
@@ -99,13 +108,13 @@ def start(workspace, name):
     return saved
 
 
-def verify(workspace, name, metadata):
+def verify(workspace: Workspace, name: str, metadata: JsonObject) -> JsonObject:
     """Bind the first matching observation. A name alone never proves ownership."""
     repo = Repository(workspace.config["owner"])
     saved, sha = read(repo, workspace.config, name)
     if (
         not saved["attempted"]
-        or not isinstance(metadata, dict)
+        or not is_object(metadata)
         or metadata.get("name") != name
         or metadata.get("workspace") != saved["workspace"]
         or not isinstance(metadata.get("annotations"), dict)

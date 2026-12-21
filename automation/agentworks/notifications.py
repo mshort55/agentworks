@@ -1,5 +1,16 @@
 """Actions-authored private run issue. Notification failures never block work."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
+    from .github import Repository
 import json
 
 from .github import api
@@ -7,7 +18,7 @@ from .github import api
 DISCLOSURE = "Co-authored with agentworks AI agents."
 
 
-def open_run(repo, record, *, first):
+def open_run(repo: Repository, record: JsonObject, *, first: bool) -> None:
     title = "agentworks " + record["run"]
     body = DISCLOSURE + "\n\n" + record["url"]
     path = repo.root + "/issues"
@@ -51,11 +62,11 @@ def open_run(repo, record, *, first):
 ERRORS = (RuntimeError, ValueError, KeyError, TypeError, OSError)
 
 
-def mention(repo, issue, event, action, uncertain=False):
+def mention(repo: Repository, issue: int, event: str, action: str, uncertain: bool = False) -> str:
     path = repo.root + f"/issues/{issue}/comments"
     body = f"{DISCLOSURE}\n\n@{repo.owner} {action}\n\n<!-- agentworks:{event} -->"
 
-    def find():
+    def find() -> str | None:
         return next(
             (
                 row["html_url"]
@@ -74,7 +85,7 @@ def mention(repo, issue, event, action, uncertain=False):
     return url
 
 
-def state(repo, number, desired):
+def state(repo: Repository, number: int, desired: str) -> None:
     path = repo.root + f"/issues/{number}"
     if api(path)["state"] != desired:
         api(path, "PATCH", dict(state=desired))
@@ -82,7 +93,7 @@ def state(repo, number, desired):
             raise ValueError("Issue state unverified")
 
 
-def test_mention(repo, request, *, reconcile=False):
+def test_mention(repo: Repository, request: JsonObject, *, reconcile: bool = False) -> None:
     """Claim once before any post. Resolve a lost reply by reading the same event."""
     event = request["execution"]
     path = f"setup/mentions/{event}.json"
@@ -121,7 +132,7 @@ def test_mention(repo, request, *, reconcile=False):
         repo.put(path, json.dumps(status).encode(), sha)
 
 
-def events(record):
+def events(record: JsonObject) -> Iterator[tuple[str, JsonObject]]:
     """Use stable discussion and commit evidence across retries."""
     from hashlib import sha256
 
@@ -156,13 +167,13 @@ def events(record):
             yield sha256(identity.encode()).hexdigest(), dict(action=action, discussion=discussion)
 
 
-def sync(repo, path, retry=None):
+def sync(repo: Repository, path: str, retry: str | None = None) -> None:
     """Serialize one issue's operations. Never retry unrelated work."""
     from .review import attempt
 
     while True:
         data, sha = repo.read(path)
-        root = json.loads(data)
+        root = load_record(data)
         if "notification" not in root:
             return
         notice = root["notification"]
@@ -233,13 +244,13 @@ def sync(repo, path, retry=None):
             for index in range(2):
                 try:
                     if event in ("closed", "open"):
-                        current = json.loads(repo.read(path)[0])
+                        current = load_record(repo.read(path)[0])
                         if current != root:
                             break
                         state(repo, notice["number"], event)
                         notice["state"] = event
                     else:
-                        current = json.loads(repo.read(path)[0])
+                        current = load_record(repo.read(path)[0])
                         if current["revision"] != root["revision"] or event in current[
                             "notification"
                         ].get("superseded", {}):
@@ -265,7 +276,7 @@ def sync(repo, path, retry=None):
         notice.pop("pending")
         while True:
             raw, sha = repo.read(path)
-            latest = json.loads(raw)
+            latest = load_record(raw)
             if (
                 latest["revision"] != root["revision"]
                 or latest["notification"].get("writer") != attempt()

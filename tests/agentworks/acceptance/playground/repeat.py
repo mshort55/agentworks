@@ -1,5 +1,14 @@
 """Lose the terminal receipt twice and recover each through the installed skill."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_factory import FactoryFixture
+
+    from ..records import Assessment, Observation, Shared
 import base64
 import json
 import os
@@ -11,7 +20,7 @@ from ..records import ROOT, now, read, write
 from .github import REPO, files
 
 
-def history(f):
+def history(f: FactoryFixture) -> JsonObject:
     return {
         key: {p.stem: read(p) for p in sorted(folder.glob(pattern))}
         for key, folder, pattern in [
@@ -22,7 +31,7 @@ def history(f):
     }
 
 
-def run(shared):
+def run(shared: Shared) -> JsonObject:
     import guided_codex
     from test_factory import FactoryFixture
 
@@ -32,7 +41,7 @@ def run(shared):
     product = f.home / "product"
     product.mkdir()
 
-    def git(*args):
+    def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=product, text=True).strip()
 
     git("init", "-q", "-b", "main")
@@ -146,7 +155,8 @@ def run(shared):
     return data
 
 
-def review(data):
+def review(data: Observation) -> Assessment:
+    data = cast(JsonObject, data)
     retry = "Run bin/verify-agentworks run --check interaction.repeat-run"
     previous = data["initial"]
     if any(previous.values()) or len(data["calls"]) != 2:

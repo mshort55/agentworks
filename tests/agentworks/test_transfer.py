@@ -3,12 +3,14 @@
 import json
 import subprocess
 import unittest
+from collections.abc import Callable
+from typing import TypedDict
 
 from test_delivery import DeliveryFixture
 
 
 class Transfer(DeliveryFixture):
-    def test_publisher_receives_only_the_verified_commit_after_restart(self):
+    def test_publisher_receives_only_the_verified_commit_after_restart(self) -> None:
         run = self.submit()
         self.assertEqual("checks", run["stage"], run.get("error"))
         (transfer,) = self.events("transfer")
@@ -21,7 +23,7 @@ class Transfer(DeliveryFixture):
         self.assertEqual(1, len(self.events("delete-service")))
         self.assertEqual(1, len(self.events("push")))
 
-    def test_racing_creation_cannot_advance_even_an_ancestor_of_the_tested_commit(self):
+    def test_racing_creation_cannot_advance_even_an_ancestor_of_the_tested_commit(self) -> None:
         run = self.submit("race")
         self.assertEqual("failed", run["status"])
         self.assertEqual("draft", run["stage"])
@@ -35,7 +37,7 @@ class Transfer(DeliveryFixture):
         ).strip()
         self.assertEqual(run["implementation"]["start"], tip)
 
-    def test_uncertain_service_cleanup_stops_source_and_blocks_push_until_reconciled(self):
+    def test_uncertain_service_cleanup_stops_source_and_blocks_push_until_reconciled(self) -> None:
         (self.home / "fail-unexpose").touch()
         run = self.submit()
         self.assertEqual("failed", run["status"])
@@ -51,10 +53,16 @@ class Transfer(DeliveryFixture):
         self.assertFalse(source.exists())
 
 
+class Metadata(TypedDict):
+    port: int
+    size: int
+    digest: str
+
+
 class ServiceWorker(unittest.TestCase):
     """Exercise the worker subprocess with Git repositories and a loopback client."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         import tempfile
         from pathlib import Path
 
@@ -76,12 +84,14 @@ class ServiceWorker(unittest.TestCase):
         (self.product / "pages.py").write_text(pagination.FIX)
         self.git("commit", "-asm", "Exercise tested transfer")
 
-    def git(self, *args):
+    def git(self, *args: str) -> str:
         return subprocess.check_output(
             ["git", *args], env=self.env, cwd=self.product, text=True
         ).strip()
 
-    def export(self, *, request=None, **changes):
+    def export(
+        self, *, request: Callable[[Metadata], None] | None = None, **changes: object
+    ) -> bytes:
         import sys
         from hashlib import sha256
 
@@ -105,6 +115,7 @@ class ServiceWorker(unittest.TestCase):
             stderr=subprocess.PIPE,
         ) as process:
             try:
+                assert process.stdin is not None and process.stdout is not None
                 process.stdin.write(json.dumps(dict(value, **changes)).encode())
                 process.stdin.close()
                 metadata = process.stdout.readline()
@@ -115,11 +126,11 @@ class ServiceWorker(unittest.TestCase):
             finally:
                 process.kill()
 
-    def test_source_refuses_changed_remote_after_verification(self):
+    def test_source_refuses_changed_remote_after_verification(self) -> None:
         self.git("remote", "set-url", "--push", "publish", "https://github.com/dev/unrelated.git")
         self.assertFalse(self.export())
 
-    def test_verify_signer_and_all_new_commits_using_only_the_approved_public_key(self):
+    def test_verify_signer_and_all_new_commits_using_only_the_approved_public_key(self) -> None:
         key = self.root / "fixture"
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, env=self.env
@@ -135,7 +146,7 @@ class ServiceWorker(unittest.TestCase):
             self.export(signing_required=True, signer="ssh-ed25519 " + "B" * 68, start=unsigned)
         )
 
-    def test_ignore_hostile_config_and_reject_dirty_or_unsupported_sources(self):
+    def test_ignore_hostile_config_and_reject_dirty_or_unsupported_sources(self) -> None:
         trap = self.root / "executed"
         hook = self.product / ".git/hooks/pre-push"
         hook.write_text("#!/bin/sh\ntouch " + str(trap) + "\n")
@@ -156,11 +167,11 @@ class ServiceWorker(unittest.TestCase):
         self.assertFalse(self.export())
         self.assertFalse(trap.exists())
 
-    def test_service_rejects_another_bearer_and_releases_the_pack_only_once(self):
+    def test_service_rejects_another_bearer_and_releases_the_pack_only_once(self) -> None:
         from hashlib import sha256
         from http.client import HTTPConnection
 
-        def fetch(metadata, bearer):
+        def fetch(metadata: Metadata, bearer: str) -> tuple[int, bytes]:
             connection = HTTPConnection("127.0.0.1", metadata["port"], timeout=2)
             try:
                 connection.request("GET", "/pack", headers={"Authorization": "Bearer " + bearer})
@@ -169,12 +180,12 @@ class ServiceWorker(unittest.TestCase):
             finally:
                 connection.close()
 
-        def deny(metadata):
+        def deny(metadata: Metadata) -> None:
             status, data = fetch(metadata, "unrelated")
             self.assertEqual(403, status)
             self.assertNotIn(b"PACK", data)
 
-        def receive(metadata):
+        def receive(metadata: Metadata) -> None:
             status, data = fetch(metadata, "single-use")
             self.assertEqual(200, status)
             self.assertEqual(b"PACK", data[:4])

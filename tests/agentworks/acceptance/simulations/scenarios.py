@@ -1,5 +1,12 @@
 """Interaction cases at the CLI and installed GitHub Actions entry points."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_parallel import Parallel
 import hashlib
 import json
 import os
@@ -20,7 +27,7 @@ from ..records import ROOT, read, write
 
 
 class Concurrent(Parallel):
-    def test_independent_retry_and_resume(self):
+    def test_independent_retry_and_resume(self) -> None:
         denied, decision = self.home / "denied", self.home / "decision"
         denied.touch()
         decision.touch()
@@ -32,14 +39,14 @@ class Concurrent(Parallel):
         )
         self.cli("check-pr", run["issues"]["complete"]["draft"]["pr"])
 
-        def status():
+        def status() -> dict[str, JsonObject]:
             return json.loads(self.cli("status", run["link"]))["issues"]
 
         first = status()
         self.assertEqual("failed", first["denied"]["status"])
         self.assertEqual("waiting", first["decision"]["status"])
         self.assertEqual("handoff", first["complete"]["stage"])
-        self.assertEqual("open", read(self.home / "issues.json")[0]["state"])
+        self.assertEqual("open", json.loads((self.home / "issues.json").read_text())[0]["state"])
         denied.unlink()
         write(self.home / "signals", {})
         self.cli("retry", run["link"], "--issue", "denied")
@@ -58,7 +65,7 @@ class Concurrent(Parallel):
 
 
 class Pagination(Checks):
-    def test_later_ci_failure(self):
+    def test_later_ci_failure(self) -> None:
         failed = self.begin(ci="SUCCESS", required="FAILURE", truncate="checks")
         self.assertEqual("failed", failed["status"])
         self.assertFalse(self.events("promote"))
@@ -67,7 +74,7 @@ class Pagination(Checks):
         self.assertEqual(1, len(self.events("fix-push")))
         self.assertFalse(self.events("promote"))
 
-    def test_unresolved_later_thread(self):
+    def test_unresolved_later_thread(self) -> None:
         self.begin(ci="SUCCESS")
         failed = self.tick(30, rabbit="Review completed", findings=[1, 2], truncate="threads")
         self.assertEqual("failed", failed["status"])
@@ -77,7 +84,7 @@ class Pagination(Checks):
         self.assertEqual(2, len(self.events("reply")))
         self.assertEqual(1, len(self.events("fix-push")))
 
-    def test_interrupted_reference_lookup(self):
+    def test_interrupted_reference_lookup(self) -> None:
         marker = self.home / "truncate-search"
         marker.touch()
         run = self.submit("paged")
@@ -88,7 +95,7 @@ class Pagination(Checks):
         self.assertEqual(1, len(self.events("create")))
         self.assertEqual(1, len(self.events("implement")))
 
-    def test_new_required_status(self):
+    def test_new_required_status(self) -> None:
         self.begin(ci="SUCCESS")
         waiting = self.tick(30, rabbit="Review completed", required="PENDING")
         self.assertEqual("pending", waiting["checks"]["ci"])
@@ -99,8 +106,8 @@ class Pagination(Checks):
 
 
 class CheckNow(Parallel):
-    def test_watched_check_from_installed_skill(self):
-        self.dispatches = []
+    def test_watched_check_from_installed_skill(self) -> None:
+        self.dispatches: list[JsonObject] = []
         run = self.start(ticket("watch"))
         self.root = self.home
         from ..staging import install
@@ -157,7 +164,7 @@ class CheckNow(Parallel):
 
 
 class ReviewHead(Checks):
-    def test_previous_head_and_open_thread(self):
+    def test_previous_head_and_open_thread(self) -> None:
         first = self.begin(ci="SUCCESS")
         old = first["review"]["tested"]
         corrected = self.tick(50, rabbit="Review completed", findings=[0, 1])
@@ -185,7 +192,7 @@ class ReviewHead(Checks):
         self.assertEqual(1, len(self.events("fix-push")))
         self.assertEqual(1, len(self.events("batch")))
 
-    def test_published_guide_replaces_original(self):
+    def test_published_guide_replaces_original(self) -> None:
         import subprocess
 
         guide = self.product / "REVIEW.md"
@@ -211,11 +218,11 @@ class ReviewHead(Checks):
 
 
 class Delivered(SupersededAlert):
-    def test_old_comment_links_to_the_superseded_decision(self):
+    def test_old_comment_links_to_the_superseded_decision(self) -> None:
         self.plan.write_text("Unresolved first plan")
         link = self.cli("submit", *self.selection, "--plan", "plan.txt").strip()
         old = json.loads(self.cli("status", link))
-        previous = read(self.home / "issues.json")[0]["comments"]
+        previous = json.loads((self.home / "issues.json").read_text())[0]["comments"]
         self.assertTrue(previous)
         pagination.seed(self.home)
         (self.home / "mode").write_text("")
@@ -235,11 +242,13 @@ class Delivered(SupersededAlert):
         )
         final = json.loads(self.cli("status", link))
         self.assertNotEqual(old["revision"], final["revision"])
-        self.assertEqual(previous, read(self.home / "issues.json")[0]["comments"])
+        self.assertEqual(
+            previous, json.loads((self.home / "issues.json").read_text())[0]["comments"]
+        )
 
 
 class Retested(Publication):
-    def test_retest_and_approve_the_new_head(self):
+    def test_retest_and_approve_the_new_head(self) -> None:
         self.implement()
         old = self.call("preview")["digest"]
         (self.work / "pages.py").write_text(pagination.FIX + "\n# Include partial pages.\n")
@@ -255,7 +264,8 @@ class Retested(Publication):
 class InstalledRecovery(Upgrade):
     invoke = guided_codex.Guided.invoke
 
-    def invoke_skill(self, *arguments):
+    def invoke_skill(self, *arguments: str, success: bool = True) -> str:
+        assert success
         self.root = self.home
         (skill,) = Path(os.environ["CODEX_HOME"]).glob(
             "plugins/cache/*/*/*/skills/agentworks-automated/SKILL.md"

@@ -7,18 +7,29 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TypedDict
 
 from tools import BUILD
 from tools.imports import WORKER
+from tools.organization import Manifest, Verified
 
 COMMAND = Path("cli/bin/agentworks")
 
 
-def inventory(tree):
+type Inventory = dict[str, list[str | bool]]
+
+
+class Inputs(TypedDict):
+    files: dict[str, Inventory]
+    organization: Manifest | None
+    checkout: str | None
+
+
+def inventory(tree: Path) -> Inventory:
     """Compare all regular files including executable bits, rejecting symlink traversal."""
     if tree.is_symlink() or not tree.is_dir():
         raise ValueError("Expected a real release directory.")
-    records = {}
+    records: Inventory = {}
     for path in tree.rglob("*"):
         if path.is_symlink() or not (path.is_file() or path.is_dir()):
             raise ValueError("Only regular files are allowed in a release.")
@@ -30,7 +41,7 @@ def inventory(tree):
     return records
 
 
-def inputs(verified):
+def inputs(verified: Verified | None) -> Inputs:
     """Private receipt fields used to decide if an upgrade is needed."""
     trees = {"plugin": inventory(BUILD / "plugin")}
     if verified is not None:
@@ -42,7 +53,7 @@ def inputs(verified):
                 if Path(name).parts[1] in verified.selection.worker_names
                 else ("plugin",)
             )
-            if any(trees[scope].get(name, [None])[0] != digest for scope in scopes):
+            if any(name not in trees[scope] or trees[scope][name][0] != digest for scope in scopes):
                 raise ValueError("The staged files differ from the verified private inputs.")
     return {
         "files": trees,
@@ -51,7 +62,7 @@ def inputs(verified):
     }
 
 
-def _validate_cli(root, record):
+def _validate_cli(root: Path, record: Inputs, manifest: Manifest) -> dict[str, str]:
     """Reconstruct a dummy release using the standalone runtime without uv or Invoke."""
     command = root / COMMAND
     if not command.is_file() or not os.access(command, os.X_OK):
@@ -70,7 +81,7 @@ print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA25
 """
     from tools.organization import selection
 
-    names = (*WORKER, *selection(record["organization"]).worker_names)
+    names = (*WORKER, *selection(manifest).worker_names)
     files = [
         name.removeprefix("skills/")
         for name in record["files"]["cli"]
@@ -92,7 +103,7 @@ print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA25
     return json.loads(output)
 
 
-def copy(root, record):
+def copy(root: Path, record: Inputs) -> dict[str, str] | None:
     """Copy only the new build, then compare it before registration."""
     for name, expected in record["files"].items():
         target = root / name
@@ -100,11 +111,11 @@ def copy(root, record):
         if inventory(target) != expected:
             raise ValueError("Release contents changed while installing.")
     if record["organization"]:
-        return _validate_cli(root, record)
+        return _validate_cli(root, record, record["organization"])
     return None
 
 
-def switch(current, release):
+def switch(current: Path, release: Path) -> None:
     """Activate both verified copies with one atomic filesystem operation."""
     with tempfile.TemporaryDirectory(dir=current.parent) as scratch:
         swap = Path(scratch) / "next"

@@ -1,5 +1,11 @@
 """GitHub observations in the controlled delivery workspace."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import time
 from datetime import UTC, datetime
@@ -8,17 +14,20 @@ from pathlib import Path
 HOME = Path.home()
 
 
-def respond(path, body):
-    def log(*args, **kwargs):
+def respond(path: str, body: JsonObject | None) -> JsonObject | list[list[JsonObject]]:
+    def log(operation: str, *args: str, **kwargs: object) -> None:
         from bug_worker import log as event
 
-        event(*args, **kwargs)
+        event(operation, *args, **kwargs)
 
+    if path == "graphql" and body is None:
+        raise ValueError("Missing GraphQL request")
+    number = ""
     file = HOME / "draft.json"
     if (HOME / "tickets.json").exists():
         number = (
             body["variables"]["id"][2:]
-            if path == "graphql"
+            if path == "graphql" and body is not None
             else path.replace("/issues/", "/pulls/").split("/pulls/")[-1].split("/")[0]
         )
         if (HOME / "same-number").exists() and path != "graphql":
@@ -82,6 +91,7 @@ def respond(path, body):
             return notices[-1]
         return [[], notices]
     if path == "graphql":
+        assert body is not None
         assert body["variables"]["id"].startswith("pr")
         if "query Threads" in body["query"]:
             page = int(body["variables"]["cursor"] or 0)
@@ -115,7 +125,7 @@ def respond(path, body):
         if not draft["draft"]:
             ci = settings.get("promoted", "PENDING")
         now = datetime.fromtimestamp(settings.get("at", time.time()), UTC).isoformat()
-        checks = [
+        checks: list[JsonObject] = [
             dict(
                 id="build",
                 context="build",

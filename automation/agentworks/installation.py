@@ -1,5 +1,14 @@
 """Inspect the developer's private repository before provisioning a hosted release."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -17,7 +26,7 @@ from .hosted import REMEDIES, Blocked, require
 from .intake import jira_project
 
 
-def preflight(args, result):
+def preflight(args: Namespace, result: JsonObject) -> tuple[Repository, JsonObject | None]:
     try:
         auth = subprocess.run(
             ["gh", "api", "user", "--include"],
@@ -47,14 +56,14 @@ def preflight(args, result):
     return repo, api(repo.root, optional=True)
 
 
-def save(path, state):
+def save(path: Path, state: JsonObject) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
         json.dump(state, out, sort_keys=True)
     os.replace(out.name, path)
 
 
-def create(repo, path, state, args):
+def create(repo: Repository, path: Path, state: JsonObject, args: Namespace) -> JsonObject:
     require(args.apps_reviewed or state.get("creation"), "apps")
     state.setdefault("creation", "agentworks installation " + uuid.uuid4().hex)
     save(path, state)
@@ -78,7 +87,7 @@ def create(repo, path, state, args):
     return api(repo.root)
 
 
-def install(repo, files, path, state):
+def install(repo: Repository, files: dict[str, bytes], path: Path, state: JsonObject) -> None:
     desired = release.manifest(files)
     state["pending"] = desired
     save(path, state)
@@ -98,7 +107,9 @@ def install(repo, files, path, state):
     save(path, state)
 
 
-def audit(repo, authorize, info):
+def audit(
+    repo: Repository, authorize: Callable[[], tuple[Repository, JsonObject]], info: JsonObject
+) -> str:
     try:
         _, current = authorize()
     except (RuntimeError, ValueError):
@@ -114,7 +125,7 @@ def audit(repo, authorize, info):
     return sha256(json.dumps(access, sort_keys=True).encode()).hexdigest()
 
 
-def permissions(repo, *, audit=False):
+def permissions(repo: Repository, *, audit: bool = False) -> tuple[JsonObject, JsonObject]:
     if audit:
         require(
             not api(repo.root + "/invitations", pages=True, audit=True)
@@ -135,15 +146,15 @@ def permissions(repo, *, audit=False):
     return settings, defaults
 
 
-def check_dispatch(repo):
+def check_dispatch(repo: Repository) -> None:
     workflow = api(repo.root + "/actions/workflows/agentworks.yml")
     require(workflow["state"] == "active" and workflow["path"] == release.WORKFLOW, "access")
 
 
-def inventory(repo, desired):
+def inventory(repo: Repository, desired: dict[str, str]) -> JsonObject:
     tree = api(repo.root + "/git/trees/" + repo.branch + "?recursive=1")
     require(not tree.get("truncated"), "conflict")
-    blobs = {}
+    blobs: dict[str, str] = {}
     for item in tree["tree"]:
         key = item["path"]
         if item["type"] == "tree":
@@ -160,7 +171,7 @@ def inventory(repo, desired):
     return blobs
 
 
-def active(node):
+def active(node: JsonObject) -> bool:
     if node.get("status") not in ("failed", "complete", "stopped"):
         return True
     return any(
@@ -168,14 +179,14 @@ def active(node):
     )
 
 
-def busy(repo):
+def busy(repo: Repository) -> bool:
     return any(
         active(record) or any(watchers.targets(record))
         for _, record in watchers.runs(repo, include_validations=True)
     )
 
 
-def changes(current, desired):
+def changes(current: JsonObject, desired: JsonObject) -> JsonObject:
     return {
         key: dict(before=current.get(key), after=value)
         for key, value in desired.items()
@@ -183,7 +194,7 @@ def changes(current, desired):
     }
 
 
-def validate_config(config):
+def validate_config(config: JsonObject) -> None:
     # Never copy arbitrary CLI responses or provider material into the installed release.
     names = {
         "owner",
@@ -248,11 +259,13 @@ def validate_config(config):
     )
 
 
-def prepare(args, authorize, result):
+def prepare(
+    args: Namespace, authorize: Callable[[], tuple[Repository, JsonObject]], result: JsonObject
+) -> tuple[Repository, JsonObject, JsonObject, str, Path, JsonObject] | None:
     repo, info = preflight(args, result)
     owner_id = result["observed"]["owner_id"]
     path = Path.home() / ".config/agentworks" / f"installation-{owner_id}.json"
-    state = (
+    state: JsonObject = (
         json.loads(path.read_bytes(), object_pairs_hook=openshell.unique) if path.exists() else {}
     )
     installed = state.get("config")
@@ -260,14 +273,15 @@ def prepare(args, authorize, result):
     if adopting:
         # Only a complete, recognizable installation may be considered for review.
         raw = repo.read("factory.json")[0]
-        require(raw, "conflict")
+        if not raw:
+            raise hosted.Blocked("conflict")
         installed = json.loads(raw, object_pairs_hook=openshell.unique)
     if installed:
         validate_config(installed)
         require(
             installed["owner_id"] == owner_id and installed["owner"] == repo.owner, "installation"
         )
-    config = (state.get("pending_config") or installed or {}).copy()
+    config: JsonObject = (state.get("pending_config") or installed or {}).copy()
     require(
         all(config.get(key, value) == value for key, value in args.account.items()), "workspace"
     )

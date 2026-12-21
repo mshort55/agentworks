@@ -4,22 +4,24 @@ import argparse
 import json
 import os
 import sys
+from typing import cast
 
-from .selection import exact, index, query
+from .selection import Counts, Report, exact, index, query
 from .session import session
 
 
-def readable(data):
+def readable(data: Report) -> str:
     lines = [f"{data['state']} • {data['reason']}", data["authority"]]
     lines.append(
         "Selection  " + (json.dumps(data["selection"]) if data["selection"] else "catalog")
     )
-    if "run" in data:
+    if "run" in data and "owner" in data and "mode" in data and "evidence" in data:
         lines.append(
             f"Run {data['run']} · owner {data['owner']} · {data['mode']} · {data['evidence']}"
         )
-    for key, c in data["coverage"].items():
+    for key, counts in data["coverage"].items():
         if key != "modes":
+            c = cast(Counts, counts)
             lines.append(
                 f"{key}  {c['passed']} passed, {c['completed']} completed, "
                 f"{c['selected']} selected, {c['outstanding']} outstanding of {c['planned']}"
@@ -33,8 +35,8 @@ def readable(data):
             ]
         )
         if "attempts" in row:
-            if row.get("reviewer_path"):
-                lines.append("  Reviewer only  " + row["reviewer_path"])
+            if reviewer_path := row.get("reviewer_path"):
+                lines.append("  Reviewer only  " + reviewer_path)
             for assessment in row.get("assessments", []):
                 lines.append(
                     "  Assessment  " + assessment["proof"] + " " + str(assessment["matched"])
@@ -51,7 +53,7 @@ def readable(data):
                     "  " + row["start"],
                     "  " + row["expected"],
                     "  " + row["forbidden"],
-                    "  " + row["proof"],
+                    "  " + (row["proof"] or ""),
                 ]
             )
     lines.append("Remaining resources  " + (", ".join(data.get("remaining", [])) or "none"))
@@ -59,7 +61,7 @@ def readable(data):
     return "\n".join(lines + data["pending_decisions"] + [data["next_action"]])
 
 
-def main():
+def main() -> None:
     os.umask(0o077)
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument(

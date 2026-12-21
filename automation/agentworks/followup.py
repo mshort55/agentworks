@@ -1,8 +1,19 @@
 """Verified post-review tasks. A saved claim precedes every fresh worker."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .checks import Source
+    from .contracts import JsonObject
+    from .gateway import Workspace
 import json
 import re
 import uuid
+from typing import TYPE_CHECKING
 
 from . import delivery, gateway, results, review
 from .notifications import DISCLOSURE
@@ -19,10 +30,14 @@ confirmed unavailable transition. Never close. Return key, pr, tested, body,
 comment (Jira URL), status, optional warning, verified and no_blockers true."""
 
 
-def github_evidence(workspace, record):
+def github_evidence(workspace: Workspace, record: JsonObject) -> JsonObject:
     """The monitor alone can recheck GitHub before each Jira handoff attempt."""
     from . import jobs, roles
-    from .observe import Source
+
+    if TYPE_CHECKING:
+        from observe import Source
+    else:
+        from .observe import Source
 
     draft, state = record["draft"], record["checks"]
     head = state["head"]
@@ -51,7 +66,14 @@ def github_evidence(workspace, record):
     return dict(pr=draft["pr"], head=head, required=checks, signal=signal, feedback=feedback)
 
 
-def invoke(workspace, record, files, save, stage, goal):
+def invoke(
+    workspace: Workspace,
+    record: JsonObject,
+    files: dict[str, str],
+    save: Callable[[], None],
+    stage: str,
+    goal: str,
+) -> JsonObject:
     state = record["checks"]
     sandbox = state["sandbox"]
     if record["status"] == "running":
@@ -98,7 +120,9 @@ def invoke(workspace, record, files, save, stage, goal):
         return result
 
 
-def handoff(workspace, record, files, save):
+def handoff(
+    workspace: Workspace, record: JsonObject, files: dict[str, str], save: Callable[[], None]
+) -> None:
     state, draft = record["checks"], record["draft"]
     state["body"] = f"{DISCLOSURE}\n\n{draft['pr']} is ready for final review at {state['head']}."
     result = invoke(workspace, record, files, save, "handoff", HANDOFF)
@@ -178,7 +202,7 @@ links. Return head, verified true, replies (map from each decision id to verifie
 reply URL, empty for CI) and disclosure_verified true."""
 
 
-def correction(record, result):
+def correction(record: JsonObject, result: JsonObject) -> str | None:
     state = record["checks"]
     evidence = result["evidence"]
     if result["stage"] == "ci":
@@ -233,7 +257,13 @@ def correction(record, result):
     state["pending"] = dict(evidence, kind=result["stage"])
 
 
-def publish(workspace, source, record, files, save):
+def publish(
+    workspace: Workspace,
+    source: Source,
+    record: JsonObject,
+    files: dict[str, str],
+    save: Callable[[], None],
+) -> bool | None:
     state = record["checks"]
     pending = state["pending"]
     result = invoke(workspace, record, files, save, "publish-fix", PUBLISH)

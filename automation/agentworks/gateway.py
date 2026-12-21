@@ -1,5 +1,14 @@
 """Use only the current hosted job's temporary OpenShell registration."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+    from .github import Store
 import base64
 import json
 import re
@@ -19,13 +28,13 @@ class Workspace:
     # Portfolio threads share a single registration and cache.
     _refresh = Lock()
 
-    def __init__(self, command, env, config):
+    def __init__(self, command: list[str], env: dict[str, str], config: JsonObject) -> None:
         self.config = config
         self._env = env
         self._command = command
 
     @property
-    def command(self):
+    def command(self) -> list[str]:
         from . import openshell, provision
 
         with self._refresh:
@@ -50,7 +59,7 @@ class Workspace:
         return ["env", "-i", *[k + "=" + self._env[k] for k in allowed], *self._command, "sandbox"]
 
 
-def connect(config):
+def connect(config: JsonObject) -> Workspace:
     from . import hosted, jobs
 
     try:
@@ -115,7 +124,9 @@ class Interrupted(Exception):
     """The worker command terminated without a result."""
 
 
-def checked(operation, *args, **kwargs):
+def checked[Result, **Params](
+    operation: Callable[Params, Result], *args: Params.args, **kwargs: Params.kwargs
+) -> Result:
     try:
         return operation(*args, **kwargs)
     except hosted.Blocked as exc:
@@ -124,20 +135,22 @@ def checked(operation, *args, **kwargs):
         raise ValueError(hosted.REMEDIES["worker"]) from None
 
 
-def create(workspace, name, role, permission=None):
+def create(
+    workspace: Workspace, name: str, role: str, permission: JsonObject | None = None
+) -> None:
     checked(worker.isolation, workspace.config)
     checked(native.launch, workspace, name, role, permission=permission)
 
 
-def remove(workspace, name):
+def remove(workspace: Workspace, name: str) -> None:
     checked(native.remove, workspace, name)
 
 
-def exists(workspace, name):
+def exists(workspace: Workspace, name: str) -> bool:
     return checked(native.exists, workspace, name)
 
 
-def inside(workspace, sandbox):
+def inside(workspace: Workspace, sandbox: str) -> list[str]:
     return workspace.command + [
         "exec",
         sandbox,
@@ -151,7 +164,9 @@ def inside(workspace, sandbox):
     ]
 
 
-def inspect(workspace, name, role, permission=None):
+def inspect(
+    workspace: Workspace, name: str, role: str, permission: JsonObject | None = None
+) -> JsonObject:
     checked(worker.isolation, workspace.config)
     claim = checked(native.inspect, workspace, name, role, permission=permission)
     return dict(
@@ -161,7 +176,14 @@ def inspect(workspace, name, role, permission=None):
     )
 
 
-def prepare(workspace, name, *, delivery=False, files=None, permission=None):
+def prepare(
+    workspace: Workspace,
+    name: str,
+    *,
+    delivery: bool = False,
+    files: dict[str, str] | None = None,
+    permission: JsonObject | None = None,
+) -> JsonObject:
     """Stage one generated file outside the checkout. Never fetch source into Actions."""
     config = workspace.config
     data = worker.payload()
@@ -219,7 +241,14 @@ def prepare(workspace, name, *, delivery=False, files=None, permission=None):
     return worker.inventory(data)
 
 
-def probe(workspace, name, config, execution, pin, role="read-only"):
+def probe(
+    workspace: Workspace,
+    name: str,
+    config: JsonObject,
+    execution: str,
+    pin: str,
+    role: str = "read-only",
+) -> JsonObject:
     from . import hosted, release
 
     run = inside(workspace, name)
@@ -237,7 +266,7 @@ def probe(workspace, name, config, execution, pin, role="read-only"):
     return proof
 
 
-def verify_claim(workspace, sandbox, repo, path, claim):
+def verify_claim(workspace: Workspace, sandbox: str, repo: Store, path: str, claim: bytes) -> None:
     """A revision may have revoked this claim before sandbox creation finished."""
     from .portfolio import Superseded
 
@@ -249,14 +278,14 @@ def verify_claim(workspace, sandbox, repo, path, claim):
         raise
 
 
-def confirm_stopped(workspace, sandbox, lock=".worker.lock"):
+def confirm_stopped(workspace: Workspace, sandbox: str, lock: str = ".worker.lock") -> None:
     inspect(workspace, sandbox, ownership.lookup(workspace, sandbox)["role"])
     command = inside(workspace, sandbox) + ["flock", "-n", lock, "true"]
     if subprocess.run(command, capture_output=True).returncode:
         raise ValueError("Worker may still be active or sandbox is missing. Inspect before Retry.")
 
 
-def correction_findings(task):
+def correction_findings(task: JsonObject) -> str:
     proof = task["review"] if task["stage"] == "review-post" else task["checks"]["pending"]
     lines = ["Verified correction at " + proof["tested"]]
     for decision in proof["decisions"]:
@@ -268,14 +297,21 @@ def correction_findings(task):
     return "\n".join(lines)
 
 
-def execute(workspace, task, files=None, *, retained=None, session=None):
+def execute(
+    workspace: Workspace,
+    task: JsonObject,
+    files: dict[str, str] | None = None,
+    *,
+    retained: str | None = None,
+    session: JsonObject | None = None,
+) -> bytes:
     from . import results, roles
 
     stage = task["stage"]
     if stage in roles.JIRA:
         return invoke(workspace, task, files, permission=roles.jira(task))
 
-    def update(operation, goal, **context):
+    def update(operation: str, goal: str, **context: object) -> JsonObject:
         request = dict(task, stage=operation, goal=goal, **context)
         raw = invoke(workspace, request, files, permission=roles.jira(request))
         result = results.current(request, raw)
@@ -385,7 +421,15 @@ def execute(workspace, task, files=None, *, retained=None, session=None):
     return json.dumps(result).encode()
 
 
-def invoke(workspace, task, files, *, retained=None, session=None, permission=None):
+def invoke(
+    workspace: Workspace,
+    task: JsonObject,
+    files: dict[str, str] | None,
+    *,
+    retained: str | None = None,
+    session: JsonObject | None = None,
+    permission: JsonObject | None = None,
+) -> bytes:
     task = dict(
         task,
         skill_policy="Use only skills supplied by this pinned release. "
@@ -592,7 +636,7 @@ def invoke(workspace, task, files, *, retained=None, session=None, permission=No
             remove(workspace, sandbox)
 
 
-def stop_validation(workspace, execution):
+def stop_validation(workspace: Workspace, execution: str) -> None:
     """Reconcile a lost read-only sandbox after its owning Actions attempt stopped."""
     for name in ownership.by_execution(workspace, execution):
         if ownership.lookup(workspace, name)["role"] != "read-only":
@@ -600,7 +644,7 @@ def stop_validation(workspace, execution):
         remove(workspace, name)
 
 
-def retire(workspace, node):
+def retire(workspace: Workspace, node: JsonObject) -> None:
     """Remove disposable writers before reusing anything from an interrupted job."""
     from . import transfer
 

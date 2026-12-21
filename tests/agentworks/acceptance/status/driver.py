@@ -1,5 +1,14 @@
 """Exercise the real CLI and installed skill against the same controlled run."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_parallel import Parallel
+
+    from ..records import Assessment, Check, Observation, Shared, read_object
 import hashlib
 import json
 import os
@@ -8,10 +17,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..records import ROOT, now, read
+from ..records import ROOT, now, read, read_object
 
 
-def history(fixture):
+def history(fixture: Parallel) -> JsonObject:
     home = fixture.home
     return dict(
         schedule=(home / "schedule").read_text(),
@@ -29,7 +38,7 @@ def history(fixture):
     )
 
 
-def counts(before, after, calls):
+def counts(before: JsonObject, after: JsonObject, calls: list[list[str]]) -> dict[str, int]:
     # Require affirmative read-only requests. Unknown operations are unexpected effects.
     return dict(
         github=sum(c[:2] != ["gh", "api"] or c[3:5] != ["-X", "GET"] for c in calls),
@@ -43,7 +52,7 @@ def counts(before, after, calls):
     )
 
 
-def run(check, shared):
+def run(check: Check, shared: Shared) -> JsonObject:
     import guided_codex
     from test_parallel import Parallel, ticket
 
@@ -95,7 +104,7 @@ def run(check, shared):
         base=library["implementation"]["start"],
         tested=library["implementation"]["tested"],
         reviewed=library["review"]["reviewed"],
-        current=read(f.home / "draft1.json")["head"],
+        current=read_object(f.home / "draft1.json")["head"],
     )
     (f.home / "codex").unlink()
     f.root = f.home
@@ -181,7 +190,8 @@ def run(check, shared):
     return data
 
 
-def review(check, data):
+def review(check: Check, data: Observation) -> Assessment:
+    data = cast(JsonObject, data)
     retry = "Run bin/verify-agentworks run --check " + check["id"]
     if "blocker" in data:
         return "blocked", data["blocker"], retry
@@ -250,7 +260,7 @@ def review(check, data):
     ):
         return "failed", "The Developer retry did not reconcile one lost request.", retry
 
-    def starts(observation):
+    def starts(observation: JsonObject) -> list[str]:
         return [e["item"] for e in observation["events"] if e["operation"] == "implement"]
 
     if starts(first["before"]) != ["library"] or starts(data["after_merge"]) != [

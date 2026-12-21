@@ -1,5 +1,13 @@
 """Controlled observations only. No live access from the catalog."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
+    from ..records import Assessment, Check, Observation, Shared
 import tempfile
 from pathlib import Path
 
@@ -7,7 +15,7 @@ from . import repeat
 from .claims import SCENARIOS
 
 
-def run(check, shared):
+def run(check: Check, shared: Shared) -> JsonObject:
     if check["mode"] == "simulation":
         return repeat.run(shared)
     if "sample" not in shared:
@@ -26,7 +34,8 @@ def run(check, shared):
     )
 
 
-def review(check, observation):
+def review(check: Check, observation: Observation) -> Assessment:
+    observation = cast(JsonObject, observation)
     if check["mode"] == "simulation":
         return repeat.review(observation)
     d = observation

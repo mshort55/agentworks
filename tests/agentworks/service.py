@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Offline command doubles shared by the laptop and disposable Actions runner."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Never
+
+    from agentworks.contracts import JsonObject
 import base64
 import hashlib
 import json
@@ -21,18 +29,18 @@ args = sys.argv[1:]
 name = Path(sys.argv[0]).name
 
 
-def reply(body):
+def reply(body: object) -> Never:
     if body is not None:
         print(json.dumps(body))
     sys.exit(0)
 
 
-def error(status):
+def error(status: int) -> Never:
     print(f"gh: simulated error (HTTP {status})", file=sys.stderr)
     sys.exit(1)
 
 
-def github():
+def github() -> None:
     if args[:2] == ["repo", "clone"]:
         if args[2] == "dev/app":
             assert args[3:] == ["product", "--", "--single-branch", "--branch", "fix/pages"]
@@ -115,11 +123,13 @@ def github():
             schedule.write_text("active" if path.endswith("/enable") else "disabled_manually")
         reply(dict(state=schedule.read_text() if schedule.exists() else "active"))
     assert path.startswith(root)
+    if body is None:
+        body = {}
     if path.startswith(root + "/issues"):
         if (HOME / "issue-outage").exists():
             error(503)
         issues = HOME / "issues.json"
-        rows = json.loads(issues.read_bytes()) if issues.exists() else []
+        rows: list[JsonObject] = json.loads(issues.read_bytes()) if issues.exists() else []
         suffix = path[len(root + "/issues/") :].split("/")
         if suffix[0].isdigit():
             issue = rows[int(suffix[0]) - 1]
@@ -147,7 +157,7 @@ def github():
             reply(issue)
         if method == "POST":
             number = len(rows) + 1
-            issue = dict(
+            issue: JsonObject = dict(
                 body,
                 state="open",
                 comments=[],
@@ -170,7 +180,7 @@ def github():
         reply([[]])
     if path.startswith(root + "/git/trees/"):
         checkout = HOME / "checkout"
-        tree = []
+        tree: list[JsonObject] = []
         for item in checkout.rglob("*"):
             if item.is_file():
                 content = item.read_bytes()
@@ -370,7 +380,7 @@ if name == "codex":
             (HOME / "crash").rename(HOME / "crashed")
         (path,) = task["plans"]
         text = Path(task["files"][path]).read_bytes()
-        issue = dict(
+        issue: JsonObject = dict(
             title="Fix redraw",
             outcome="Renders once",
             target="team/app",

@@ -2,20 +2,13 @@
 
 import json
 import subprocess
-import unittest
 from pathlib import Path
 
 import test_hosted
 
 
-class Providers(unittest.TestCase):
-    setUp = test_hosted.Hosted.setUp
-    setup = test_hosted.Hosted.setup
-    absent = test_hosted.Hosted.absent
-    project = None
-    codex = "controlled"
-
-    def writes(self):
+class Providers(test_hosted.HostedFixture):
+    def writes(self) -> list[list[str]]:
         calls = [json.loads(line) for line in (self.home / "history").read_text().splitlines()]
         return [
             call[5:]
@@ -24,7 +17,7 @@ class Providers(unittest.TestCase):
             and call[5:7] in (["profile", "import"], ["provider", "create"])
         ]
 
-    def test_setup_separates_read_and_write_instances_without_disclosing_credentials(self):
+    def test_setup_separates_read_and_write_instances_without_disclosing_credentials(self) -> None:
         self.absent()
         self.setup("--apps-reviewed")
         writes = self.writes()
@@ -38,7 +31,7 @@ class Providers(unittest.TestCase):
             if artifact.is_file():
                 self.assertNotIn(b"sensitive-", artifact.read_bytes(), str(artifact))
 
-    def test_missing_or_shared_credentials_block_before_import(self):
+    def test_missing_or_shared_credentials_block_before_import(self) -> None:
         self.absent()
         for value in ("", self.env["AGENTWORKS_JIRA_READ_TOKEN"]):
             self.env["AGENTWORKS_JIRA_WRITE_TOKEN"] = value
@@ -46,7 +39,7 @@ class Providers(unittest.TestCase):
             self.assertFalse(self.writes())
             self.assertFalse((self.home / "repo.json").exists())
 
-    def test_check_all_approved_profile_bytes_and_lint_before_any_import(self):
+    def test_check_all_approved_profile_bytes_and_lint_before_any_import(self) -> None:
         self.absent()
         approved = self.env["AGENTWORKS_PROVIDER_SHA256"]
         self.env["AGENTWORKS_PROVIDER_SHA256"] = "c" * 64
@@ -57,7 +50,7 @@ class Providers(unittest.TestCase):
         self.assertEqual("providers", self.setup("--apps-reviewed", success=False)["blocker"])
         self.assertFalse(self.writes())
 
-    def test_reconcile_lost_receipts_including_unavailable_readback(self):
+    def test_reconcile_lost_receipts_including_unavailable_readback(self) -> None:
         self.absent()
         fault = self.home / "fault"
         fault.write_text("lost-import")
@@ -73,7 +66,7 @@ class Providers(unittest.TestCase):
         self.setup("--plan")
         self.assertEqual(8, len(self.writes()))
 
-    def test_reuse_needs_no_secrets_but_still_blocks_unowned_or_changed_resources(self):
+    def test_reuse_needs_no_secrets_but_still_blocks_unowned_or_changed_resources(self) -> None:
         for key in list(self.env):
             if key.startswith("AGENTWORKS_") and key.endswith("_TOKEN"):
                 del self.env[key]
@@ -92,7 +85,7 @@ class Providers(unittest.TestCase):
                 self.assertEqual("providers", self.setup("--plan", success=False)["blocker"])
         self.assertFalse(self.writes())
 
-    def test_worker_can_read_but_cannot_edit_an_owned_profile_or_credential(self):
+    def test_worker_can_read_but_cannot_edit_an_owned_profile_or_credential(self) -> None:
         # Deliberate mutations are only safe on this disposable service double.
         self.setup("--plan")
         home = self.home / "canary"
@@ -134,7 +127,7 @@ class Providers(unittest.TestCase):
         path = home / "profile.json"
         profile = json.loads(Path(self.env["AGENTWORKS_PROVIDER_PROFILES"]).read_text())["jira"]
         path.write_text(json.dumps(dict(profile, description="canary", resource_version=1)))
-        self.canary = []
+        self.canary: list[list[str | int | Path]] = []
         for args, secret in (
             (["profile", "update", "aw-jira", "-f", path], {}),
             (
@@ -150,7 +143,7 @@ class Providers(unittest.TestCase):
         self.setup("--plan")
         self.assertNotIn("sensitive", (self.home / "history").read_text())
 
-    def test_profile_drift_during_registration_blocks_remaining_credentials(self):
+    def test_profile_drift_during_registration_blocks_remaining_credentials(self) -> None:
         self.absent()
         (self.home / "fault").write_text("drift-during-create")
         self.assertEqual("providers", self.setup("--apps-reviewed", success=False)["blocker"])

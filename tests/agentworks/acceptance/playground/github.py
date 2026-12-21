@@ -1,5 +1,11 @@
 """Only explicit Playground commands may call GitHub."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, overload
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import base64
 import json
 import re
@@ -10,12 +16,46 @@ API = "repos/" + REPO
 RECORD = API + "/contents/.agentworks-reservation.json"
 
 
-def require(ok, reason):
+def require(ok: object, reason: str) -> None:
     if not ok:
         raise ValueError(reason)
 
 
-def gh(endpoint, method="GET", body=None, *, optional=False, pages=False):
+@overload
+def gh(
+    endpoint: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    optional: Literal[False] = False,
+    pages: Literal[True],
+) -> list[JsonObject]: ...
+@overload
+def gh(
+    endpoint: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    optional: Literal[False] = False,
+    pages: Literal[False] = False,
+) -> JsonObject: ...
+@overload
+def gh(
+    endpoint: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    optional: bool,
+    pages: Literal[False] = False,
+) -> JsonObject | None: ...
+def gh(
+    endpoint: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    optional: bool = False,
+    pages: bool = False,
+) -> JsonObject | list[JsonObject] | None:
     import os
     from pathlib import Path
 
@@ -44,7 +84,7 @@ def gh(endpoint, method="GET", body=None, *, optional=False, pages=False):
     return [row for page in value for row in page] if pages else value
 
 
-def identity(create=False):
+def identity(create: bool = False) -> JsonObject:
     user = gh("user")
     require(user["login"] == "dev", "Use the approved GitHub owner.")
     repo = gh(API, optional=create)
@@ -65,14 +105,14 @@ def identity(create=False):
     return repo
 
 
-def load():
+def load() -> tuple[JsonObject, str | None]:
     record = gh(RECORD, optional=True)
     if not record:
         return {}, None
     return json.loads(base64.b64decode(record["content"])), record["sha"]
 
 
-def save(record, sha):
+def save(record: JsonObject, sha: str | None) -> bool:
     body = dict(
         message="Record Playground reservation",
         content=base64.b64encode(json.dumps(record, sort_keys=True).encode()).decode(),
@@ -91,7 +131,7 @@ def save(record, sha):
 VERSION = "agentworks-playground-v1"
 
 
-def files():
+def files() -> dict[str, str]:
     from pathlib import Path
 
     root = Path(__file__).parent / "v1"
@@ -113,7 +153,7 @@ def files():
     return {name: (root / name).read_text() for name in selected}
 
 
-def verify_tree(ref, main=False):
+def verify_tree(ref: str, main: bool = False) -> None:
     import hashlib
 
     tree = gh(API + "/git/trees/" + ref + "?recursive=1")
@@ -132,7 +172,7 @@ def verify_tree(ref, main=False):
     )
 
 
-def provision(repo):
+def provision(repo: JsonObject) -> str:
     default = repo["default_branch"]
     if repo.get("created"):
         parent = gh(API + "/git/ref/heads/" + default)["object"]["sha"]
@@ -171,7 +211,7 @@ def provision(repo):
     return sha
 
 
-def base(record, setup=False):
+def base(record: JsonObject, setup: bool = False) -> None:
     ref = record["base"]
     endpoint = API + "/git/ref/heads/" + ref
     current = gh(endpoint, optional=setup)
@@ -216,7 +256,7 @@ def base(record, setup=False):
     )
 
 
-def pulls(record, claim):
+def pulls(record: JsonObject, claim: JsonObject) -> JsonObject:
     from urllib.parse import quote
 
     name = claim["branch"]
@@ -239,7 +279,7 @@ def pulls(record, claim):
     return dict(pr=row["html_url"], head=row["head"]["sha"], draft=row["draft"])
 
 
-def automated(run, scenario, claim):
+def automated(run: JsonObject, scenario: str, claim: JsonObject) -> JsonObject:
     """The approved submission digest identifies the Actions receipt even when the reply was lost."""
     digest = claim["submission"]
     data = gh("repos/dev/agentworks-actions/contents/runs/" + digest + ".json", optional=True)
@@ -269,7 +309,7 @@ def automated(run, scenario, claim):
     return found
 
 
-def current_checks(head):
+def current_checks(head: str) -> None:
     runs = gh(API + "/commits/" + head + "/check-runs")["check_runs"]
     status = gh(API + "/commits/" + head + "/status")["statuses"]
     for name, app in (("tasks", "github-actions"), ("CodeRabbit", "coderabbitai")):

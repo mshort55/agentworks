@@ -1,11 +1,17 @@
 """Review controlled setup observations after the disposable installation is gone."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import re
 
 from .proof import effects, faults, inventory_digest, outputs, runs, status
 
 
-def read_only(call):
+def read_only(call: JsonObject) -> bool:
     writes = {
         "workspace create",
         "workspace member add",
@@ -22,7 +28,7 @@ def read_only(call):
     )
 
 
-def source_writes(call):
+def source_writes(call: JsonObject) -> bool:
     return any(
         op[0] in ("PUT", "POST", "PATCH", "DELETE")
         and not op[1].startswith("repos/dev/agentworks-actions/")
@@ -30,11 +36,11 @@ def source_writes(call):
     )
 
 
-def tools(case):
+def tools(case: JsonObject) -> list[str]:
     return [op[4] for op in actions(case, "sandbox exec")]
 
 
-def refused(case):
+def refused(case: JsonObject) -> bool:
     return (
         outputs(case)[0]["blocker"] == "workflow"
         and case["final"]["job"] is not None
@@ -43,7 +49,7 @@ def refused(case):
     )
 
 
-def no_resumption(case):
+def no_resumption(case: JsonObject) -> bool:
     (call,) = case["calls"]
     start = call["offset"]
     if case["operations"][start : start + len(call["operations"])] != call["operations"]:
@@ -54,7 +60,7 @@ def no_resumption(case):
     )
 
 
-def owned(case, result):
+def owned(case: JsonObject, result: JsonObject) -> bool:
     proof = result["proof"]
     name = proof["sandbox"]
     saved = case["saved"][f"checkout/sandboxes/{name}.json"]
@@ -83,17 +89,17 @@ def owned(case, result):
     )
 
 
-def actions(case, verb):
+def actions(case: JsonObject, verb: str) -> list[list[str]]:
     return [op for op in case["operations"] if op[:2] == ["openshell", verb]]
 
 
-def providers(case):
+def providers(case: JsonObject) -> bool:
     return len(actions(case, "profile import")) == 3 and sorted(
         op[4] for op in actions(case, "provider create")
     ) == ["github-read", "github-write", "jira-read", "jira-write", "openai"]
 
 
-def attachment(case):
+def attachment(case: JsonObject) -> bool:
     return (
         len(actions(case, "sandbox provider attach"))
         == len(actions(case, "sandbox provider detach"))
@@ -109,7 +115,7 @@ def attachment(case):
     )
 
 
-def verify(name, cases):
+def verify(name: str, cases: list[JsonObject]) -> bool | None:
     v = cases[0]
     calls = outputs(v)
     if name == "provider.management":
@@ -711,7 +717,7 @@ def verify(name, cases):
         )
 
 
-def bound(case, report, job):
+def bound(case: JsonObject, report: JsonObject, job: JsonObject) -> bool:
     receipt = case["saved"]["checkout/setup/" + job["link"].split("/")[-1]]
     proof = receipt["proof"]
     scope = proof["scope"]

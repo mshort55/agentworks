@@ -1,14 +1,23 @@
 """Pin a self-contained release to the exact files installed by setup."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .github import Repository
 import base64
 import json
 import re
+from collections.abc import Mapping
 from hashlib import sha1, sha256
 from pathlib import Path
 
 WORKFLOW = ".github/workflows/agentworks.yml"
 MODULES = (
     "__init__",
+    "contracts",
     "transfer",
     "git_transfer",
     "ownership",
@@ -64,11 +73,11 @@ WORKER = (*DIRECT, "codebase-design")
 WORKER_SHA256 = ""
 
 
-def encode_worker(skills, names=WORKER):
+def encode_worker(skills: Path, names: tuple[str, ...] = WORKER) -> bytes:
     """Bundle once, including license files, nested guides and helpers."""
     if skills.is_symlink():
         raise ValueError("Cannot pin a symlink")
-    data = {}
+    data: dict[str, str] = {}
     for name in names:
         folder = skills / name
         if folder.is_symlink() or not (folder / "SKILL.md").is_file():
@@ -81,14 +90,14 @@ def encode_worker(skills, names=WORKER):
     return json.dumps(data, sort_keys=True).encode()
 
 
-def worker(skills):
+def worker(skills: Path) -> bytes:
     content = encode_worker(skills)
     if sha256(content).hexdigest() != WORKER_SHA256:
         raise ValueError("Review the Worker selection and refresh the approved file digest")
     return content
 
 
-def bundle(config, *, installed=False):
+def bundle(config: Mapping[str, object], *, installed: bool = False) -> dict[str, bytes]:
     package = Path(__file__).parent
     files = {"factory.json": json.dumps(config, sort_keys=True).encode()}
     files["bootstrap.py"] = (package.parent / "bootstrap.py").read_bytes()
@@ -116,19 +125,19 @@ def bundle(config, *, installed=False):
     return files
 
 
-def manifest(files):
+def manifest(files: Mapping[str, bytes]) -> dict[str, str]:
     return {
         path: sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
         for path, data in files.items()
     }
 
 
-def pin(files):
+def pin(files: Mapping[str, bytes]) -> str:
     digests = {name: sha256(data).hexdigest() for name, data in files.items()}
     return sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
 
 
-def verify_installation(repo, *, delivery):
+def verify_installation(repo: Repository, *, delivery: bool) -> tuple[JsonObject, str]:
     config, _ = repo.read("factory.json")
     if config:
         from . import hosted, installation, jobs, readiness
@@ -159,7 +168,7 @@ def verify_installation(repo, *, delivery):
     raise ValueError("Run setup to verify the installed release")
 
 
-def restore(repo, record, directory):
+def restore(repo: Repository, record: JsonObject, directory: Path) -> JsonObject:
     """Materialize only the verified runtime from the original private commit."""
     from . import jobs
 

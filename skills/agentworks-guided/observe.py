@@ -1,9 +1,123 @@
 """One GitHub observation in an active Guided session or an Automated worker."""
 
+from __future__ import annotations
+
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import datetime
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast, overload
+
+if TYPE_CHECKING:
+    from resume import Context
+
+
+class Signal(TypedDict):
+    id: str
+    name: str
+    state: str
+    url: str | None
+    description: str
+    at: float
+    start: NotRequired[float]
+    app: str | None
+    required: bool
+
+
+class Status(TypedDict):
+    id: str
+    context: str
+    state: str
+    targetUrl: str | None
+    description: str | None
+    createdAt: str
+    creator: dict[str, str] | None
+    isRequired: bool
+
+
+class CheckRun(TypedDict):
+    id: str
+    name: str
+    conclusion: str | None
+    status: str
+    detailsUrl: str | None
+    title: str | None
+    summary: str | None
+    startedAt: str | None
+    completedAt: str | None
+    checkSuite: dict[str, dict[str, str] | None]
+    isRequired: bool
+
+
+class PageInfo(TypedDict):
+    hasNextPage: bool
+    endCursor: str | None
+
+
+class Page[T](TypedDict):
+    nodes: list[T]
+    pageInfo: PageInfo
+
+
+class Commit(TypedDict):
+    oid: str
+    statusCheckRollup: dict[str, Page[CheckRun | Status]] | None
+
+
+class Node(TypedDict):
+    commits: dict[str, list[dict[str, Commit]]]
+    headRefOid: str
+    isInMergeQueue: bool
+    autoMergeRequest: object
+
+
+class Thread(TypedDict):
+    isResolved: bool
+    comments: dict[str, list[dict[str, int]]]
+
+
+class Comment(TypedDict):
+    id: int
+    user: dict[str, str]
+    body: str
+    html_url: str
+    updated_at: str
+    commit_id: str
+    submitted_at: str | None
+
+
+class Ref(TypedDict):
+    sha: str
+    ref: str
+    repo: dict[str, str]
+
+
+class PullRequest(TypedDict):
+    state: str
+    html_url: str
+    head: Ref
+    base: Ref
+    node_id: str
+    auto_merge: object
+    draft: bool
+
+
+class Draft(TypedDict):
+    pr: str
+    destination: str
+    branch: str
+    push_target: str
+    base: str
+
+
+class Record(TypedDict):
+    draft: Draft
+    github: str
+
+
+type Feedback = dict[str, dict[str, str]]
+
 
 ROLLUP = """
 query Checks($id: ID!, $cursor: String) {
@@ -34,13 +148,13 @@ mutation Promote($id: ID!) {
 }"""
 
 
-def seconds(value):
+def seconds(value: str | None) -> float:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() if value else 0
 
 
-def normalize(node):
+def normalize(node: Status | CheckRun) -> Signal:
     if "context" in node:
-        return dict(
+        return Signal(
             id=node["id"],
             name=node["context"],
             state=node["state"],
@@ -50,7 +164,7 @@ def normalize(node):
             app=(node.get("creator") or {}).get("login"),
             required=node["isRequired"],
         )
-    return dict(
+    return Signal(
         id=node["id"],
         name=node["name"],
         state=node["conclusion"] or node["status"],
@@ -64,16 +178,20 @@ def normalize(node):
 
 
 class Source:
-    def __init__(self, command, record):
+    def __init__(self, command: list[str], record: Record) -> None:
         self.command = command
         self.draft = record["draft"]
         self.number = self.draft["pr"].split("/")[-1]
         self.root = "repos/" + self.draft["destination"]
         self.owner = record["github"]
-        if self.api("user")["login"] != self.owner:
+        if cast(dict[str, str], self.api("user"))["login"] != self.owner:
             raise ValueError("Unverified GitHub account")
 
-    def api(self, path, body=None, *, pages=False):
+    @overload
+    def api(self, path: str, body: object = None, *, pages: Literal[True]) -> list[Comment]: ...
+    @overload
+    def api(self, path: str, body: object = None, *, pages: Literal[False] = False) -> object: ...
+    def api(self, path: str, body: object = None, *, pages: bool = False) -> object:
         command = self.command + ["gh", "api", path]
         if body is not None:
             command += ["--input", "-"]
@@ -86,10 +204,12 @@ class Source:
             stderr=subprocess.PIPE,
         )
         result = json.loads(data) if data else None
-        return [item for page in result for item in page] if pages else result
+        if pages:
+            return [item for page in cast(list[list[Comment]], result) for item in page]
+        return result
 
-    def read(self, head):
-        pr = self.api(self.root + "/pulls/" + self.number)
+    def read(self, head: str) -> PullRequest:
+        pr = cast(PullRequest, self.api(self.root + "/pulls/" + self.number))
         if (
             pr["state"] != "open"
             or pr["html_url"] != self.draft["pr"]
@@ -102,16 +222,20 @@ class Source:
             raise ValueError("Verify the open PR, destinations and tested head")
         return pr
 
-    def inspect(self, head):
+    def inspect(self, head: str) -> tuple[PullRequest, bool, list[Signal], Signal | None]:
         pr = self.read(head)
-        checks, rabbit = [], []
+        checks: list[Signal] = []
+        rabbit: list[Signal] = []
         cursor = None
         while True:
-            node = self.api(
-                "graphql", dict(query=ROLLUP, variables=dict(id=pr["node_id"], cursor=cursor))
+            node = cast(
+                dict[str, dict[str, Node]],
+                self.api(
+                    "graphql", dict(query=ROLLUP, variables=dict(id=pr["node_id"], cursor=cursor))
+                ),
             )["data"]["node"]
-            (commit,) = node["commits"]["nodes"]
-            commit = commit["commit"]
+            (edge,) = node["commits"]["nodes"]
+            commit = edge["commit"]
             if node["headRefOid"] != head or commit["oid"] != head:
                 raise ValueError("PR moved during observation")
             if not commit["statusCheckRollup"]:
@@ -136,10 +260,10 @@ class Source:
         )
         return pr, manual, checks, signal
 
-    def comments(self):
+    def comments(self) -> list[Comment]:
         return self.api(self.root + "/issues/" + self.number + "/comments", pages=True)
 
-    def feedback(self, pr, since):
+    def feedback(self, pr: PullRequest, since: float) -> Feedback:
         """Keep hashes and links in Actions. Product text stays on the source side."""
         from hashlib import sha256
 
@@ -152,9 +276,9 @@ class Source:
           } }
         }"""
         prefix = self.root + "/pulls/" + self.number
-        feedback = {}
+        feedback: Feedback = {}
 
-        def collect(item, category):
+        def collect(item: Comment, category: str) -> None:
             if item["user"]["login"] != "coderabbitai[bot]" or not item["body"].strip():
                 return
             digest = sha256(" ".join(item["body"].split()).encode()).hexdigest()
@@ -176,7 +300,9 @@ class Source:
             result = self.api(
                 "graphql", dict(query=query, variables=dict(id=pr["node_id"], cursor=cursor))
             )
-            threads = result["data"]["node"]["reviewThreads"]
+            threads = cast(dict[str, dict[str, dict[str, Page[Thread]]]], result)["data"]["node"][
+                "reviewThreads"
+            ]
             for thread in threads["nodes"]:
                 if not thread["isResolved"]:
                     (first,) = thread["comments"]["nodes"]
@@ -187,21 +313,21 @@ class Source:
         # A summary commonly repeats an inline finding. Prefer its open thread
         # and keep separate threads even when the wording is identical.
         seen = {item["digest"] for key, item in feedback.items() if key.startswith("thread")}
-        for key, item in list(feedback.items()):
+        for key, value in list(feedback.items()):
             if not key.startswith("thread"):
-                if item["digest"] in seen:
+                if value["digest"] in seen:
                     del feedback[key]
-                seen.add(item["digest"])
+                seen.add(value["digest"])
         return feedback
 
 
-def guided(url, context):
+def guided(url: str, context: Context) -> Mapping[str, object]:
     from resume import inspect
 
     result = inspect(url, context)
     if result["next"] != "checks":
         return result
-    draft = dict(
+    draft = Draft(
         pr=url,
         destination=context["target"],
         branch=context["branch"],
@@ -211,12 +337,13 @@ def guided(url, context):
     login = json.loads(subprocess.check_output(["gh", "api", "user", "--hostname", "github.com"]))[
         "login"
     ]
-    source = Source([], dict(draft=draft, github=login))
+    source = Source([], Record(draft=draft, github=login))
     pr, manual, checks, signal = source.inspect(result["head"])
-    result.update(draft=pr["draft"], manual=manual, required=checks, signal=signal)
+    evidence: dict[str, object] = dict(result)
+    evidence.update(draft=pr["draft"], manual=manual, required=checks, signal=signal)
     if not pr["draft"] and signal:
-        result["feedback"] = source.feedback(pr, 0)
-    return result
+        evidence["feedback"] = source.feedback(pr, 0)
+    return evidence
 
 
 if __name__ == "__main__":

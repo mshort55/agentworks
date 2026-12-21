@@ -1,19 +1,92 @@
 """Submission through the installed workflow, with disposable Jira and GitHub."""
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess
+from typing import TypedDict
 
 import pagination as bug
 import test_factory
 
 
+class Review(TypedDict):
+    reports: dict[str, dict[str, dict[str, list[str]]]]
+    reviewed: str
+    tested: str
+    comment: str
+    start: str
+    pending: dict[str, object]
+
+
+class Checks(TypedDict):
+    ci: str
+    head: str
+    signal: dict[str, str]
+    before: dict[str, str]
+    batches: int
+
+
+class Notification(TypedDict):
+    error: str
+    failures: dict[str, dict[str, str]]
+
+
+class Gate(TypedDict):
+    condition: str
+    release: dict[str, str]
+
+
+class HistoryEntry(TypedDict, total=False):
+    recovery: bool
+
+
+class Run(TypedDict):
+    """Fields asserted by delivery fixtures across the stages of a run."""
+
+    gates: dict[str, Gate]
+    impact: dict[str, list[str]]
+    snapshots: list[dict[str, object]]
+    reason: str
+    saved_key: str
+    recovery: bool
+    runtime: list[str]
+    files: list[str]
+    image: str
+    run: str
+    link: str
+    revision: str
+    release: str
+    matt: str
+    reference: str
+    stage: str
+    status: str
+    error: str
+    github: str
+    history: list[HistoryEntry]
+    sandbox: str
+    review_sandbox: str
+    verification: dict[str, str]
+    implementation: dict[str, str]
+    draft: dict[str, str]
+    issue: dict[str, str]
+    blocker: dict[str, str]
+    notification: Notification
+    review: Review
+    checks: Checks
+    handoff: dict[str, str]
+    issues: dict[str, Run]
+    children: dict[str, Run]
+    transition: dict[str, str]
+
+
 class DeliveryFixture(test_factory.FactoryFixture):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.product = bug.seed(self.home)
 
-    def submit(self, mode="", reuse=False):
+    def submit(self, mode: str = "", reuse: bool = False) -> Run:
         (self.home / "mode").write_text(mode)
         if reuse:
             (self.home / "plan.md").write_text(bug.PLAN + "Reuse ENG-42.")
@@ -31,23 +104,23 @@ class DeliveryFixture(test_factory.FactoryFixture):
         ).strip()
         return json.loads(self.cli("status", url))
 
-    def events(self, operation):
+    def events(self, operation: str) -> list[dict[str, object]]:
         return [event for event in self.log() if event["operation"] == operation]
 
-    def log(self):
+    def log(self) -> list[dict[str, object]]:
         path = self.home / "events.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 class Delivery(DeliveryFixture):
-    def test_delivery_and_review_persist_distinct_owned_workers_for_each_authority(self):
+    def test_delivery_and_review_persist_distinct_owned_workers_for_each_authority(self) -> None:
         run = self.submit()
         self.assertEqual("checks", run["stage"], run.get("error"))
         workers = [
             json.loads(file.read_bytes())
             for file in (self.checkout / "workers" / run["run"]).glob("*.json")
         ]
-        by_role = {}
+        by_role: dict[str, set[str]] = {}
         for proof in workers:
             worker = proof["worker"]
             name = worker["name"]
@@ -62,7 +135,7 @@ class Delivery(DeliveryFixture):
         self.assertGreaterEqual(len(by_role["read-only"]), 3)
         self.assertEqual(2, len(by_role["coding"]))
 
-    def test_transfer_must_be_verified_before_queueing_and_again_before_writes(self):
+    def test_transfer_must_be_verified_before_queueing_and_again_before_writes(self) -> None:
         fault = self.home / "target-fault"
         fault.write_text("team/app transfer")
         error = self.cli(
@@ -86,10 +159,10 @@ class Delivery(DeliveryFixture):
         self.assertIn("transfer", run["error"])
         self.assertFalse(self.events("create"))
 
-    def test_recovery_stops_when_delivery_controls_expire_during_plan_validation(self):
+    def test_recovery_stops_when_delivery_controls_expire_during_plan_validation(self) -> None:
         self.selection = ["--file", "spec.md", "--file", "plan.md", "--target", bug.TARGET, "--yes"]
         (self.home / "mode").write_text("")
-        command, env, run, _ = test_factory.Factory.interrupted_validation(self, plan="plan.md")
+        command, env, run, _ = self.interrupted_validation(plan="plan.md")
         (self.home / "previous").write_text("completed")
         (self.home / "expire-delivery").touch()
         subprocess.run(command.split(), env=env, cwd=self.checkout, check=True)
@@ -97,7 +170,7 @@ class Delivery(DeliveryFixture):
         self.assertFalse(self.events("create"))
         self.assertFalse(self.events("push"))
 
-    def test_permission_change_after_approval_stops_before_jira_and_retry_rechecks(self):
+    def test_permission_change_after_approval_stops_before_jira_and_retry_rechecks(self) -> None:
         (self.home / "after-validation").write_text("team/app access")
         run = self.submit()
         self.assertEqual("failed", run["status"])
@@ -110,23 +183,24 @@ class Delivery(DeliveryFixture):
         self.assertEqual(1, len(self.events("create")))
         self.assertEqual(1, len(self.events("push")))
 
-    def test_product_code_in_an_extra_field_never_reaches_run_history(self):
+    def test_product_code_in_an_extra_field_never_reaches_run_history(self) -> None:
         run = self.submit("patch")
         self.assertNotIn("print((count", json.dumps(run))
         self.assertEqual("failed", run["status"])
         self.assertEqual([], self.events("verify"))
         self.assertEqual([], self.events("push"))
 
-    def test_nested_failure_details_cannot_smuggle_a_patch_to_history(self):
+    def test_nested_failure_details_cannot_smuggle_a_patch_to_history(self) -> None:
         run = self.submit("failure-patch")
         self.assertEqual("failed", run["status"])
         self.assertNotIn("print((count", json.dumps(run))
         self.assertEqual([], self.events("draft"))
 
-    def test_new_bug_created_once_with_initial_fields_and_repaired_on_original_key(self):
+    def test_new_bug_created_once_with_initial_fields_and_repaired_on_original_key(self) -> None:
         run = self.submit("repair")
         self.assertEqual(1, len(self.events("create")), run)
         request = self.events("create")[0]
+        assert isinstance(request["description"], str)
         self.assertIn(run["reference"], request["description"])
         self.assertEqual("90001", request["visibility"])
         self.assertEqual("developer", request["assignee"])
@@ -139,67 +213,67 @@ class Delivery(DeliveryFixture):
         self.assertEqual(bug.ISSUE, run["issue"]["key"])
         self.assertGreaterEqual(len(self.events("read")), 2)
 
-    def assert_before_publication(self, mode):
+    def assert_before_publication(self, mode: str) -> None:
         run = self.submit(mode)
         self.assertEqual("implement", run["stage"])
         self.assertEqual("failed", run["status"])
         self.assertEqual([], self.events("verify"))
         self.assertEqual([], self.events("push"))
 
-    def test_changed_fork_rejected_before_publication(self):
+    def test_changed_fork_rejected_before_publication(self) -> None:
         self.assert_before_publication("changed-fork")
 
-    def test_changed_base_rejected_before_publication(self):
+    def test_changed_base_rejected_before_publication(self) -> None:
         self.assert_before_publication("changed-base")
 
-    def test_checkout_with_a_changed_push_url_stops_even_if_report_is_unchanged(self):
+    def test_checkout_with_a_changed_push_url_stops_even_if_report_is_unchanged(self) -> None:
         self.assert_before_publication("changed-remote")
 
-    def test_passing_diff_check_cannot_replace_repository_required_tests(self):
+    def test_passing_diff_check_cannot_replace_repository_required_tests(self) -> None:
         run = self.submit("omit-final")
         self.assertEqual([], self.events("final"))
         self.assertEqual("verify", run["stage"])
         self.assertEqual("failed", run["status"])
         self.assertEqual([], self.events("push"))
 
-    def test_unexplained_new_assignee_stops_before_implementation(self):
+    def test_unexplained_new_assignee_stops_before_implementation(self) -> None:
         run = self.submit("foreign-owner")
         self.assertEqual("failed", run["status"])
         self.assertEqual([], self.events("implement"))
         self.assertEqual(1, len(self.events("create")))
 
-    def test_unresolved_grade_cannot_pass_as_an_a(self):
+    def test_unresolved_grade_cannot_pass_as_an_a(self) -> None:
         run = self.submit("wrong-grade")
         self.assertEqual("failed", run["status"])
         self.assertEqual([], self.events("implement"))
 
-    def test_verified_intervening_assignment_is_preserved(self):
+    def test_verified_intervening_assignment_is_preserved(self) -> None:
         run = self.submit("reassigned")
         self.assertEqual("developer", self.events("create")[0]["assignee"])
         self.assertEqual("teammate", run["issue"]["assignee"])
         self.assertEqual("teammate", json.loads((self.home / "jira.json").read_bytes())["assignee"])
         self.assertEqual(1, len(self.events("implement")))
 
-    def test_corrected_metadata_is_retested_on_the_replacement_head(self):
+    def test_corrected_metadata_is_retested_on_the_replacement_head(self) -> None:
         run = self.submit("rewrite")
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertNotEqual(run["implementation"]["tested"], run["draft"]["head"])
         self.assertEqual(run["draft"]["head"], self.events("final")[-1]["head"])
         self.assertEqual(1, len(self.events("push")))
 
-    def test_replacement_cannot_change_tree(self):
+    def test_replacement_cannot_change_tree(self) -> None:
         run = self.submit("rewrite-tree")
         self.assertEqual("failed", run["status"])
         self.assertIn("changed contents", run["error"])
         self.assertFalse(self.events("push"))
 
-    def test_replacement_must_meet_repository_signing_requirements(self):
+    def test_replacement_must_meet_repository_signing_requirements(self) -> None:
         run = self.submit("rewrite-sign")
         self.assertEqual("failed", run["status"])
         self.assertIn("verify-commit", run["error"])
         self.assertFalse(self.events("push"))
 
-    def test_controlled_bug_retests_corrected_head_and_links_one_fork_draft(self):
+    def test_controlled_bug_retests_corrected_head_and_links_one_fork_draft(self) -> None:
         if "OFFLINE_CODEX" in os.environ:
             self.env.update(
                 OFFLINE_CODEX=os.environ["OFFLINE_CODEX"],
@@ -259,14 +333,14 @@ class Delivery(DeliveryFixture):
         self.assertFalse(list(self.checkout.rglob("pages.py")))
         self.assertNotIn("print((count", json.dumps(run))
 
-    def test_validation_recovery_does_not_spend_jira_recovery(self):
+    def test_validation_recovery_does_not_spend_jira_recovery(self) -> None:
         (self.home / "failure").write_text("lost")
         run = self.submit("lost-create")
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual(1, len(self.events("create")))
         self.assertEqual(1, len(self.events("search")))
 
-    def test_recovery_uses_exact_reference_and_replays_no_writes(self):
+    def test_recovery_uses_exact_reference_and_replays_no_writes(self) -> None:
         run = self.submit("lost-create")
         self.assertEqual("checks", run["stage"])
         self.assertEqual([run["reference"]], [e["reference"] for e in self.events("search")])
@@ -275,7 +349,7 @@ class Delivery(DeliveryFixture):
         self.assertEqual(1, len(self.events("implement")))
         self.assertEqual(1, sum(h.get("recovery", False) for h in run["history"]))
 
-    def assert_private_wait(self, mode):
+    def assert_private_wait(self, mode: str) -> Run:
         run = self.submit(mode)
         self.assertEqual(int(mode != "duplicate"), len(self.events("create")))
         self.assertEqual([], self.events("implement"))
@@ -285,19 +359,19 @@ class Delivery(DeliveryFixture):
         self.assertEqual(run["link"], run["blocker"]["discussion"])
         return run
 
-    def test_empty_search_never_authorizes_a_second_create(self):
+    def test_empty_search_never_authorizes_a_second_create(self) -> None:
         self.assert_private_wait("empty")
 
-    def test_ambiguous_reference_pauses_privately(self):
+    def test_ambiguous_reference_pauses_privately(self) -> None:
         self.assert_private_wait("ambiguous")
 
-    def test_wrong_visibility_preserves_key(self):
+    def test_wrong_visibility_preserves_key(self) -> None:
         self.assertEqual(bug.ISSUE, self.assert_private_wait("visibility")["saved_key"])
 
-    def test_likely_duplicate_stops_before_any_assignment(self):
+    def test_likely_duplicate_stops_before_any_assignment(self) -> None:
         self.assert_private_wait("duplicate")
 
-    def test_duplicate_can_be_reused_without_creation_evidence(self):
+    def test_duplicate_can_be_reused_without_creation_evidence(self) -> None:
         original = dict(
             key=bug.ISSUE,
             type="Bug",
@@ -325,15 +399,17 @@ class Delivery(DeliveryFixture):
         )
         self.assertFalse(self.events("create"))
 
-    def test_separate_creation_ignores_replayed_answer(self):
+    def test_separate_creation_ignores_replayed_answer(self) -> None:
         run = self.assert_private_wait("duplicate")
         for _ in range(2):
             self.cli("resume", run["link"], "--answer", "create separately")
         self.assertEqual(1, len(self.events("create")))
         self.assertEqual(1, len(self.events("implement")))
-        self.assertIn(run["reference"], self.events("create")[0]["description"])
+        description = self.events("create")[0]["description"]
+        assert isinstance(description, str)
+        self.assertIn(run["reference"], description)
 
-    def test_a_second_interruption_requires_retry(self):
+    def test_a_second_interruption_requires_retry(self) -> None:
         run = self.submit("twice")
         self.assertEqual("failed", run["status"])
         self.assertIn("Retry", run["error"])
@@ -341,7 +417,7 @@ class Delivery(DeliveryFixture):
         self.assertEqual(1, len(self.events("create")))
         self.assertEqual([], self.events("implement"))
 
-    def test_reused_bug_keeps_human_text_and_one_verified_comment_after_interruption(self):
+    def test_reused_bug_keeps_human_text_and_one_verified_comment_after_interruption(self) -> None:
         original = dict(
             key=bug.ISSUE,
             type="Bug",
@@ -369,7 +445,7 @@ class Delivery(DeliveryFixture):
         (comment,) = issue["comments"]
         self.assertTrue(comment.startswith("Co-authored with agentworks AI agents.\n\n"))
 
-    def test_review_correction_edits_only_the_verified_reused_bug_findings(self):
+    def test_review_correction_edits_only_the_verified_reused_bug_findings(self) -> None:
         original = dict(
             key=bug.ISSUE,
             type="Bug",
@@ -397,23 +473,23 @@ class Delivery(DeliveryFixture):
         (edited,) = self.events("edit-findings")
         self.assertEqual(created["id"], edited["id"])
 
-    def assert_one_draft(self, mode):
+    def assert_one_draft(self, mode: str) -> None:
         run = self.submit(mode)
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual(2, len(self.events("draft")))
         for op in ("push", "draft-open", "link"):
             self.assertEqual(1, len(self.events(op)), op)
 
-    def test_recover_push(self):
+    def test_recover_push(self) -> None:
         self.assert_one_draft("lost-push")
 
-    def test_recover_pr(self):
+    def test_recover_pr(self) -> None:
         self.assert_one_draft("lost-pr")
 
-    def test_recover_link(self):
+    def test_recover_link(self) -> None:
         self.assert_one_draft("lost-link")
 
-    def test_denied_push_retains_the_tested_checkout_for_manual_retry(self):
+    def test_denied_push_retains_the_tested_checkout_for_manual_retry(self) -> None:
         run = self.submit("denied")
         self.assertEqual("failed", run["status"])
         self.assertEqual("dev", run["github"])
@@ -428,29 +504,29 @@ class Delivery(DeliveryFixture):
         self.assertEqual([], self.events("push"))
         self.assertEqual([], self.events("link"))
 
-    def assert_assignment_rejected(self, mode):
+    def assert_assignment_rejected(self, mode: str) -> None:
         run = self.submit(mode)
         self.assertEqual("failed", run["status"])
         self.assertEqual("review", run["stage"])
         for operation in ("Spec", "Standards", "assess", "comment"):
             self.assertFalse(self.events(operation), operation)
 
-    def test_cannot_review_the_head_against_itself(self):
+    def test_cannot_review_the_head_against_itself(self) -> None:
         self.assert_assignment_rejected("empty-diff")
 
-    def test_cannot_substitute_unapproved_scope(self):
+    def test_cannot_substitute_unapproved_scope(self) -> None:
         self.assert_assignment_rejected("wrong-scope")
 
-    def test_cannot_add_an_unrelated_issue_to_the_review(self):
+    def test_cannot_add_an_unrelated_issue_to_the_review(self) -> None:
         self.assert_assignment_rejected("extra-issue")
 
-    def test_cannot_discard_repository_instructions(self):
+    def test_cannot_discard_repository_instructions(self) -> None:
         self.assert_assignment_rejected("no-rules")
 
-    def test_cannot_invent_repository_instructions(self):
+    def test_cannot_invent_repository_instructions(self) -> None:
         self.assert_assignment_rejected("invented-rules")
 
-    def test_clean_review_waits_for_two_isolated_workers_on_the_published_commit(self):
+    def test_clean_review_waits_for_two_isolated_workers_on_the_published_commit(self) -> None:
         run = self.submit()
         self.assertEqual("checks", run["stage"], run.get("error"))
         draft = run["draft"]
@@ -481,14 +557,15 @@ class Delivery(DeliveryFixture):
             self.assertEqual(run["matt"], worker["matt"])
             self.assertEqual(run["release"], worker["release"])
 
-    def test_simultaneous_actions_claim_one_pr_writer_across_runs(self):
+    def test_simultaneous_actions_claim_one_pr_writer_across_runs(self) -> None:
         # Replay two verified draft receipts in separate Actions processes.
         run = self.submit()
         for key in ("review", "review_sandbox", "link"):
             run.pop(key)
         import hashlib
 
-        jobs, ids = [], []
+        jobs: list[subprocess.Popen[bytes]] = []
+        ids: list[str] = []
         for number in ("2", "3"):
             request = json.loads((self.checkout / "requests" / (run["run"] + ".json")).read_bytes())
             request["selection"]["files"]["note" + number] = ""
@@ -534,7 +611,7 @@ class Delivery(DeliveryFixture):
             2, len(self.events("review"))
         )  # Initial submission, then exactly one replay.
 
-    def test_stopped_parent_cleanup_releases_the_writer_without_repeating_review(self):
+    def test_stopped_parent_cleanup_releases_the_writer_without_repeating_review(self) -> None:
         import fcntl
 
         (self.home / "mode").write_text("")
@@ -582,7 +659,7 @@ class Delivery(DeliveryFixture):
         for operation in ("Spec", "Standards", "review-post", "comment"):
             self.assertEqual(1, len(self.events(operation)), operation)
 
-    def test_lost_comment_receipt_finishes_without_another_review_or_post(self):
+    def test_lost_comment_receipt_finishes_without_another_review_or_post(self) -> None:
         run = self.submit("lost-comment")
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual(2, len(self.events("review-post")))
@@ -593,7 +670,7 @@ class Delivery(DeliveryFixture):
         self.assertFalse(run["review"]["pending"])
         self.assertEqual(bug.DRAFT + "#issuecomment-1", run["review"]["comment"])
 
-    def test_recover_after_review_fix_push_even_without_the_original_sandbox(self):
+    def test_recover_after_review_fix_push_even_without_the_original_sandbox(self) -> None:
         run = self.submit("lost-review-push")
         self.assertEqual("checks", run["stage"], run.get("error"))
         review = run["review"]
@@ -623,7 +700,7 @@ class Delivery(DeliveryFixture):
             "In Progress", json.loads((self.home / "jira.json").read_bytes())["status"]
         )
 
-    def test_developer_edit_is_included_and_retested_without_repeating_review(self):
+    def test_developer_edit_is_included_and_retested_without_repeating_review(self) -> None:
         run = self.submit("compatible")
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual(2, len(self.events("assess")))
@@ -631,19 +708,21 @@ class Delivery(DeliveryFixture):
         self.assertEqual(1, len(self.events("review-push")))
         self.assertEqual(1, len(self.events("comment")))
         self.assertEqual(run["review"]["tested"], self.events("review-test")[-1]["head"])
+        developer_head = self.events("developer")[0]["head"]
+        assert isinstance(developer_head, str)
         subprocess.run(
             [
                 "git",
                 "merge-base",
                 "--is-ancestor",
-                self.events("developer")[0]["head"],
+                developer_head,
                 run["review"]["tested"],
             ],
             cwd=self.home / "fork",
             check=True,
         )
 
-    def test_replacement_parent_reuses_reports_and_retests_the_saved_developer_edit(self):
+    def test_replacement_parent_reuses_reports_and_retests_the_saved_developer_edit(self) -> None:
         (self.home / "interrupt-reassessment").touch()
         run = self.submit("compatible")
         self.assertEqual("checks", run["stage"], run.get("error"))
@@ -657,7 +736,7 @@ class Delivery(DeliveryFixture):
         for operation in ("Spec", "Standards", "review-push", "comment"):
             self.assertEqual(1, len(self.events(operation)), operation)
 
-    def test_developer_fix_is_tested_without_another_push(self):
+    def test_developer_fix_is_tested_without_another_push(self) -> None:
         run = self.submit("resolved")
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual(self.events("developer")[0]["head"], run["review"]["tested"])
@@ -665,7 +744,7 @@ class Delivery(DeliveryFixture):
         self.assertFalse(self.events("review-push"))
         self.assertEqual(1, len(self.events("comment")))
 
-    def test_conflicting_intent_preserves_the_edit_and_asks_once_on_jira(self):
+    def test_conflicting_intent_preserves_the_edit_and_asks_once_on_jira(self) -> None:
         run = self.submit("conflict")
         self.assertEqual("waiting", run["status"])
         self.assertIn("ENG-42", run["blocker"]["discussion"])
@@ -673,7 +752,7 @@ class Delivery(DeliveryFixture):
         self.assertFalse(self.events("review-push"))
         self.assertFalse(self.events("comment"))
 
-    def test_discussion_for_a_similarly_named_issue_stays_private(self):
+    def test_discussion_for_a_similarly_named_issue_stays_private(self) -> None:
         (self.home / "wrong-discussion").touch()
         run = self.submit("conflict")
         self.assertEqual("waiting", run["status"])
@@ -682,14 +761,14 @@ class Delivery(DeliveryFixture):
         self.assertFalse(self.events("review-push"))
         self.assertFalse(self.events("comment"))
 
-    def test_stale_review_cannot_authorize_assessment_or_comment(self):
+    def test_stale_review_cannot_authorize_assessment_or_comment(self) -> None:
         run = self.submit("stale-report")
         self.assertEqual("failed", run["status"])
         self.assertFalse(self.events("assess"))
         self.assertFalse(self.events("comment"))
         self.assertEqual(1, len(self.events("push")))
 
-    def test_reply_cannot_promote_unresolved_findings(self):
+    def test_reply_cannot_promote_unresolved_findings(self) -> None:
         run = self.submit("ineffective")
         (self.home / "signals").write_text(json.dumps({"ci": "SUCCESS"}))
         self.cli("resume", run["link"])
@@ -701,7 +780,9 @@ class Delivery(DeliveryFixture):
         self.assertEqual(1, len(self.events("Spec")))
         self.assertEqual(1, len(self.events("comment")))
 
-    def test_ineffective_regression_cites_current_rule_and_stops_on_exhausted_evidence(self):
+    def test_ineffective_regression_cites_current_rule_and_stops_on_exhausted_evidence(
+        self,
+    ) -> None:
         run = self.submit("ineffective")
         self.assertEqual("waiting", run["status"])
         review = run["review"]

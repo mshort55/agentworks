@@ -1,5 +1,16 @@
 """Manage workspace-scoped OpenShell profiles and provider instances."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -16,14 +27,14 @@ KEYS = {"github": "GH_TOKEN", "jira": "JIRA_API_TOKEN", "openai": "OPENAI_API_KE
 INSTANCES = ("github-read", "github-write", "jira-read", "jira-write", "openai")
 
 
-def secrets():
+def secrets() -> dict[str, str]:
     return {
         name: os.environ.pop("AGENTWORKS_" + name.upper().replace("-", "_") + "_TOKEN", "")
         for name in INSTANCES
     }
 
 
-def credentials(args, actual):
+def credentials(args: Namespace, actual: JsonObject) -> None:
     values = [v for v in args.provider_secrets.values() if v]
     require(
         all(v == v.strip() and v not in (args.admin_secret, args.worker_secret) for v in values)
@@ -33,7 +44,7 @@ def credentials(args, actual):
     )
 
 
-def preflight(args):
+def preflight(args: Namespace) -> None:
     credentials(args, {})
     try:
         approved_profiles()
@@ -41,7 +52,7 @@ def preflight(args):
         raise Blocked("providers") from None
 
 
-def approved_profiles():
+def approved_profiles() -> JsonObject:
     path = Path(os.environ["AGENTWORKS_PROVIDER_PROFILES"])
     require(path.is_absolute() and path.is_file() and not path.is_symlink(), "providers")
     raw = path.read_bytes()
@@ -81,7 +92,14 @@ def approved_profiles():
     return profiles
 
 
-def ensure(args, config, admin_env, state, save, result):
+def ensure(
+    args: Namespace,
+    config: JsonObject,
+    admin_env: dict[str, str],
+    state: JsonObject,
+    save: Callable[[], None],
+    result: JsonObject,
+) -> JsonObject:
     try:
         return reconcile(args, config, admin_env, state, save, result)
     except (
@@ -96,7 +114,14 @@ def ensure(args, config, admin_env, state, save, result):
         raise Blocked("providers") from None
 
 
-def reconcile(args, config, admin_env, state, save, result):
+def reconcile(
+    args: Namespace,
+    config: JsonObject,
+    admin_env: dict[str, str],
+    state: JsonObject,
+    save: Callable[[], None],
+    result: JsonObject,
+) -> JsonObject:
     command = [args.openshell, "--gateway", args.gateway, "--workspace", args.workspace]
     owner = config["installation"]
 
@@ -110,9 +135,9 @@ def reconcile(args, config, admin_env, state, save, result):
         return apply(args, command, admin_env, owner, directory, profiles, state, save, result)
 
 
-def validate(proof, *, partial=False):
+def validate(proof: JsonObject, *, partial: bool = False) -> bool:
     require(
-        isinstance(proof, dict)
+        is_object(proof)
         and set(proof) <= set(INSTANCES)
         and (partial or len(proof) == len(INSTANCES)),
         "providers",
@@ -122,7 +147,7 @@ def validate(proof, *, partial=False):
     for name, item in proof.items():
         profile = "aw-" + name.split("-")[0]
         require(
-            isinstance(item, dict)
+            is_object(item)
             and set(item) == {"id", "version", "profile", "profile_version", "digest"}
             and item["profile"] == profile
             and isinstance(item["id"], str)
@@ -139,10 +164,20 @@ def validate(proof, *, partial=False):
     return True
 
 
-def apply(args, command, admin_env, owner, directory, profiles, state, save, result):
+def apply(
+    args: Namespace,
+    command: list[str],
+    admin_env: dict[str, str],
+    owner: str,
+    directory: str,
+    profiles: JsonObject,
+    state: JsonObject,
+    save: Callable[[], None],
+    result: JsonObject,
+) -> JsonObject:
     from .provision import pages
 
-    def inventory():
+    def inventory() -> JsonObject:
         raw = openshell.run(
             *command, "profile", "list", "--type", "provider", "-o", "json", env=admin_env
         )
@@ -167,7 +202,7 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
             pins[name] = version
         return pins
 
-    def instances():
+    def instances() -> JsonObject:
         proof = {}
         for row in pages(command + ["provider", "list"], admin_env, "providers", "providers"):
             name = row["name"]
@@ -193,7 +228,7 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
         validate(proof, partial=True)
         return proof
 
-    def digest(profile):
+    def digest(profile: JsonObject) -> str:
         return sha256(json.dumps(profile, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
     digests = {p["id"]: digest(p) for p in profiles.values()}
@@ -222,7 +257,7 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
     if args.plan:
         return actual
 
-    def write(name, *cmd, env=admin_env):
+    def write(name: str, *cmd: str, env: dict[str, str] = admin_env) -> None:
         state["provider_progress"] = dict(
             profiles=versions, instances=actual, digests=digests, pending=name
         )

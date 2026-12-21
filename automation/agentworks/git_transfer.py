@@ -1,6 +1,14 @@
 # agentworks Git transfer
 """Pinned worker program. Run with isolated Python outside either checkout."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+    from .contracts import JsonObject
 import hmac
 import json
 import os
@@ -18,12 +26,18 @@ LIMIT = 128 * 1024 * 1024
 PRODUCT = Path.cwd() / "product"
 
 
-def check(condition):
+def check(condition: object) -> None:
     if not condition:
         raise ValueError("Unverified commit transfer")
 
 
-def git(repo, *args, data=b"", env=None, output=subprocess.PIPE):
+def git(
+    repo: Path,
+    *args: str,
+    data: bytes = b"",
+    env: dict[str, str] | None = None,
+    output: int | BinaryIO = subprocess.PIPE,
+) -> bytes:
     clean = dict(
         PATH="/usr/bin:/bin",
         HOME="/nonexistent",
@@ -58,12 +72,12 @@ def git(repo, *args, data=b"", env=None, output=subprocess.PIPE):
     ).stdout
 
 
-def init(path):
+def init(path: Path) -> None:
     path.mkdir(mode=0o700)
     git(path, "init", "-q", "--bare", "--template=")
 
 
-def verify(repo, request, env=None):
+def verify(repo: Path, request: JsonObject, env: dict[str, str] | None = None) -> None:
     tested = request["tested"]
     check(git(repo, "cat-file", "-t", tested, env=env) == b"commit\n")
     for base in (request["start"], request["expected"]):
@@ -90,13 +104,13 @@ def verify(repo, request, env=None):
             )
 
 
-def check_remote(repo, original, request):
+def check_remote(repo: Path, original: Path, request: JsonObject) -> None:
     # Read local settings as inert data. Includes and URL rewrites would let
     # the coding environment report a different destination after restart.
     entries = git(
         repo, "config", "--no-includes", "--file", str(original / "config"), "--null", "--list"
     )
-    values = {}
+    values: dict[str, list[str]] = {}
     for row in entries.rstrip(b"\0").split(b"\0"):
         key, _, value = row.decode().partition("\n")
         check(not key.startswith(("include.", "includeif.", "url.")))
@@ -117,7 +131,7 @@ def check_remote(repo, original, request):
         )
 
 
-def source(repo, request, pack):
+def source(repo: Path, request: JsonObject, pack: BinaryIO) -> bytes:
     """Use pristine metadata. Never run Git against the coding worker's config."""
     original = PRODUCT / ".git"
     check(original.is_dir() and original.resolve() == original)
@@ -168,21 +182,23 @@ def source(repo, request, pack):
     return pack.read()
 
 
-def export(request):
+def export(request: JsonObject) -> None:
     with tempfile.TemporaryDirectory(dir=".") as tmp, tempfile.TemporaryFile(dir=".") as pack:
         repo = Path(tmp).resolve() / "verify"
         init(repo)
         data = source(repo, request, pack)
 
+    sent = False
+
     class Once(BaseHTTPRequestHandler):
-        def setup(self):
+        def setup(self) -> None:
             self.request.settimeout(10)
             super().setup()
 
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - match the HTTP handler API
             pass
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             tokens = self.headers.get_all("Authorization", [])
             if (
                 self.path != "/pack"
@@ -199,10 +215,11 @@ def export(request):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
-            self.server.sent = True
+            nonlocal sent
+            sent = True
 
     with HTTPServer(("127.0.0.1", 0), Once) as server:
-        server.timeout, server.sent = 60, False
+        server.timeout = 60
         print(
             json.dumps(
                 dict(port=server.server_port, digest=sha256(data).hexdigest(), size=len(data))
@@ -210,10 +227,10 @@ def export(request):
             flush=True,
         )
         server.handle_request()
-        check(server.sent)
+        check(sent)
 
 
-def receive(request):
+def receive(request: JsonObject) -> None:
     connection = HTTPSConnection(request["host"], timeout=30)
     try:
         connection.request("GET", "/pack", headers={"Authorization": "Bearer " + request["token"]})
@@ -247,7 +264,7 @@ def receive(request):
     print(request["tested"])
 
 
-def push(request):
+def push(request: JsonObject) -> None:
     tested, ref = request["tested"], request["ref"]
     check(git(PRODUCT, "rev-parse", "HEAD") == (tested + "\n").encode())
     verify(PRODUCT, request)
@@ -285,7 +302,7 @@ def push(request):
     print(head)
 
 
-def main():
+def main() -> None:
     request = json.load(sys.stdin)
     check(type(request["signing_required"]) is bool and request["start"] is not None)
     for oid in (request["start"], request["tested"], request["expected"]):

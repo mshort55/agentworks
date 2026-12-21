@@ -1,21 +1,27 @@
 """Give each group private files, settings, process environment and loopback."""
 
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, TextIO
 
 from . import staging
 from .records import ROOT
 
+if TYPE_CHECKING:
+    from tools.organization import Verified
 
-def workspace(root, assignment):
+
+def workspace(root: Path, assignment: str) -> Path:
     # Never accept deletion paths from saved observations.
     return Path("/tmp") / f"verify-agentworks-{os.getuid()}-{root.name}-{assignment}"
 
 
-def reclaim(root, assignment):
+def reclaim(root: Path, assignment: str) -> None:
     work = workspace(root, assignment)
     if work.is_dir() and not work.is_symlink() and work.stat().st_uid == os.getuid():
         marker = work / ".owner"
@@ -23,7 +29,9 @@ def reclaim(root, assignment):
             shutil.rmtree(work)
 
 
-def launch(root, assignment, path, lock, candidate, verified):
+def launch(
+    root: Path, assignment: str, path: Path, lock: TextIO, candidate: str, verified: Verified | None
+) -> int:
     folder = workspace(root, assignment)
     folder.mkdir(mode=0o700)
     (folder / ".owner").write_text(str(root))

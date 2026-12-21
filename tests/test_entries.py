@@ -13,7 +13,7 @@ SETUP = ROOT / "skills/agentworks-setup"
 ADVICE = ROOT / "skills/ask-agentworks"
 
 
-def response(helper, checkout, **facts):
+def response(helper: Path, checkout: Path, **facts: object) -> str:
     return subprocess.run(
         [sys.executable, "-I", "-B", "-S", str(helper)],
         input=json.dumps(facts),
@@ -26,12 +26,12 @@ def response(helper, checkout, **facts):
     ).stdout
 
 
-def snapshot(root):
+def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 class Entries(unittest.TestCase):
-    def test_onboarding(self):
+    def test_onboarding(self) -> None:
         self.assertEqual(snapshot(SETUP / "templates"), snapshot(ROOT / "tools/imports/templates"))
         with tempfile.TemporaryDirectory() as home:
             repo = Path(home)
@@ -77,7 +77,7 @@ class Entries(unittest.TestCase):
             self.assertEqual(snapshot(repo), before)
             self.assertEqual(response(helper, repo, known=agreed), "No changes proposed.\n")
 
-    def test_advice(self):
+    def test_advice(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             repo = Path(home)
             helper = ADVICE / "recommend.py"
@@ -100,7 +100,7 @@ class Entries(unittest.TestCase):
             )
             self.assertEqual(list(repo.iterdir()), [])
 
-    def test_routing(self):
+    def test_routing(self) -> None:
         # Read the handoff instructions without executing any CLI operations.
         skills = ROOT / "skills"
         guided = (skills / "agentworks-guided/SKILL.md").read_text()

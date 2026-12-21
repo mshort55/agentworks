@@ -10,7 +10,11 @@ dependencies = []
 package = false
 
 [dependency-groups]
-dev = ["invoke>=2.2,<3", "ruff>=0.11,<1"]
+dev = [
+    "invoke>=2.2,<3",
+    "pyright[nodejs]>=1.1.414,<2",
+    "ruff>=0.11,<1",
+]
 
 [tool.ruff]
 line-length = 100
@@ -52,3 +56,44 @@ select = [
 ignore = ["C408", "RUF005"]
 # OpenShell error output and ranges in agent instructions.
 allowed-confusables = ["×", "–"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+pythonPlatform = "Linux"
+include = [".", "bin/agentworks", "bin/verify-agentworks"]
+exclude = [
+    ".build", ".scratch", ".venv", "**/.git", "**/__pycache__", "**/node_modules",
+    "skills/agentworks-setup/templates",
+    "skills/code-review",
+    "skills/codebase-design",
+    "skills/diagnosing-bugs",
+    "skills/domain-modeling",
+    "skills/grill-me",
+    "skills/grill-with-docs",
+    "skills/grilling",
+    "skills/handoff",
+    "skills/improve-codebase-architecture",
+    "skills/pr",
+    "skills/prototype",
+    "skills/research",
+    "skills/retro",
+    "skills/tdd",
+    "skills/to-questionnaire",
+    "skills/to-spec",
+    "skills/to-tickets",
+    "skills/triage",
+    "skills/wait-what",
+    "skills/wayfinder",
+    "skills/wizard",
+    "skills/writing-for-agents",
+    "tools/imports/templates",
+]
+extraPaths = [
+    "automation", "tests/agentworks", "skills/agentworks-guided",
+    "skills/agentworks-setup", "skills/ask-agentworks",
+]
+executionEnvironments = [
+    { root = "tests/agentworks/acceptance/playground/v1", extraPaths = [] },
+    { root = "." },
+]

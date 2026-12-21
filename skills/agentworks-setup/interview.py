@@ -3,6 +3,14 @@
 import difflib
 import json
 import sys
+from collections.abc import Collection, Mapping, Sequence
+from typing import TypedDict
+
+
+class Interview(TypedDict):
+    questions: dict[str, str]
+    preview: str
+
 
 QUESTIONS = {
     "build": "Which build command and working directory should teammates use?",
@@ -17,7 +25,13 @@ QUESTIONS = {
 }
 
 
-def interview(*, known=(), conflicts=(), changes=None, approved_preview=None):
+def interview(
+    *,
+    known: Collection[str] = (),
+    conflicts: Collection[str] = (),
+    changes: Mapping[str, Sequence[str]] | None = None,
+    approved_preview: str | None = None,
+) -> Interview:
     unknown = (set(known) | set(conflicts)) - QUESTIONS.keys()
     if unknown:
         raise ValueError("Unknown interview fields")
@@ -28,7 +42,7 @@ def interview(*, known=(), conflicts=(), changes=None, approved_preview=None):
     }
     if questions:
         return {"questions": questions, "preview": ""}
-    sections = []
+    sections: list[str] = []
     for path, (before, after) in sorted((changes or {}).items()):
         if before == after:
             continue

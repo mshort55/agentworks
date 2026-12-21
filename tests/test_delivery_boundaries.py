@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Boundaries(unittest.TestCase):
-    def test_declined_publication(self):
+    def test_declined_publication(self) -> None:
         with patch.object(sys, "path", [str(ROOT / "skills/agentworks-guided"), *sys.path]):
             import publish
 
@@ -26,7 +26,7 @@ class Boundaries(unittest.TestCase):
             publish.main()
         write.assert_not_called()
 
-    def test_validation_replay(self):
+    def test_validation_replay(self) -> None:
         from automation import agentworks
 
         # The release bundles these two Guided helpers alongside the hosted modules.
@@ -35,14 +35,14 @@ class Boundaries(unittest.TestCase):
         ):
             from automation.agentworks import actions, intake, readiness
 
-        selection = dict(
+        selection = intake.Selection(
             files={"plan": base64.b64encode(b"change").decode()},
             plans=["plan"],
             targets=["test/repo"],
         )
         pin = "a" * 64
         run = intake.validation_id(selection, pin)
-        request = dict(operation="validate", selection=selection, release=pin)
+        request = actions.Submission(operation="validate", selection=selection, release=pin)
         repo = Mock()
         receipt = dict(
             validation=run,
@@ -65,7 +65,7 @@ class Boundaries(unittest.TestCase):
         dispatch.assert_not_called()
         repo.put.assert_not_called()
 
-    def test_denied_transfer(self):
+    def test_denied_transfer(self) -> None:
         from automation.agentworks import transfer
 
         proof = dict(

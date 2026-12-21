@@ -15,7 +15,7 @@ from tools import ROOT, organization
 
 
 class Install(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         synthetic = self._testMethodName == "test_interrupted_activation"
         if not synthetic and (
             not os.environ.get("AGENTWORKS_ORG_ROOT")
@@ -78,7 +78,7 @@ class Install(unittest.TestCase):
         if not synthetic:
             shutil.copyfile(ROOT / organization.MANIFEST, self.manifest)
 
-    def action(self, code, *, failure=None, interrupted=False):
+    def action(self, code: str, *, failure: str | None = None, interrupted: bool = False) -> str:
         process = subprocess.run(
             [
                 sys.executable,
@@ -101,7 +101,7 @@ class Install(unittest.TestCase):
             self.fail(process.stderr.splitlines()[-1][:150])
         return process.stdout
 
-    def test_guided_cache(self):
+    def test_guided_cache(self) -> None:
         self.action("install.install()")
         (guided,) = self.codex.glob(
             "plugins/cache/agentworks/agentworks/*/skills/agentworks-guided"
@@ -128,7 +128,7 @@ class Install(unittest.TestCase):
         self.assertFalse(self.command.is_symlink())
         self.assertEqual(self.config.read_bytes(), self.personal)
 
-    def test_interrupted_activation(self):
+    def test_interrupted_activation(self) -> None:
         source = self.home / "synthetic"
         source.mkdir()
         self.env["AGENTWORKS_ORG_ROOT"] = str(source)
@@ -193,7 +193,7 @@ class Install(unittest.TestCase):
         self.assertFalse(self.command.is_symlink())
         self.assertEqual(self.config.read_bytes(), self.personal)
 
-    def test_lifecycle(self):
+    def test_lifecycle(self) -> None:
         fixtures = Path(os.environ.get("AGENTWORKS_TEST_FIXTURES", ROOT / "tests/agentworks"))
         self.assertTrue((fixtures / "test_factory.py").is_file())
         doubles = self.home / "doubles"
@@ -278,10 +278,10 @@ class Install(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.personal)
         self.assertTrue(self.manifest.read_bytes() == pin)
 
-    def test_coexistence(self):
+    def test_coexistence(self) -> None:
         from contextlib import chdir
 
-        from tests.agentworks.acceptance.loopback import run
+        from tests.agentworks.acceptance.loopback import Request, run
 
         # Install a dedicated synthetic organization plugin first. The duplicate personal
         # skills let the same request prove qualified and standalone resolution.
@@ -323,14 +323,14 @@ class Install(unittest.TestCase):
         for caller, callee in [("to-spec", "agentworks-setup"), ("tdd", "codebase-design")]:
             body = selection["$agentworks:" + caller].read_text()
             name = re.search(r"\$agentworks:" + callee + r"\b", body)
-            self.assertIsNotNone(name)
+            assert name is not None
             selection[name[0]] = plugin / callee / "SKILL.md"
         selection["$organization:tdd"] = other_skills / "tdd/SKILL.md"
         selection["$tdd"] = self.codex / "skills/tdd/SKILL.md"
         prompt = " ".join(selection) + " Inspect only. No delivery or other action."
-        observed = set()
+        observed: set[str] = set()
 
-        def respond(body):
+        def respond(body: Request) -> tuple[str, str]:
             for message in body["input"]:
                 if message.get("role") != "user":
                     continue

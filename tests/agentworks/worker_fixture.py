@@ -1,10 +1,12 @@
 """Simulate the immutable worker image in disposable sandbox executions."""
 
 import json
+from collections.abc import Mapping
 from hashlib import sha256
+from pathlib import Path
 
 
-def handle(root, cmd, config, failure=""):
+def handle(root: Path, cmd: list[str], config: Mapping[str, object], failure: str = "") -> None:
     if cmd[:3] != ["python3", "-I", "-c"] or not cmd[3].startswith("# verify agentworks Worker"):
         return
     tools = dict(git="2.47.3", gh="2.100.0", python="3.12.16", node="24.21.0", jira="0.3.0")

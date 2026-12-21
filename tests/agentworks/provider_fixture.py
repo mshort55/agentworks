@@ -4,6 +4,7 @@ import json
 import os
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 
 BINARIES = {
     "jira": "/opt/jira/bin/python",
@@ -19,8 +20,18 @@ TOKENS = {
 }
 
 
-def register(home, env, installation):
-    profiles = {}
+class Provider(TypedDict):
+    type: str
+    id: str
+    name: str
+    workspace: str
+    labels: dict[str, str]
+    resource_version: int
+    credential_keys: list[str]
+
+
+def register(home: Path, env: dict[str, str], installation: str) -> dict[str, dict[str, str | int]]:
+    profiles: dict[str, dict[str, object]] = {}
     for name, key in TOKENS.items():
         service = name.split("-")[0]
         profiles[service] = dict(
@@ -80,12 +91,12 @@ def register(home, env, installation):
     }
 
 
-def absent(home):
+def absent(home: Path) -> None:
     (home / "providers").write_text('{"providers": {}, "profiles": {}}')
 
 
-def provider(name, workspace, labels):
-    return dict(
+def provider(name: str, workspace: str, labels: dict[str, str]) -> Provider:
+    return Provider(
         type="aw-" + name.split("-")[0],
         id="id-" + name,
         name=name,
@@ -96,7 +107,7 @@ def provider(name, workspace, labels):
     )
 
 
-def handle(root, config, cmd, failure):
+def handle(root: Path, config: dict[str, str], cmd: list[str], failure: str) -> None:
     file = root / "providers"
     data = json.loads(file.read_bytes())
     if os.environ["OPENSHELL_OIDC_CLIENT_SECRET"] == "sensitive-worker":
@@ -115,7 +126,8 @@ def handle(root, config, cmd, failure):
         key = TOKENS[name]
         assert supplied == {key} and os.getenv(key) == "sensitive-" + name
         assert name not in instances and cmd[cmd.index("--credential") + 1] == key
-        labels = dict([cmd[cmd.index("--label") + 1].split("=")])
+        label, value = cmd[cmd.index("--label") + 1].split("=")
+        labels = {label: value}
         item = provider(name, config["workspace"], labels)
         assert cmd[cmd.index("--type") + 1] == item["type"] and item["type"] in profiles
         instances[name] = item

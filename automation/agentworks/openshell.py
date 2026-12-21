@@ -1,5 +1,16 @@
 """Use a verified OpenShell CLI without replacing the developer's installation."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object, is_rows
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -17,7 +28,7 @@ VERSION = "v0.1.12-rhaiv.3"
 IMAGE = "quay.io/opendatahub/odh-openshell-cli"
 
 
-def environment():
+def environment() -> dict[str, str]:
     return {
         name: os.environ[name]
         for name in ("PATH", "HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
@@ -25,7 +36,7 @@ def environment():
     } | {"OPENSHELL_NO_BROWSER": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def run(*command, env=None):
+def run(*command: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
         env=env or environment(),
@@ -37,7 +48,7 @@ def run(*command, env=None):
     ).stdout.strip()
 
 
-def engine():
+def engine() -> str:
     require(sys.platform == "linux", "cli-host")
     for name in ("podman", "docker"):
         if shutil.which(name):
@@ -49,17 +60,17 @@ def engine():
     raise Blocked("cli-engine")
 
 
-def approved(path, checksum):
+def approved(path: Path, checksum: str) -> bool:
     return path.is_file() and sha256(path.read_bytes()).hexdigest() == checksum
 
 
-def verify_version(path):
+def verify_version(path: Path) -> None:
     require(
         run(path, "--version") in ("openshell " + VERSION, "openshell " + VERSION[1:]), "cli-build"
     )
 
 
-def install(tool, path, digest, checksum):
+def install(tool: str, path: Path, digest: str, checksum: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as stage:
         binary = Path(stage) / "openshell"
@@ -75,7 +86,7 @@ def install(tool, path, digest, checksum):
         binary.replace(path)
 
 
-def bootstrap(result, plan):
+def bootstrap(result: JsonObject, plan: bool) -> str | None:
     result["cli_version"] = VERSION
     steps = result.setdefault("steps", {})
     path = Path.home() / ".local/share/agentworks/bin/openshell"
@@ -112,14 +123,14 @@ def bootstrap(result, plan):
         raise Blocked("cli-build") from None
 
 
-def unique(items):
+def unique(items: list[tuple[str, object]]) -> dict[str, object]:
     data = dict(items)
     require(len(items) == len(data), "gateway")
     return data
 
 
 @contextmanager
-def verified_administrator(args, result):
+def verified_administrator(args: Namespace, result: JsonObject) -> Iterator[dict[str, str]]:
     alias = args.gateway
     require(
         re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,62}", alias)
@@ -147,8 +158,8 @@ def verified_administrator(args, result):
             run(args.openshell, "gateway", "list", "-o", "json"), object_pairs_hook=unique
         )
         require(
-            isinstance(rows, list)
-            and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in rows),
+            is_rows(rows)
+            and all(is_object(row) and isinstance(row.get("name"), str) for row in rows),
             "gateway",
         )
         matches = [r for r in rows if r["name"] == alias]
@@ -166,7 +177,7 @@ def verified_administrator(args, result):
         )
         metadata = json.loads(path.read_bytes(), object_pairs_hook=unique)
         require(
-            isinstance(metadata, dict)
+            is_object(metadata)
             and metadata.get("name") == alias
             and metadata.get("gateway_endpoint") == endpoint
             and metadata.get("auth_mode") == "oidc"
@@ -185,7 +196,7 @@ def verified_administrator(args, result):
                 run(*command, "whoami", "-o", "json", env=env), object_pairs_hook=unique
             )
             require(
-                isinstance(identity, dict)
+                is_object(identity)
                 and identity.get("subject") == subject
                 and isinstance(identity.get("roles"), list)
                 and "openshell-admin" in identity["roles"],
@@ -195,9 +206,7 @@ def verified_administrator(args, result):
             info = json.loads(
                 run(*command, "gateway", "info", "-o", "json", env=env), object_pairs_hook=unique
             )
-            require(
-                isinstance(info, dict) and info.get("version") in (VERSION, VERSION[1:]), reason
-            )
+            require(is_object(info) and info.get("version") in (VERSION, VERSION[1:]), reason)
         except (OSError, ValueError, subprocess.SubprocessError):
             raise Blocked(reason) from None
         result["steps"]["gateway"] = "verified"
@@ -222,13 +231,13 @@ def verified_administrator(args, result):
         yield env
 
 
-def secure_url(value):
+def secure_url(value: object) -> re.Match[str] | None:
     return re.fullmatch(
         r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?", value
     )
 
 
-def validate_account(config):
+def validate_account(config: JsonObject) -> None:
     require(
         secure_url(config["endpoint"])
         and secure_url(config["issuer"])
@@ -247,7 +256,7 @@ def validate_account(config):
     )
 
 
-def private_env(home, secret):
+def private_env(home: str, secret: str) -> dict[str, str]:
     return dict(
         HOME=home,
         PATH=os.environ["PATH"],
@@ -260,7 +269,7 @@ def private_env(home, secret):
     )
 
 
-def authenticate(binary, config, env):
+def authenticate(binary: str, config: JsonObject, env: dict[str, str]) -> None:
     try:
         identity = json.loads(
             run(
@@ -279,14 +288,14 @@ def authenticate(binary, config, env):
     except (OSError, ValueError, subprocess.SubprocessError):
         raise Blocked("worker-account") from None
     require(
-        isinstance(identity, dict)
+        is_object(identity)
         and identity.get("subject") == config["principal"]
         and identity.get("roles") == ["openshell-user"],
         "worker-account",
     )
 
 
-def expiry(config, env):
+def expiry(config: JsonObject, env: dict[str, str]) -> float:
     path = (
         Path(env["XDG_CONFIG_HOME"]) / "openshell/gateways" / config["gateway"] / "oidc_token.json"
     )
@@ -305,7 +314,7 @@ def expiry(config, env):
 
 
 @contextmanager
-def worker(binary, config, secret):
+def worker(binary: str, config: JsonObject, secret: str) -> Iterator[dict[str, str]]:
     require(secret, "worker-account")
     validate_account(config)
     with tempfile.TemporaryDirectory() as home:
@@ -333,7 +342,7 @@ def worker(binary, config, secret):
 
 
 @contextmanager
-def administrator(args):
+def administrator(args: Namespace) -> Iterator[dict[str, str]]:
     """Allow token refresh only in a disposable copy of approved public metadata."""
     require(args.admin_secret, "gateway-identity")
     with tempfile.TemporaryDirectory() as home:

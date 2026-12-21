@@ -1,5 +1,13 @@
 """Explicit, least-scope Playground coordination independent of Automated setup."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+
+    from agentworks.contracts import JsonObject
 import argparse
 import json
 import os
@@ -15,8 +23,8 @@ from .claims import SCENARIOS, STEPS, update
 from .github import API, REPO, current_checks, gh, identity, load, provision, pulls, require, save
 
 
-def inspection(record):
-    results = {}
+def inspection(record: JsonObject) -> dict[str, JsonObject]:
+    results: dict[str, JsonObject] = {}
     for name, item in record.get("assignments", {}).items():
         if name in SCENARIOS and item.get("pr"):
             found = pulls(record, item)
@@ -28,7 +36,7 @@ def inspection(record):
     return results
 
 
-def execute(args):
+def execute(args: Namespace) -> JsonObject:
     key = Path(args.session)
     if args.operation == "session" and not key.exists():
         with key.open("xb") as out:
@@ -101,7 +109,7 @@ def execute(args):
     return dict(state="inspect-only", reservation=load()[0])
 
 
-def main(argv):
+def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="verify-agentworks playground")
     parser.add_argument(
         "operation",

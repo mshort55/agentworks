@@ -1,5 +1,18 @@
 """Revalidate a complete replacement before superseding any delivery."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Repository
+    from .portfolio import IssueRepository
 import json
 import uuid
 from pathlib import Path
@@ -37,11 +50,11 @@ FIELDS = (
 )
 
 
-def select(node, fields):
+def select(node: JsonObject, fields: Iterable[str]) -> JsonObject:
     return {key: node[key] for key in fields if key in node}
 
 
-def conflict(repo, request, commit, current):
+def conflict(repo: Repository, request: JsonObject, commit: str, current: JsonObject) -> None:
     if any(prior["revision"] == commit for prior in current.get("snapshots", [])):
         return
     key = f"conflicts/{request['run']}/{commit}.json"
@@ -55,18 +68,22 @@ def conflict(repo, request, commit, current):
         repo.create_once(key, json.dumps(detail).encode())
 
 
-def replace(repo, config, request, commit, path):
+def replace(
+    repo: Repository, config: JsonObject, request: JsonObject, commit: str, path: str
+) -> None:
     while attempt_replacement(repo, config, request, commit, path) is False:
         continue
 
 
-def attempt_replacement(repo, config, request, commit, path):
+def attempt_replacement(
+    repo: Repository, config: JsonObject, request: JsonObject, commit: str, path: str
+) -> bool | None:
     from . import actions
 
     selection = request["selection"]
     digest = identifier(selection)
     data, token = repo.read(path)
-    old = json.loads(data)
+    old = load_record(data)
     if old["revision"] == commit and digest == old.get("digest"):
         if old["stage"] == "validate" and old["status"] == "running":
             if api(repo.root + "/actions/runs/" + old["attempt"])["status"] != "completed":
@@ -140,8 +157,8 @@ def attempt_replacement(repo, config, request, commit, path):
     return actions.validate(repo, path, config, root, selection["files"], token, replacing=True)
 
 
-def impact(previous, plan, evidence):
-    def indexed(items):
+def impact(previous: JsonObject, plan: list[JsonObject], evidence: JsonObject) -> list[str] | None:
+    def indexed(items: list[JsonObject]) -> JsonObject:
         return {item.get("id", "primary"): item for item in items}
 
     before, after = indexed(previous.get("plan", [])), indexed(plan)
@@ -165,7 +182,7 @@ def impact(previous, plan, evidence):
             return reasons
 
 
-def stop(workspace, node):
+def stop(workspace: Workspace, node: JsonObject) -> None:
     """Revoke running sandboxes before handing a replacement to a new agent."""
     for current in (node, *node.get("children", {}).values()):
         gateway.retire(workspace, current)
@@ -190,7 +207,7 @@ def stop(workspace, node):
     )
 
 
-def busy(node):
+def busy(node: JsonObject) -> bool:
     return (
         (node["status"] == "running" and node["stage"] != "review")
         or node.get("coordinator")
@@ -199,7 +216,7 @@ def busy(node):
     )
 
 
-def quiesce(repo, workspace, root):
+def quiesce(repo: Repository, workspace: Workspace, root: JsonObject) -> None:
     """The root validation claim blocks new issue claims. Stop existing writers before comparing."""
     from .review import writer_path
 
@@ -214,7 +231,9 @@ def quiesce(repo, workspace, root):
                 repo.put(path, json.dumps(dict(claim, active=False)).encode(), sha)
 
 
-def apply(repo, path, config, files, revision):
+def apply(
+    repo: Repository, path: str, config: JsonObject, files: dict[str, str], revision: JsonObject
+) -> None:
     while True:
         try:
             prepared = prepare(repo, path, config, revision)
@@ -236,7 +255,7 @@ def apply(repo, path, config, files, revision):
     portfolio.advance(repo, path, config, files, selected=selected)
 
 
-def carry_issue(node, prior):
+def carry_issue(node: JsonObject, prior: JsonObject) -> None:
     node.update(
         select(
             prior,
@@ -261,9 +280,11 @@ def carry_issue(node, prior):
         node["recovery"] = True
 
 
-def prepare(repo, path, config, revision):
+def prepare(
+    repo: Repository, path: str, config: JsonObject, revision: JsonObject
+) -> tuple[Workspace, list[str], list[str], list[str]]:
     raw, token = repo.read(path)
-    root = json.loads(raw)
+    root = load_record(raw)
     if root["revision"] != revision or root["stage"] != "validated":
         return
     evidence = root["history"][-1]["result"]["evidence"]
@@ -376,12 +397,14 @@ def prepare(repo, path, config, revision):
     return workspace, questions, selected, resume
 
 
-def ask(repo, path, identity, workspace, files):
+def ask(
+    repo: Repository, path: str, identity: str, workspace: Workspace, files: dict[str, str]
+) -> None:
     from . import checks, integration
 
     view = portfolio.IssueRepository(repo, path, identity)
     raw, token = view.read(path)
-    node = json.loads(raw)
+    node = load_record(raw)
     save = view.saver(node, token)
     node.update(status="queued", execution=uuid.uuid4().hex)
     node.pop("error", None)
@@ -446,7 +469,16 @@ def ask(repo, path, identity, workspace, files):
         gateway.remove(workspace, sandbox)
 
 
-def decide(repo, path, config, view, node, token, request, files):
+def decide(
+    repo: Repository,
+    path: str,
+    config: JsonObject,
+    view: IssueRepository,
+    node: JsonObject,
+    token: str | bytes | None,
+    request: JsonObject,
+    files: dict[str, str],
+) -> None:
     from . import controls, integration
 
     answer = controls.recheck(config, request, node, files)
@@ -463,7 +495,7 @@ def decide(repo, path, config, view, node, token, request, files):
         item = node["proposal"]
         identity = item["id"]
         raw, sha = repo.read(path)
-        root = json.loads(raw)
+        root = load_record(raw)
         if (
             json.dumps(root["issues"][view.identity]).encode() != token
             or identity in root["issues"]

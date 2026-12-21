@@ -1,5 +1,11 @@
 """Simulated Jira and worker actions against actual Git worktrees."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import subprocess
 from pathlib import Path
@@ -7,7 +13,7 @@ from pathlib import Path
 from bug_worker import HOME, PRODUCT, git, log
 
 
-def checkout(url):
+def checkout(url: str) -> None:
     number = url.split("/")[-1]
     if number == "42":
         number = {"app": "1", "site": "2"}[url.split("/")[-3]]
@@ -17,7 +23,7 @@ def checkout(url):
     subprocess.run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
 
 
-def complete(task):
+def complete(task: JsonObject) -> JsonObject:
     result = {k: task[k] for k in ("stage", "run", "revision", "execution")}
     stage = task["stage"]
     if stage != "draft":
@@ -234,7 +240,7 @@ def complete(task):
 
         directory = Path(task["directory"]).resolve()
 
-        def local(*args):
+        def local(*args: str) -> str:
             return git("-C", str(directory), *args)
 
         start = task["start"]

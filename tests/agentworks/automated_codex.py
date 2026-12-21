@@ -1,5 +1,7 @@
 """Exercise the installed laptop skill and all nine commands in a private network namespace."""
 
+from __future__ import annotations
+
 import json
 import os
 import shlex
@@ -15,7 +17,7 @@ from test_factory import ROOT, FactoryFixture
 class Automated(FactoryFixture):
     invoke = guided_codex.Guided.invoke
 
-    def test_installed_commands_and_read_only_retrospective(self):
+    def test_installed_commands_and_read_only_retrospective(self) -> None:
         self.root = self.home
         loopback.enable_loopback()
         with (Path(os.environ["CODEX_HOME"]) / "config.toml").open("a") as config:
@@ -29,7 +31,7 @@ class Automated(FactoryFixture):
             + ':/usr/bin:/bin"; '
         )
 
-        def call(*args, expect_failure=False):
+        def call(*args: str, expect_failure: bool = False) -> str:
             command = shlex.join(["agentworks", *args])
             setup = ""
             if args[0] == "setup":
@@ -90,7 +92,7 @@ class Automated(FactoryFixture):
             "--yes",
         ]
 
-        def revision():
+        def revision() -> str:
             return json.loads(self.cli("status", link))["revision"]
 
         (self.home / "failure").write_text("twice")
@@ -118,9 +120,9 @@ class Automated(FactoryFixture):
 for event in json.load(sys.stdin)["history"]:
     if "error" in event: print(event["at"], event["error"])'"""
         )
-        reports = []
+        reports: list[str] = []
 
-        def summarize(outputs):
+        def summarize(outputs: list[str]) -> str:
             attempts = [row for row in outputs[-1].splitlines() if "Worker stopped" in row]
             report = (
                 "Check runner termination in automation/agentworks/gateway.py before expanding retries. "

@@ -1,5 +1,13 @@
 """Private Actions entry point. Each request is a newly added Git blob."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -8,6 +16,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 from . import (
     checks,
@@ -24,7 +33,7 @@ from . import (
     watchers,
 )
 from .github import Repository, api
-from .intake import identifier, matching_receipt, reservation, validation_id
+from .intake import Selection, identifier, matching_receipt, reservation, validation_id
 from .openshell import unique
 
 PLAN = """Validate the entire approved breakdown in all supplied files before any Jira write.
@@ -58,7 +67,16 @@ use outcome wait instead. Provide evidence with reason, affected (list), and nee
 for clarification or Revise for a missing or changed plan. Do not return partial work."""
 
 
-def submit(repo, config, request, commit, run):
+class Submission(TypedDict):
+    operation: str
+    selection: Selection
+    release: str
+    destinations: NotRequired[dict[str, object]]
+
+
+def submit(
+    repo: Repository, config: JsonObject, request: Submission, commit: str, run: str
+) -> None:
     selection = request["selection"]
     delivery_enabled = request["operation"] == "submit"
     expected = (
@@ -79,10 +97,10 @@ def submit(repo, config, request, commit, run):
     path = f"{collection}/{run}.json"
     data, sha = repo.read(path)
     previous = json.loads(data, object_pairs_hook=unique) if data else None
-    if not matching_receipt(previous, run, pinned, delivery_enabled):
+    if previous is None or not matching_receipt(previous, run, pinned, delivery_enabled):
         raise ValueError("Conflicting or missing private receipt")
     if previous == reservation(run, delivery_enabled):
-        record = dict(
+        record: JsonObject = dict(
             run=run,
             url=repo.link(run, collection=collection),
             revision=commit,
@@ -121,7 +139,7 @@ def submit(repo, config, request, commit, run):
         return
     if "playground" in selection:
         record["playground"] = selection["playground"]
-    if delivery_enabled:
+    if "destinations" in request:
         record.setdefault("notification", {})
         record["destinations"] = request["destinations"]
     else:
@@ -129,7 +147,16 @@ def submit(repo, config, request, commit, run):
     validate(repo, path, config, record, selection["files"], sha)
 
 
-def validate(repo, path, config, record, files, sha, *, replacing=False):
+def validate(
+    repo: Repository,
+    path: str,
+    config: JsonObject,
+    record: JsonObject,
+    files: dict[str, str],
+    sha: str | None,
+    *,
+    replacing: bool = False,
+) -> bool | None:
     """Claim each execution before dispatch. CAS keeps late results from writing."""
     while True:
         execution = uuid.uuid4().hex
@@ -153,10 +180,11 @@ def validate(repo, path, config, record, files, sha, *, replacing=False):
         replacing = False
         if record["delivery_enabled"] and not (notice.get("url") or notice.get("error")):
             data, sha = repo.read(path)
-            if json.loads(data) != record:
+            if load_record(data) != record:
                 return
             notifications.open_run(repo, record, first=first)
             repo.put(path, json.dumps(record).encode(), sha)
+        raw: bytes | None = None
         failure = None
         stopped = False
         try:
@@ -182,14 +210,14 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
             failure = "Check access and sandbox cleanup before Retry: " + str(error)
 
         data, sha = repo.read(path)
-        current = json.loads(data)
+        current = load_record(data)
         if (
             current["status"] != "running"
             or current["execution"] != execution
             or current["revision"] != record["revision"]
         ):
             return
-        if failure is None:
+        if failure is None and raw is not None:
             try:
                 if current["delivery_enabled"]:
                     targets.recheck(config, current)
@@ -211,7 +239,7 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
                 if "HTTP 409" not in str(exc) or not record.get("previous"):
                     raise
                 data, sha = repo.read(path)
-                latest = json.loads(data)
+                latest = load_record(data)
                 if latest.get("execution") != execution or latest["status"] != "running":
                     return
                 for key in ("issues", "notification"):
@@ -227,7 +255,9 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
         return
 
 
-def advance(repo, path, config, files, *, retry=False):
+def advance(
+    repo: Repository, path: str, config: JsonObject, files: dict[str, str], *, retry: bool = False
+) -> None:
     if portfolio.advance(repo, path, config, files, retry=retry):
         return
     delivery.advance(repo, path, config, files, retry=retry)
@@ -239,7 +269,7 @@ def advance(repo, path, config, files, *, retry=False):
         watchers.schedule(repo)
 
 
-def check_watch(repo, path, config, record):
+def check_watch(repo: Repository, path: str, config: JsonObject, record: JsonObject) -> None:
     files = controls.snapshot(repo, record)
     if record["release"] == release.pin(release.bundle(config, installed=True)):
         if "portfolio_id" in record:
@@ -288,7 +318,9 @@ if record["revision"] == sys.argv[3]:
         )
 
 
-def monitor(repo, config, binding, request=None):
+def monitor(
+    repo: Repository, config: JsonObject, binding: JsonObject, request: JsonObject | None = None
+) -> None:
     try:
         for path, record in watchers.watches(repo):
             if request and (
@@ -302,7 +334,7 @@ def monitor(repo, config, binding, request=None):
             if not request and record.get("watch_due", 0) > time.time():
                 continue
             # Enumeration and dispatch can straddle another writer's update.
-            if record not in watchers.targets(json.loads(repo.read(path)[0])):
+            if record not in watchers.targets(load_record(repo.read(path)[0])):
                 continue
             with jobs.authorized(
                 config,
@@ -320,7 +352,17 @@ def monitor(repo, config, binding, request=None):
         watchers.schedule(repo)
 
 
-def recover_report(repo, config, binding, push, key, commit, attempt, target, failed):
+def recover_report(
+    repo: Repository,
+    config: JsonObject,
+    binding: JsonObject,
+    push: JsonObject,
+    key: str,
+    commit: str,
+    attempt: str,
+    target: str,
+    failed: bool,
+) -> None:
     """Only an outstanding read-only validation can be claimed on this path."""
     from . import readiness
 
@@ -361,7 +403,16 @@ def recover_report(repo, config, binding, push, key, commit, attempt, target, fa
         validate(repo, path, config, node, push["selection"]["files"], sha)
 
 
-def cancel(repo, config, binding, attempt, *, push=None, commit=None, request=None):
+def cancel(
+    repo: Repository,
+    config: JsonObject,
+    binding: JsonObject,
+    attempt: str,
+    *,
+    push: JsonObject | None = None,
+    commit: str | None = None,
+    request: str | None = None,
+) -> None:
     """Fence late results before retiring just the cancelled attempt's active workers."""
     validation = bool(push and push["operation"] == "validate")
     delivery = not validation
@@ -391,7 +442,7 @@ def cancel(repo, config, binding, attempt, *, push=None, commit=None, request=No
         data, sha = repo.read(path)
         if not data:
             continue
-        root = json.loads(data)
+        root = load_record(data)
         if (
             root.get("run") != Path(path).stem
             or root.get("release") != binding["release"]
@@ -406,7 +457,7 @@ def cancel(repo, config, binding, attempt, *, push=None, commit=None, request=No
             and push.get("revision", root["revision"]) != root["revision"]
         ):
             continue
-        affected = []
+        affected: list[JsonObject] = []
         primaries = root["issues"].values() if root["stage"] == "delivery" else [root]
         for primary in primaries:
             for node in [primary, *primary.get("children", {}).values()]:
@@ -447,7 +498,7 @@ def cancel(repo, config, binding, attempt, *, push=None, commit=None, request=No
         repo.put(path, json.dumps(root).encode(), sha)
 
 
-def interrupted(repo, config, binding):
+def interrupted(repo: Repository, config: JsonObject, binding: JsonObject) -> None:
     """Recover one validation or retire a cancelled attempt with verified provenance."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["workflow_run"]
     attempt = f"{event['id']}/attempts/{event['run_attempt']}"
@@ -518,7 +569,10 @@ def interrupted(repo, config, binding):
     key = change["filename"]
     if change["status"] != "added" or not re.fullmatch(r"requests/[a-f0-9]+\.json", key):
         return
-    push = json.loads(repo.read(key + "?ref=" + commit)[0], object_pairs_hook=unique)
+    payload = repo.read(key + "?ref=" + commit)[0]
+    if payload is None:
+        raise ValueError("Missing originating request")
+    push = json.loads(payload, object_pairs_hook=unique)
     if cancelled:
         return cancel(
             repo, config, binding, attempt, push=push, commit=commit, request=Path(key).stem
@@ -529,7 +583,7 @@ def interrupted(repo, config, binding):
         )
     matches = [
         node
-        for path, node in watchers.runs(repo)
+        for _, node in watchers.runs(repo)
         if node.get("attempt") == target
         and node["status"] == "running"
         and node["stage"] == "validate"
@@ -571,7 +625,7 @@ def interrupted(repo, config, binding):
         controls.dispatch(repo, config, request, node["revision"])
 
 
-def main():
+def main() -> None:
     config = json.loads(Path("factory.json").read_text())
     repo = Repository(config["owner"])
     if (
@@ -585,6 +639,8 @@ def main():
         raise ValueError("Use the default branch")
     commit = os.environ["GITHUB_SHA"]
     event = os.environ["GITHUB_EVENT_NAME"]
+    request: JsonObject | None = None
+    path = ""
     if event == "push":
         (change,) = api(repo.root + "/commits/" + commit)["files"]
         path = change["filename"]
@@ -620,7 +676,11 @@ def main():
         )
         if not request:
             return
+    if request is None:
+        raise ValueError("Missing workflow request")
     operation = request["operation"]
+    if not path and operation != "review-pr":
+        raise ValueError("Expected a push request")
     if operation in ("setup", "test-mention", "reconcile-mention"):
         if Path(path).stem != request["execution"]:
             raise ValueError("Unexpected setup request")
@@ -640,7 +700,7 @@ def main():
         binding["pr"] = request["pr"]
     with jobs.authorized(config, binding):
         if operation in ("validate", "submit"):
-            submit(repo, config, request, commit, Path(path).stem)
+            submit(repo, config, cast(Submission, request), commit, Path(path).stem)
             if operation == "submit":
                 notifications.sync(repo, "runs/" + Path(path).name)
         elif operation in ("retry", "resume", "review-pr", "revise"):

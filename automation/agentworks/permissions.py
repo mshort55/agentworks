@@ -1,5 +1,16 @@
 """Check independently reviewed, time-limited observations in the protected environment."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .contracts import JsonObject
+    from .github import Repository
 import json
 import os
 import re
@@ -40,11 +51,11 @@ DENIALS = {
 }
 
 
-def digest(value):
+def digest(value: object) -> bool | re.Match[str] | None:
     return isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
 
 
-def scope(config, pin, cli, generation):
+def scope(config: JsonObject, pin: str, cli: str, generation: int) -> JsonObject:
     return dict(
         release=pin,
         cli=cli,
@@ -70,7 +81,7 @@ def scope(config, pin, cli, generation):
     )
 
 
-def fresh(item, now):
+def fresh(item: JsonObject, now: float) -> bool:
     return (
         type(item.get("observed")) is int
         and type(item.get("expires")) is int
@@ -78,7 +89,7 @@ def fresh(item, now):
     )
 
 
-def inspect(repo, config, pin):
+def inspect(repo: Repository, config: JsonObject, pin: str) -> tuple[dict[str, bool], JsonObject]:
     """Each release has its own review, including any still-restorable release."""
     now = time.time()
     try:
@@ -101,7 +112,7 @@ def inspect(repo, config, pin):
             or (os.getenv("GITHUB_EVENT_NAME") and cli != os.getenv("AGENTWORKS_CLI_SHA256"))
             or type(evidence["account_expires"]) is not int
             or now >= evidence["account_expires"]
-            or not isinstance(evidence["checks"], dict)
+            or not is_object(evidence["checks"])
         ):
             raise ValueError
     except (hosted.Blocked, KeyError, TypeError, ValueError, RuntimeError):
@@ -115,14 +126,14 @@ def inspect(repo, config, pin):
             next_action=hosted.REMEDIES["qualification"],
         )
         item = evidence["checks"].get(key)
-        if not isinstance(item, dict):
+        if not is_object(item):
             continue
         second = item.get("readback")
         if (
             item.get("scope") != sandbox.digest(evidence["scope"])
             or not fresh(item, now)
             or (
-                isinstance(second, dict)
+                is_object(second)
                 and (not fresh(second, now) or second["observed"] < item["observed"])
             )
         ):
@@ -138,7 +149,7 @@ def inspect(repo, config, pin):
             or not digest(item.get("observation"))
             or type(item.get("observer")) is not int
             or item["observer"] <= 0
-            or not isinstance(second, dict)
+            or not is_object(second)
             or type(second.get("observer")) is not int
             or second["observer"] <= 0
             or second["observer"] == item["observer"]
@@ -162,7 +173,7 @@ def inspect(repo, config, pin):
     return checks, evidence
 
 
-def require(repo, config, pin, required):
+def require(repo: Repository, config: JsonObject, pin: str, required: Iterable[str]) -> JsonObject:
     checks, evidence = inspect(repo, config, pin)
     hosted.require(all(checks[key]["status"] == "verified" for key in required), "qualification")
     return evidence

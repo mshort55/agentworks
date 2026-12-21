@@ -1,5 +1,17 @@
 """Adapt individual regression scenarios, keeping observations before teardown."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from contextlib import AbstractContextManager
+
+    from agentworks.contracts import JsonObject
+    from test_factory import FactoryFixture as Fixture
+
+    from ..records import Check, Shared, read_object
 import base64
 import json
 import shutil
@@ -11,15 +23,19 @@ from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
 
-from ..records import ROOT, now, read
+from ..records import ROOT, now, read, read_object
 from ..staging import install
 
 
-def lines(path):
+def history(path: Path) -> list[list[str]]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def openshell(args):
+def lines(path: Path) -> list[JsonObject]:
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def openshell(args: list[str]) -> list[object]:
     """Retain the scoped action and public resource names, never payloads or programs."""
     gateway = workspace = None
     if args[0] == "--gateway":
@@ -28,7 +44,7 @@ def openshell(args):
         workspace, args = args[1], args[2:]
     n = 3 if args[:2] in (["sandbox", "provider"], ["workspace", "member"]) else 2
     verb = " ".join(args[:n]) if args[0] not in ("whoami", "--version") else args[0]
-    record = ["openshell", verb, gateway, workspace]
+    record: list[object] = ["openshell", verb, gateway, workspace]
     if verb == "sandbox create":
         record.extend(
             [
@@ -48,23 +64,23 @@ def openshell(args):
     return record
 
 
-def services(home, offset=0):
+def services(home: Path, offset: int = 0) -> list[list[object]]:
     # Keep ordered service verbs and resource paths. Drop payloads, provider
     # credentials, model instructions and client environments.
-    result = []
-    for request in lines(home / "history")[offset:]:
+    result: list[list[object]] = []
+    for request in history(home / "history")[offset:]:
         if request[:2] == ["gh", "api"]:
             method = request[request.index("-X") + 1] if "-X" in request else "GET"
             result.append([method, request[2].split("?")[0]])
         elif request[0] == "openshell":
             result.append(openshell(request[1:]))
         else:
-            result.append(request[:2])
+            result.append([*request[:2]])
     return result
 
 
-def snapshot(home):
-    saved = {}
+def snapshot(home: Path) -> JsonObject:
+    saved: JsonObject = {}
     for pattern in (
         "jira.json",
         "ENG-*.json",
@@ -81,30 +97,30 @@ def snapshot(home):
     return saved
 
 
-def worker_versions(home):
+def worker_versions(home: Path) -> Iterator[JsonObject]:
     for worker in lines(home / "workers"):
         files = worker.pop("files")
         worker["files_sha256"] = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
         yield worker
 
 
-def sandbox_state(home):
+def sandbox_state(home: Path) -> JsonObject:
     return dict(
         retained=sorted(p.parent.name for p in home.glob("aw-*/product")),
         writers=sorted(
             p.parent.name
             for p in home.glob("aw-*/providers")
-            if {"github-write", "jira-write"} & set(read(p))
+            if {"github-write", "jira-write"} & set(cast(list[str], read(p)))
         ),
     )
 
 
-def archive(case):
+def archive(case: Fixture) -> JsonObject:
     if hasattr(case, "record"):
         return dict(record=case.record, reply=case.reply)
     home = getattr(case, "home", None) or case.root
     events = lines(home / "events.jsonl")
-    observations = dict(
+    observations: JsonObject = dict(
         saved=snapshot(home),
         events=events,
         operations=services(home),
@@ -115,12 +131,12 @@ def archive(case):
     if hasattr(case, "dispatches"):
         observations["dispatches"] = case.dispatches
     if (home / "private-markers").exists():
-        markers = read(home / "private-markers")
+        markers = cast(list[str], read(home / "private-markers"))
         observations["scan"] = dict(markers=len(markers), locations={})
         (selection,) = [
-            read(p)["selection"]
+            read_object(p)["selection"]
             for p in case.checkout.glob("requests/*.json")
-            if read(p)["operation"] == "submit"
+            if read_object(p)["operation"] == "submit"
         ]
         observations["scan"]["matches"] = all(
             base64.b64decode(selection["files"][name], validate=True) == (home / name).read_bytes()
@@ -146,14 +162,14 @@ def archive(case):
                 )
     observations.update(sandbox_state(home))
     if (home / "registry").is_file():
-        observations["digests"] = list(read(home / "registry").values())
+        observations["digests"] = list(read_object(home / "registry").values())
     observations["pins"] = [read(p) for p in home.glob("checkout/workers/*/*.json")]
     observations["claims"] = [
         str(p.relative_to(home)) for p in home.glob("checkout/writers/**/*.json")
     ]
     observations["snapshots"] = []
     for path in home.glob("checkout/requests/*.json"):
-        record = read(path)
+        record = read_object(path)
         if "selection" in record:
             selection = record["selection"]
             observations["snapshots"].append(
@@ -169,12 +185,12 @@ def archive(case):
     return observations
 
 
-def setup_state(home):
-    def digest(path):
+def setup_state(home: Path) -> JsonObject:
+    def digest(path: Path) -> str | None:
         if path.is_file():
             return sha256(path.read_bytes()).hexdigest()
 
-    def count(path):
+    def count(path: Path) -> int:
         return len(path.read_text().splitlines()) if path.exists() else 0
 
     baseline = home / ".config/agentworks/installation-11.json"
@@ -206,11 +222,11 @@ def setup_state(home):
     )
 
 
-def observe(name, setup=False):
+def observe(name: str, setup: bool = False) -> JsonObject:
     """Record public command I/O alongside the regression's own assertions."""
     module, cls, method = name.rsplit(".", 2)
-    fixture = getattr(import_module(module), cls)
-    data = dict(fixture=name, started=now(), calls=[])
+    fixture: type[Fixture] = getattr(import_module(module), cls)
+    data: JsonObject = dict(fixture=name, started=now(), calls=[])
     if module == "automated_codex" or cls == "InstalledRecovery":
         install()
         data["codex"] = subprocess.check_output(["codex", "--version"], text=True).strip()
@@ -219,10 +235,10 @@ def observe(name, setup=False):
         data["codex"] = subprocess.check_output(["codex", "--version"], text=True).strip()
 
     class Observed(fixture):
-        def trace(self, fn, *args, **kwargs):
+        def trace(self, fn: Callable[..., object], *args: object, **kwargs: object) -> object:
             home = getattr(self, "home", None) or self.root
-            before = len(lines(home / "history"))
-            call = dict(command=fn.__name__, args=args, at=now(), fault="")
+            before = len(history(home / "history"))
+            call: JsonObject = dict(command=fn.__name__, args=args, at=now(), fault="")
             if setup:
                 call["offset"] = before
                 call["before"] = setup_state(home)
@@ -260,32 +276,34 @@ def observe(name, setup=False):
             data["calls"].append(call)
             return result
 
-        def subTest(self, *args, **kwargs):
+        def subTest(self, *args: object, **kwargs: object) -> AbstractContextManager[None]:
             if "raw" in kwargs:
                 data.setdefault("attempts", []).append(kwargs["raw"])
             return super().subTest(*args, **kwargs)
 
-        def cli(self, *args, **kwargs):
+        def cli(self, *args: object, **kwargs: object) -> object:
             return self.trace(super().cli, *args, **kwargs)
 
-        def run_setup(self, *args, **kwargs):
+        def run_setup(self, *args: object, **kwargs: object) -> object:
             return self.trace(super().run_setup, *args, **kwargs)
 
-        def invoke_skill(self, *args, **kwargs):
+        def invoke_skill(self, *args: object, **kwargs: object) -> object:
             if setup:
                 return self.trace(super().invoke_skill, *args, **kwargs)
             return super().invoke_skill(*args, **kwargs)
 
-        def updated(self, *args, **kwargs):
+        def updated(self, *args: object, **kwargs: object) -> object:
             return self.trace(super().updated, *args, **kwargs)
 
-        def setup(self, *args, **kwargs):
+        def setup(self, *args: object, **kwargs: object) -> object:
             return self.trace(super().setup, *args, **kwargs)
 
-        def call(self, *args, **kwargs):
+        def call(self, *args: object, **kwargs: object) -> object:
             return self.trace(super().call, *args, **kwargs)
 
-        def invoke(self, skill, name, request, commands, **kwargs):
+        def invoke(
+            self, skill: Path, name: str, request: str, commands: list[str], **kwargs: object
+        ) -> list[str]:
             outputs = super().invoke(skill, name, request, commands, **kwargs)
             data["calls"].append(dict(command=name, args=commands, output=outputs, finished=now()))
             return outputs
@@ -339,18 +357,19 @@ def observe(name, setup=False):
     return json.loads(encoded)
 
 
-def gather(check, shared):
+def gather(check: Check, shared: Shared) -> JsonObject:
     from skill_inputs import expected
 
     from .proof import inventory_digest
 
     selection = expected()
     digest = inventory_digest(selection["worker"], selection["files"])
-    observed = []
-    for fixture in check["fixtures"]:
-        if fixture not in shared:
-            shared[fixture] = observe(fixture, setup=check["scope"] == "setup")
-        observed.append(dict(shared[fixture], expected_worker=digest))
+    observed: list[JsonObject] = []
+    cache = shared.setdefault("fixtures", {})
+    for fixture in check.get("fixtures", []):
+        if fixture not in cache:
+            cache[fixture] = observe(fixture, setup=check["scope"] == "setup")
+        observed.append(dict(cache[fixture], expected_worker=digest))
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",

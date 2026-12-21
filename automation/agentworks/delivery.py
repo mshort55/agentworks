@@ -1,9 +1,22 @@
 """Coordinate fresh workers in one retained product checkout per primary issue."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Store
 import json
 import os
 import subprocess
 import uuid
+from typing import TYPE_CHECKING
 
 from . import gateway, ownership, release, results
 from .github import api
@@ -111,7 +124,7 @@ disclosure_verified all true.""",
 }
 
 
-def check_replacements(read, record, result):
+def check_replacements(read: Callable[..., str], record: JsonObject, result: JsonObject) -> str:
     """Verify that the proposed replacement graph preserves every original tree and parent."""
     rewrite = result["rewrite"]
     replacements = {pair["old"]: pair["new"] for pair in rewrite["pairs"]}
@@ -150,13 +163,19 @@ def check_replacements(read, record, result):
     return tip
 
 
-def confirm_checkout(workspace, sandbox, result, record):
+def confirm_checkout(
+    workspace: Workspace, sandbox: str, result: JsonObject, record: JsonObject
+) -> None:
     """Confirm the tested HEAD, branch and clean checkout before advancing."""
-    from .destination import push_url
+
+    if TYPE_CHECKING:
+        from destination import push_url
+    else:
+        from .destination import push_url
 
     git = gateway.inside(workspace, sandbox) + ["git", "-C", "product"]
 
-    def read(*args):
+    def read(*args: str) -> str:
         return subprocess.check_output(git + list(args), text=True).strip()
 
     item = record["implementation"]
@@ -177,7 +196,15 @@ def confirm_checkout(workspace, sandbox, result, record):
         subprocess.run(git + ["merge-base", "--is-ancestor", start, result["tested"]], check=True)
 
 
-def dispatch(workspace, record, config, files, fresh, repo, path):
+def dispatch(
+    workspace: Workspace,
+    record: JsonObject,
+    config: JsonObject,
+    files: dict[str, str],
+    fresh: bool,
+    repo: Store,
+    path: str,
+) -> bytes:
     sandbox = record["sandbox"]
     if fresh:
         gateway.create(workspace, sandbox, "coding")
@@ -249,12 +276,20 @@ three, prefix and label through MCP before edits. Never reuse a different issue.
     return gateway.execute(workspace, task, files, retained=sandbox)
 
 
-def advance(repo, path, config, files, *, retry=False, jira_only=False):
+def advance(
+    repo: Store,
+    path: str,
+    config: JsonObject,
+    files: dict[str, str],
+    *,
+    retry: bool = False,
+    jira_only: bool = False,
+) -> None:
     """Persist each claim before dispatch. Never replay a completed stage."""
     workspace = gateway.connect(config)
     while True:
         data, sha = repo.read(path)
-        record = json.loads(data)
+        record = load_record(data)
         if record["release"] != release.pin(release.bundle(config, installed=True)):
             raise ValueError("Resume with the pinned release from the approved snapshot")
         if record.setdefault("image", config["image"]) != config["image"]:

@@ -1,19 +1,32 @@
 """Release a primary only on verified upstream evidence."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Literal
+
+    from .contracts import JsonObject
+    from .github import Repository
+    from .portfolio import IssueRepository
 import json
 import re
 
 from . import gateway, integration, results
 
 
-def eligible(view, path, config, files):
+def eligible(view: IssueRepository, path: str, config: JsonObject, files: dict[str, str]) -> bool:
     data, token = view.read(path)
-    node = json.loads(data)
+    node = load_record(data)
     if node["stage"] not in ("implement", "prerequisite") or not node["item"]["depends_on"]:
         return True
     if node.get("released"):
         return True
-    issues = json.loads(view.repo.read(path)[0])["issues"]
+    issues = load_record(view.repo.read(path)[0])["issues"]
     gates = node.setdefault("gates", {})
     for edge in node["item"]["depends_on"]:
         condition, identity = edge.split(":")
@@ -50,7 +63,7 @@ def eligible(view, path, config, files):
     return True
 
 
-def pending(root):
+def pending(root: JsonObject) -> Iterator[tuple[str, str, str]]:
     for identity, consumer in root.get("issues", {}).items():
         if consumer["stage"] != "prerequisite" or not consumer.get("linked"):
             continue
@@ -62,10 +75,17 @@ def pending(root):
             yield identity, upstream, pr
 
 
-def observe(repo, path, config, record, files, view_for):
+def observe(
+    repo: Repository,
+    path: str,
+    config: JsonObject,
+    record: JsonObject,
+    files: dict[str, str],
+    view_for: Callable[[str], IssueRepository],
+) -> list[str] | Literal[False]:
     """Look only at a currently watched PR. No worker or registry call while open."""
     url = record["draft"]["pr"]
-    root = json.loads(repo.read(path)[0])
+    root = load_record(repo.read(path)[0])
     waiting = [(identity, upstream) for identity, upstream, pr in pending(root) if pr == url]
     if not waiting:
         return False
@@ -93,7 +113,7 @@ def observe(repo, path, config, record, files, view_for):
     if not record.get("replacement_watch"):
         view = view_for(record["portfolio_id"])
         data, sha = view.read(path)
-        current = json.loads(data)
+        current = load_record(data)
         if current["stage"] == "checks" and current["status"] == "queued":
             current.update(stage="closed", status="stopped")
             view.put(path, json.dumps(current).encode(), sha)
@@ -101,7 +121,7 @@ def observe(repo, path, config, record, files, view_for):
     for identity, upstream in waiting:
         view = view_for(identity)
         data, sha = view.read(path)
-        node = json.loads(data)
+        node = load_record(data)
         if node["revision"] != record["revision"]:
             from . import controls
 

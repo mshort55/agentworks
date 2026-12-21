@@ -6,6 +6,8 @@ import json
 import re
 import subprocess
 import sys
+from functools import partial
+from typing import Literal, NotRequired, TypedDict, TypeGuard
 
 if __name__ == "__main__":
     # A normal invocation must leave the managed plugin inventory unchanged.
@@ -16,12 +18,57 @@ from destination import push_url
 CREDIT = "Co-authored with agentworks AI agents"
 
 
-def require(ok, message):
+class Issues(TypedDict):
+    issue: str
+    children: NotRequired[list[str]]
+
+
+class Change(Issues):
+    branch: str
+    base: str
+    remote: str
+    source: str
+    target: str
+    title: str
+    documentation: str
+    start: str
+    head: str
+    checks: dict[str, int]
+    body: str
+    signing: bool
+
+
+class Preview(TypedDict):
+    change: Change
+    push_url: str
+    digest: str
+    push_digest: str
+
+
+class Push(TypedDict):
+    pushed: str
+
+
+class Draft(TypedDict):
+    url: str
+    head: str
+    issue: str
+
+
+def _children(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _checks(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def require(ok: object, message: str) -> None:
     if not ok:
         raise ValueError(message)
 
 
-def command(*args, data=None):
+def command(*args: str, data: str | None = None) -> str:
     result = subprocess.run(args, input=data, text=True, capture_output=True)
     if result.returncode:
         # Git diagnostics and gh payloads can contain credentials or private data.
@@ -29,19 +76,22 @@ def command(*args, data=None):
     return result.stdout.strip()
 
 
-def issue_keys(change):
+def valid_key(key: object) -> bool:
+    return isinstance(key, str) and bool(re.fullmatch(r"[A-Z][A-Z0-9_]*-[1-9]\d*", key))
+
+
+def issue_keys(change: Issues) -> list[str]:
     children = change.get("children", [])
-    require(isinstance(children, list), "Confirm contributing children")
+    require(_children(children), "Confirm contributing children")
     keys = [change["issue"], *children]
     require(
-        all(isinstance(key, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*-[1-9]\d*", key) for key in keys)
-        and len(keys) == len(set(keys)),
+        all(valid_key(key) for key in keys) and len(keys) == len(set(keys)),
         "Invalid Jira issue list",
     )
     return keys
 
 
-def verify(change):
+def verify(change: Change) -> str:
     for field in (
         "branch",
         "base",
@@ -65,7 +115,7 @@ def verify(change):
         re.fullmatch(r"[\w.-]+", change["remote"]) and not change["remote"].startswith("-"),
         "Invalid push remote",
     )
-    url = push_url(lambda *args: command("git", *args), change["remote"], change["source"])
+    url = push_url(partial(command, "git"), change["remote"], change["source"])
     require(
         (change["source"].lower(), change["branch"]) != (change["target"].lower(), change["base"]),
         "Refusing push to the PR base",
@@ -82,7 +132,7 @@ def verify(change):
     command("git", "merge-base", "--is-ancestor", start, head)
     checks = change["checks"]
     require(
-        isinstance(checks, dict)
+        _checks(checks)
         and checks
         and all(name.strip() and type(code) is int and code == 0 for name, code in checks.items()),
         "Required checks missing or failing",
@@ -114,12 +164,12 @@ def verify(change):
     return url
 
 
-def publish(change, action, remote):
+def publish(change: Change, action: Literal["draft", "push"], remote: str) -> Push | Draft:
     branch, sha = change["branch"], change["head"]
     source, target = change["source"], change["target"]
     ref = "refs/heads/" + branch
 
-    def tip():
+    def tip() -> str:
         return command("git", "ls-remote", "--refs", remote, ref)
 
     expected = f"{sha}\t{ref}"
@@ -127,6 +177,7 @@ def publish(change, action, remote):
     require(current in ("", expected), "Remote branch already points elsewhere")
     endpoint = f"repos/{target}/pulls"
     qualified = source.split("/")[0] + ":" + branch
+    matches: list[dict[str, object]] = []
     if action in ("push", "draft"):
         pages = json.loads(
             command(
@@ -153,7 +204,7 @@ def publish(change, action, remote):
         command("git", "push", "--no-follow-tags", remote, f"{sha}:{ref}")
     require(tip() == expected, "Check remote head")
     if action == "push":
-        return dict(pushed=sha)
+        return Push(pushed=sha)
 
     if matches:
         pr = matches[0]
@@ -196,25 +247,26 @@ def publish(change, action, remote):
         and saved["body"] == change["body"],
         "Unverified draft. Stop before Jira linking or review.",
     )
-    return dict(url=url, head=sha, issue=change["issue"])
+    return Draft(url=url, head=sha, issue=change["issue"])
 
 
-def main():
+def main() -> Preview | Push | Draft:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["preview", "push", "draft"])
     parser.add_argument("approved_digest", nargs="?")
     args = parser.parse_args()
-    change = json.load(sys.stdin)
+    change: Change = json.load(sys.stdin)
     remote = verify(change)
-    preview = dict(change=change, push_url=remote)
 
-    def approval(action):
+    def approval(action: str) -> str:
         return hashlib.sha256(
-            json.dumps(dict(preview, action=action), sort_keys=True).encode()
+            json.dumps(dict(change=change, push_url=remote, action=action), sort_keys=True).encode()
         ).hexdigest()
 
     if args.action == "preview":
-        return dict(**preview, digest=approval("draft"), push_digest=approval("push"))
+        return Preview(
+            change=change, push_url=remote, digest=approval("draft"), push_digest=approval("push")
+        )
     require(
         args.approved_digest == approval(args.action),
         "Changed or missing preview. Obtain fresh approval.",

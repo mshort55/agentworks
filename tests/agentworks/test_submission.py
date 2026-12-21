@@ -2,25 +2,14 @@
 
 import json
 import subprocess
-import unittest
 
 import pagination
 import test_factory
 import test_hosted
-import test_readiness
 
 
-class Submission(unittest.TestCase):
-    codex = "controlled"
-    project = None
-    setUp = test_hosted.Hosted.setUp
-    setup = test_hosted.Hosted.setup
-    absent = test_hosted.Hosted.absent
-    tick = test_readiness.Readiness.tick
-    cli = test_factory.FactoryFixture.cli
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def test_disabled_workflow_cannot_queue_an_approved_submission(self):
+class Submission(test_hosted.HostedFixture):
+    def test_disabled_workflow_cannot_queue_an_approved_submission(self) -> None:
         self.setup()
         self.tick(400)
         (self.home / "plan.txt").write_text("Approved Bug ENG-42")
@@ -39,7 +28,7 @@ class Submission(unittest.TestCase):
         self.assertIn("dispatch", error)
         self.assertFalse((self.checkout / "runs").exists())
 
-    def test_blank_install_separate_approvals_and_one_delivery(self):
+    def test_blank_install_separate_approvals_and_one_delivery(self) -> None:
         self.absent()
         (self.home / "registry").write_text("{}")
         (self.home / "no-workspace").touch()

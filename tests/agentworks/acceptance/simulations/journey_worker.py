@@ -1,5 +1,11 @@
 """Controlled worker replies for the two-repository delivery exercise."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import subprocess
 from pathlib import Path
@@ -7,19 +13,19 @@ from pathlib import Path
 from bug_worker import DISCLOSURE, HOME, PRODUCT, git, log
 
 
-def prepare(item):
+def prepare(item: JsonObject) -> None:
     git("config", "user.name", "Developer")
     git("config", "user.email", "dev@example.invalid")
     git("switch", "-qc", item["branch"])
     git("remote", "add", item["push_remote"], "https://github.com/" + item["push_target"] + ".git")
 
 
-def commit(key, message):
+def commit(key: str, message: str) -> None:
     git("add", ".")
     git("commit", "-s", "-m", message, "-m", f"Jira: {key}\nCo-authored with agentworks AI agents")
 
 
-def tests(item):
+def tests(item: JsonObject) -> dict[str, str]:
     for command in item["required_checks"]:
         if command not in {
             "git diff --check HEAD^ HEAD",
@@ -33,12 +39,12 @@ def tests(item):
     return dict.fromkeys(item["required_checks"], "passed")
 
 
-def respond(task):
+def respond(task: JsonObject) -> JsonObject | None:
     stage = task["stage"]
     if stage in ("Spec", "Standards"):
         head = git("rev-parse", "HEAD")
         assert head == task["assignment"]["reviewed"]
-        findings = []
+        findings: list[str] = []
         if stage == "Spec" and (PRODUCT / "commands.txt").exists():
             assert "gamma" in task["assignment"]["scope"]
             assert "gamma" not in (PRODUCT / "commands.txt").read_text()
@@ -176,7 +182,7 @@ def respond(task):
                 disclosure_verified=True,
             )
         else:
-            replies = {}
+            replies: dict[str, str] = {}
             for d in task["checks"]["pending"]["decisions"]:
                 saved.setdefault("replies", {})[d["id"]] = (
                     DISCLOSURE + saved["head"] + " " + d["reason"]

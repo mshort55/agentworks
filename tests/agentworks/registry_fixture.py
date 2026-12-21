@@ -2,11 +2,14 @@
 
 import json
 import time
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 
 
-def approve(home, env, config, **changes):
+def approve(
+    home: Path, env: dict[str, str], config: Mapping[str, object], **changes: object
+) -> None:
     path = home / "approved-registry.json"
     observed = int(time.time())
     evidence = dict(
@@ -30,7 +33,7 @@ def approve(home, env, config, **changes):
     )
 
 
-def handle(root, name, args, failure):
+def handle(root: Path, name: str, args: list[str], failure: str) -> None:
     if name != "docker" or args[:1] != ["buildx"]:
         return
     registry = root / "registry"

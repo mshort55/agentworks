@@ -1,5 +1,16 @@
 """Standalone developer entry point. Keep source checkouts untouched."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object, load_record
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from typing import Never
+
+    from .contracts import JsonObject
 import argparse
 import base64
 import json
@@ -11,10 +22,10 @@ from pathlib import Path
 
 from . import controls, release, targets, watchers
 from .github import Repository, api
-from .intake import identifier, matching_receipt, reservation, validation_id
+from .intake import Selection, identifier, matching_receipt, reservation, validation_id
 
 
-def authorize():
+def authorize() -> tuple[Repository, JsonObject]:
     repo = Repository(api("user")["login"])
     info = repo.verify()
     if any(not key["read_only"] for key in api(repo.root + "/keys", pages=True)):
@@ -24,21 +35,23 @@ def authorize():
     return repo, info
 
 
-def setup(args):
+def setup(args: Namespace) -> None:
     from . import hosted
 
     return hosted.setup(args, authorize)
 
 
-def capture(args):
+def capture(args: Namespace) -> Selection:
     if not set(args.plan) <= set(args.file):
         raise ValueError("Each --plan path must also be selected with --file")
-    files = {}
+    files: dict[str, str] = {}
     for path in sorted(set(args.file)):
         if not Path(path).is_file():
             raise ValueError(f"Select a readable plan or supporting file: {path}")
         files[path] = base64.b64encode(Path(path).read_bytes()).decode()
-    selection = dict(files=files, plans=sorted(set(args.plan)), targets=sorted(set(args.target)))
+    selection = Selection(
+        files=files, plans=sorted(set(args.plan)), targets=sorted(set(args.target))
+    )
     if any(v is not None for v in (args.playground_run, args.base, args.scenario)):
         selection["playground"] = dict(
             run=args.playground_run, scenario=args.scenario, base=args.base
@@ -46,7 +59,7 @@ def capture(args):
     return selection
 
 
-def submit(args):
+def submit(args: Namespace) -> None:
     selection = capture(args)
     run = identifier(selection)
     validation = args.operation == "validate"
@@ -55,10 +68,13 @@ def submit(args):
             "Validation uploads only selected files to a private Actions report. No delivery.",
             file=sys.stderr,
         )
+    repo: Repository | None = None
+    original: str | None = None
+    record: JsonObject = {}
     if hasattr(args, "run"):
         repo, _ = authorize()
         original, data = read_run(repo, args)
-        record = json.loads(data)
+        record = load_record(data)
         if "revision" not in record:
             raise ValueError("Wait for the accepted run")
         if record.get("delivery_enabled") is not True:
@@ -70,7 +86,7 @@ def submit(args):
         if args.revision is not None and args.revision != record["revision"]:
             raise ValueError("Revision changed. Inspect status and obtain fresh approval.")
     if not args.yes:
-        summary = dict(
+        summary: JsonObject = dict(
             files=list(selection["files"]),
             plans=selection["plans"],
             targets=selection["targets"],
@@ -84,7 +100,7 @@ def submit(args):
         purpose = "private validation" if validation else "Automated delivery"
         if input(f"Approve these files and targets for {purpose}? [y/N] ") != "y":
             raise ValueError("Submission cancelled")
-    if not hasattr(args, "run"):
+    if repo is None:
         repo, _ = authorize()
     if validation:
         _, pin = release.verify_installation(repo, delivery=False)
@@ -151,19 +167,19 @@ def submit(args):
     print(repo.link(run))
 
 
-def saved_record(repo, path):
+def saved_record(repo: Repository, path: str) -> JsonObject | None:
     from .openshell import unique
 
     raw, _ = repo.read(path)
     if raw is None:
         return None
     value = json.loads(raw, object_pairs_hook=unique)
-    if not isinstance(value, dict):
+    if not is_object(value):
         raise ValueError("Inspect the invalid private record.")
     return value
 
 
-def read_run(repo, args):
+def read_run(repo: Repository, args: Namespace) -> tuple[str, bytes]:
     run = args.run.removeprefix(repo.link("")).removesuffix(".json")
     if not re.fullmatch("[0-9a-f]{64}", run):
         raise ValueError("Use a run ID or this factory's run link")
@@ -173,7 +189,7 @@ def read_run(repo, args):
     return run, data
 
 
-def status(args):
+def status(args: Namespace) -> None:
     repo = Repository(api("user")["login"])
     repo.verify()
     key = args.run.removeprefix(repo.link("", collection="validations")).removesuffix(".json")
@@ -185,12 +201,12 @@ def status(args):
             print(json.dumps(dict(link=repo.link(key, collection="validations"), **data), indent=2))
             return
     run, data = read_run(repo, args)
-    receipt = dict(link=repo.link(run), **json.loads(data))
+    receipt: JsonObject = dict(link=repo.link(run), **load_record(data))
     tree = api(repo.root + "/git/trees/" + repo.branch + "?recursive=1")
     if tree.get("truncated"):
         raise ValueError("Incomplete private revision history")
     conflicts = [
-        json.loads(repo.read(item["path"])[0])
+        load_record(repo.read(item["path"])[0])
         for item in tree["tree"]
         if re.fullmatch(rf"conflicts/{run}/[0-9a-f]{{40}}[.]json", item["path"])
     ]
@@ -199,11 +215,11 @@ def status(args):
     print(json.dumps(receipt, indent=2))
 
 
-def control_repository():
+def control_repository() -> Repository:
     from . import installation, jobs, readiness
 
     repo, _ = authorize()
-    config = json.loads(repo.read("factory.json")[0] or "{}")
+    config = load_record(repo.read("factory.json")[0] or "{}")
     installation.validate_config(config)
     pin = repo.protected("AGENTWORKS_RELEASE_SHA256")
     jobs.app_review(repo, config, pin)
@@ -212,10 +228,10 @@ def control_repository():
     return repo
 
 
-def control(args):
+def control(args: Namespace) -> None:
     repo = authorize()[0] if args.notification else control_repository()
     run, data = read_run(repo, args)
-    if "revision" not in (record := json.loads(data)):
+    if "revision" not in (record := load_record(data)):
         raise ValueError("Wait for the run to start")
     request = dict(
         operation=args.operation,
@@ -237,7 +253,7 @@ def control(args):
     print(repo.link(run))
 
 
-def review_pr(args):
+def review_pr(args: Namespace) -> None:
     repo = control_repository()
     request = controls.review_request(repo, args.pr, args.full)
     if request:
@@ -245,7 +261,7 @@ def review_pr(args):
         print(repo.link(request["run"]))
 
 
-def check_pr(args):
+def check_pr(args: Namespace) -> None:
     repo = control_repository()
     for _, record in watchers.watches(repo):
         if record["draft"]["pr"] == args.pr:
@@ -263,7 +279,7 @@ def check_pr(args):
 
 
 class Parser(argparse.ArgumentParser):
-    def error(self, message):
+    def error(self, message: str) -> Never:
         if sys.argv[1:2] == ["setup"]:
             if "--json" in sys.argv:
                 from . import hosted
@@ -276,7 +292,7 @@ class Parser(argparse.ArgumentParser):
         super().error(message)
 
 
-def main():
+def main() -> None:
     parser = Parser()
     commands = parser.add_subparsers(required=True)
     init = commands.add_parser("setup", allow_abbrev=False)

@@ -1,19 +1,27 @@
 """Synthetic protected variable for an independently reviewed installation."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from agentworks.contracts import JsonObject
 import json
 import os
 from hashlib import sha256
 
 
-def digest(value):
+def digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def controls(root, state, failure):
+def controls(root: Path, state: JsonObject, failure: str) -> JsonObject:
     now = int(float(os.getenv("CLOCK", (root / "registered").stat().st_mtime)))
     config = state["config"]
     cli = os.getenv("AGENTWORKS_CLI_SHA256", sha256((root / "openshell").read_bytes()).hexdigest())
-    values = {}
+    values: JsonObject = {}
     for pin in state.get("releases", [state["release"]]):
         scope = dict(
             release=pin,
@@ -38,7 +46,7 @@ def controls(root, state, failure):
                 )
             },
         )
-        checks = {}
+        checks: JsonObject = {}
         for role, denials in {
             "gateway": [
                 "management",

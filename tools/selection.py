@@ -31,7 +31,7 @@ CASES = frozenset(
 )
 
 
-def select(arguments, case):
+def select(arguments: list[str], case: str) -> str | None:
     """Check the complete request since Invoke accepts chained and repeated tasks."""
     if arguments == ["test"] and not case:
         return None
@@ -42,7 +42,7 @@ def select(arguments, case):
     return case
 
 
-def run_method(name):
+def run_method(name: str) -> bool:
     if name not in CASES:
         raise ValueError(USAGE)
     module, cls, method = name.rsplit(".", 2)

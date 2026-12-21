@@ -1,5 +1,17 @@
 """Run a single parent-directed review of the verified draft."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Store
 import base64
 import json
 import os
@@ -76,12 +88,25 @@ Verify the saved link, body, disclosure and current head via gh. Return comment
 URL, body, head, description_verified, findings_verified and disclosure_verified true."""
 
 
-def call(workspace, sandbox, record, goal, files=None):
+def call(
+    workspace: Workspace,
+    sandbox: str,
+    record: JsonObject,
+    goal: str,
+    files: dict[str, str] | None = None,
+) -> JsonObject:
     response = gateway.execute(workspace, dict(record, goal=goal), files, retained=sandbox)
     return results.current(record, response)
 
 
-def checkout(workspace, sandbox, draft, *, readonly=False, recover=False):
+def checkout(
+    workspace: Workspace,
+    sandbox: str,
+    draft: JsonObject,
+    *,
+    readonly: bool = False,
+    recover: bool = False,
+) -> None:
     gateway.create(workspace, sandbox, "read-only" if readonly else "coding")
     run = gateway.inside(workspace, sandbox)
     subprocess.run(run + ["gh", "repo", "clone", draft["destination"], "product"], check=True)
@@ -94,7 +119,9 @@ def checkout(workspace, sandbox, draft, *, readonly=False, recover=False):
         raise ValueError("PR moved before review")
 
 
-def pair(workspace, record, assignment, files):
+def pair(
+    workspace: Workspace, record: JsonObject, assignment: JsonObject, files: dict[str, str]
+) -> dict[str, JsonObject]:
     results.only(
         assignment,
         "scope",
@@ -159,7 +186,7 @@ def pair(workspace, record, assignment, files):
     skill = json.loads(Path("worker.json").read_bytes())["code-review/SKILL.md"]
     baseline = base64.b64decode(skill).decode().split("### 3.")[1].split("### 4.")[0]
 
-    def launch(axis):
+    def launch(axis: str) -> JsonObject:
         task = {k: record[k] for k in ("run", "revision", "release", "matt", "status")}
         task.update(stage=axis, execution=uuid.uuid4().hex, parent=record["execution"])
         fields = ("scope", "issues") if axis == "Spec" else ("standards",)
@@ -187,7 +214,7 @@ def pair(workspace, record, assignment, files):
         return dict(zip(AXES, pool.map(launch, AXES), strict=True))
 
 
-def assess(record, evidence):
+def assess(record: JsonObject, evidence: JsonObject) -> None:
     review = record["review"]
     results.only(evidence, "reviewed", "key", "start", "tested", "checks", "decisions")
     results.tested(record, evidence)
@@ -246,7 +273,14 @@ def assess(record, evidence):
     review.update(evidence, body="\n".join(lines), pending=True)
 
 
-def process(workspace, record, files, repo, path, claim):
+def process(
+    workspace: Workspace,
+    record: JsonObject,
+    files: dict[str, str],
+    repo: Store,
+    path: str,
+    claim: JsonObject,
+) -> None:
     stage = record["stage"]
     sandbox = record["review_sandbox"]
     if stage == "review" or record.pop("replacement", False):
@@ -328,22 +362,22 @@ even for a clean pair. Never rely on checks from before developer edits."""
     record.update(status="queued", recovery=False)
 
 
-def attempt():
+def attempt() -> str:
     return os.environ["GITHUB_RUN_ID"] + "/attempts/" + os.environ["GITHUB_RUN_ATTEMPT"]
 
 
-def writer_path(record):
+def writer_path(record: JsonObject) -> str:
     draft = record["draft"]
     number = draft["pr"].rsplit("/", 1)[-1]
     return f"writers/{draft['destination'].lower()}/{number}.json"
 
 
 @contextmanager
-def writer(repo, record, workspace):
+def writer(repo: Store, record: JsonObject, workspace: Workspace) -> Iterator[JsonObject | None]:
     """One CAS per repository/PR, including across different runs and runners."""
     path = writer_path(record)
     data, sha = repo.read(path)
-    owner = json.loads(data) if data else {}
+    owner = load_record(data) if data else {}
     if owner.get("active"):
         if (
             owner["run"] != record["run"]
@@ -367,14 +401,14 @@ def writer(repo, record, workspace):
     except RuntimeError as error:
         if not any(code in str(error) for code in ("HTTP 409", "HTTP 422")):
             raise
-        yield json.loads(repo.read(path)[0])
+        yield load_record(repo.read(path)[0])
         return
     saved, sha = repo.read(path)
-    if json.loads(saved) != claim:
+    if load_record(saved) != claim:
         raise ValueError("Could not verify PR writer")
     from .portfolio import Superseded
 
-    def release_claim():
+    def release_claim() -> None:
         if repo.read(path)[1] == sha:
             repo.put(path, json.dumps(dict(claim, active=False)).encode(), sha)
 
@@ -387,7 +421,7 @@ def writer(repo, record, workspace):
     release_claim()
 
 
-def stopped(workspace, sandbox):
+def stopped(workspace: Workspace, sandbox: str) -> bool:
     if not gateway.exists(workspace, sandbox):
         return False
     gateway.confirm_stopped(workspace, sandbox)
@@ -397,9 +431,17 @@ def stopped(workspace, sandbox):
 STAGES = ("review", "assess", "review-post")
 
 
-def advance(repo, path, config, files, *, retry=False, claimed=False):
+def advance(
+    repo: Store,
+    path: str,
+    config: JsonObject,
+    files: dict[str, str],
+    *,
+    retry: bool = False,
+    claimed: bool = False,
+) -> JsonObject | None:
     data, sha = repo.read(path)
-    record = json.loads(data)
+    record = load_record(data)
     if record["stage"] not in (*STAGES, "review-cleanup") or record["status"] == "busy":
         return
     if not retry and record["status"] in ("failed", "waiting"):
@@ -425,7 +467,7 @@ def advance(repo, path, config, files, *, retry=False, claimed=False):
             repo.put(path, json.dumps(record).encode(), sha)
         run_parent(repo, path, config, files, workspace)
         data, sha = repo.read(path)
-        record = json.loads(data)
+        record = load_record(data)
         if record["stage"] != "review-cleanup":
             return
         if stopped(workspace, record["review_sandbox"]):
@@ -449,7 +491,7 @@ def advance(repo, path, config, files, *, retry=False, claimed=False):
     repo.put(path, json.dumps(record).encode(), sha)
 
 
-def interrupt(record):
+def interrupt(record: JsonObject) -> None:
     record["history"].append(
         dict(at=results.timestamp(), stage=record["stage"], error="Review worker interrupted")
     )
@@ -459,10 +501,12 @@ def interrupt(record):
         record.update(status="queued", recovery=True)
 
 
-def run_parent(repo, path, config, files, workspace):
+def run_parent(
+    repo: Store, path: str, config: JsonObject, files: dict[str, str], workspace: Workspace
+) -> None:
     while True:
         data, sha = repo.read(path)
-        record = json.loads(data)
+        record = load_record(data)
         if record["stage"] not in STAGES or record["status"] != "queued":
             return
         if record["release"] != release.pin(release.bundle(config, installed=True)):

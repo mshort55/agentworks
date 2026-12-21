@@ -7,14 +7,10 @@ import subprocess
 import test_checks
 import test_factory
 from skill_inputs import expected as expected_inputs
-from test_delivery import DeliveryFixture
 
 
-class Upgrade(DeliveryFixture):
-    tick = test_checks.Checks.tick
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def setUp(self):
+class Upgrade(test_checks.CheckFixture):
+    def setUp(self) -> None:
         super().setUp()
         self.new = self.home / "new"
         for name in ("bin", "automation", "skills"):
@@ -22,7 +18,7 @@ class Upgrade(DeliveryFixture):
         with (self.new / "automation/agentworks/delivery.py").open("a") as out:
             out.write("\n# Upgraded runtime\n")
 
-    def updated(self, *args, success=True):
+    def updated(self, *args: str, success: bool = True) -> str:
         result = subprocess.run(
             [self.new / "bin/agentworks", *args],
             env=self.env,
@@ -33,8 +29,7 @@ class Upgrade(DeliveryFixture):
         self.assertEqual(success, result.returncode == 0, result.stdout + result.stderr)
         return result.stdout if success or args[0] == "setup" else result.stderr
 
-    def upgrade(self):
-        from test_readiness import Readiness
+    def upgrade(self) -> None:
 
         # Use two distinct hosted setup jobs before dispatching on the new release.
         self.env.pop("CLOCK", None)
@@ -42,11 +37,11 @@ class Upgrade(DeliveryFixture):
         (self.home / "worker.env").unlink(missing_ok=True)
         (self.home / "delivery").unlink()
         self.updated(*self.setup)
-        Readiness.tick(self, 400)
+        self.advance_clock(400)
         (self.home / "advance").unlink()
         (self.home / "delivery").touch()
 
-    def test_upgrade_defers_paused_work_and_watches(self):
+    def test_upgrade_defers_paused_work_and_watches(self) -> None:
         (self.home / "sitecustomize.py").write_text(
             "import time, os\ntime.time = lambda: float(os.environ['CLOCK'])\n"
         )
@@ -74,7 +69,7 @@ class Upgrade(DeliveryFixture):
         self.assertNotEqual(paused["release"], json.loads(self.updated("status", new))["release"])
         self.assertEqual(completed, json.loads(self.updated("status", completed["link"])))
 
-    def test_resume_after_upgrade_reconciles_remote_under_original_release(self):
+    def test_resume_after_upgrade_reconciles_remote_under_original_release(self) -> None:
         stopped = self.submit("lost-push-twice")
         self.assertEqual("failed", stopped["status"])
         self.assertTrue(stopped["recovery"])
@@ -102,7 +97,7 @@ class Upgrade(DeliveryFixture):
         self.assertEqual(1, len(self.events("draft-open")))
         self.assertEqual(1, len(self.events("implement")))
 
-    def test_worker_pins_follow_replacement(self):
+    def test_worker_pins_follow_replacement(self) -> None:
         first = self.submit("duplicate")
         self.assertEqual("waiting", first["status"])
         (self.home / "mode").write_text("")
@@ -134,7 +129,7 @@ class Upgrade(DeliveryFixture):
                 self.assertEqual(attached, service in worker["bindings"])
                 self.assertEqual(attached, worker["permissions"][service] != "none")
 
-    def test_unrestorable_worker_blocks_before_jira(self):
+    def test_unrestorable_worker_blocks_before_jira(self) -> None:
         (self.home / "restore-denied").touch()
         failed = self.submit()
         self.assertEqual("failed", failed["status"])

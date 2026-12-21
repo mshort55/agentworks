@@ -1,5 +1,11 @@
 """Controlled service responses for a single Bug. Never contact a live account."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import subprocess
 from pathlib import Path
@@ -14,7 +20,7 @@ MODE = (HOME / "mode").read_text()
 DISCLOSURE = "Co-authored with agentworks AI agents.\n\n"
 
 
-def log(operation, **info):
+def log(operation: str, **info: object) -> None:
     with (HOME / "events.jsonl").open("a") as events:
         print(json.dumps(dict(operation=operation, **info)), file=events)
 
@@ -23,7 +29,7 @@ class Wait(Exception):
     pass
 
 
-def jira(task):
+def jira(task: JsonObject) -> JsonObject:
     assert ("$" + role("issues")) in task["goal"]
     assert task["permission"]["project"] == "ENG"
     fields = dict(
@@ -107,7 +113,7 @@ def jira(task):
     fields.update(fields_verified=True, activity_reason="Routine defect")
     if "reference" in task:
         fields.update(
-            reference=reference,
+            reference=task["reference"],
             grade="A",
             grades=["A"],
             duplicates_checked=True,
@@ -127,7 +133,7 @@ def jira(task):
     return fields
 
 
-def complete(task):
+def complete(task: JsonObject) -> JsonObject:
     if task["stage"] in ("review", "Spec", "Standards", "assess", "review-post"):
         from review_worker import review
 
@@ -230,14 +236,14 @@ def complete(task):
     return dict(result, outcome="complete", evidence=evidence)
 
 
-def git(*args):
+def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=PRODUCT, text=True).strip()
 
 
 TEST = "python3 -m unittest test_pages.Pagination.test_page_count"
 
 
-def commit(subject):
+def commit(subject: str) -> None:
     git("add", ".")
     git(
         "commit",
@@ -249,13 +255,13 @@ def commit(subject):
     )
 
 
-def check(kind):
+def check(kind: str) -> subprocess.CompletedProcess[str]:
     p = subprocess.run(TEST.split(), cwd=PRODUCT, capture_output=True, text=True)
     log(kind, head=git("rev-parse", "HEAD"), exit=p.returncode)
     return p
 
 
-def implement(task):
+def implement(task: JsonObject) -> JsonObject:
     assert "$tdd" in task["goal"] and "$diagnosing-bugs" in task["goal"]
     issue = json.loads(JIRA.read_bytes())
     assert issue["status"] == "In Progress"
@@ -289,7 +295,7 @@ def implement(task):
             status="In Progress",
         )
 
-    def run():
+    def run() -> str:
         actual = subprocess.check_output(
             ["python3", "pages.py", "11", "10"], cwd=PRODUCT, text=True
         ).strip()
@@ -329,11 +335,11 @@ def implement(task):
     )
 
 
-def verify(task):
+def verify(task: JsonObject) -> JsonObject:
     assert ("$" + role("architecture")) in task["goal"] and ("$" + role("commits")) in task["goal"]
     assert (PRODUCT / "AGENTS.md").read_text().startswith("Run " + TEST)
     item = task["implementation"]
-    failures = []
+    failures: list[JsonObject] = []
     rewrite = {}
     if MODE == "branch-rules":
         assert "test_pages.Pagination.test_page_count" in (PRODUCT / "REVIEW.md").read_text()
@@ -412,7 +418,7 @@ def verify(task):
     )
 
 
-def draft(task):
+def draft(task: JsonObject) -> JsonObject:
     item = task["implementation"]
     verified = task["verification"]
     assert ("$" + role("pull-requests")) in task["goal"]

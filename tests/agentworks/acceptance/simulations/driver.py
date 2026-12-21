@@ -1,9 +1,17 @@
 """Reopen service observations without starting any workflows."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
+    from ..records import Assessment, Check, Observation, Shared
 from collections import Counter
 
 
-def run(check, shared):
+def run(check: Check, shared: Shared) -> JsonObject:
     if check["scope"] == "journey":
         from . import journey
 
@@ -13,14 +21,15 @@ def run(check, shared):
     return gather(check, shared)
 
 
-def review(check, data):
+def review(check: Check, data: Observation) -> Assessment:
+    data = cast(JsonObject, data)
     if check["scope"] == "journey":
         from . import journey
 
         return journey.review(check, data)
     retry = "bin/verify-agentworks run --check " + check["id"]
     cases = data["variants"]
-    if [v["fixture"] for v in cases] != check["fixtures"]:
+    if [v["fixture"] for v in cases] != check.get("fixtures", []):
         return "missing", "Incomplete fixture selection.", retry
     for v in cases:
         if "failure" in v:

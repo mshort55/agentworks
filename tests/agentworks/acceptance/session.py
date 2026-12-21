@@ -1,5 +1,7 @@
 """Durable local assignments. Only a stopped writer's isolated fixtures may be retried."""
 
+from __future__ import annotations
+
 import fcntl
 import hashlib
 import os
@@ -7,22 +9,59 @@ import re
 import secrets
 import subprocess
 import sys
+from argparse import Namespace
 from pathlib import Path
+from typing import TYPE_CHECKING, TextIO, TypedDict, cast
 
 from . import isolation, staging
 from .controls import fixtures
-from .records import ROOT, SKILL, assess, catalog, now, read, write
-from .selection import AUTHORITY, HUMAN, coverage, diagnosis, exact, query
+from .records import (
+    ROOT,
+    SKILL,
+    Attempt,
+    Check,
+    Result,
+    SavedOutcome,
+    assess,
+    catalog,
+    now,
+    read,
+    write,
+)
+from .selection import AUTHORITY, HUMAN, Counts, Report, coverage, diagnosis, exact, query
+
+if TYPE_CHECKING:
+    from tools.organization import Verified
 
 
-def candidate():
+class Run(TypedDict):
+    version: int
+    run: str
+    selection: dict[str, str]
+    created: str
+    candidate: str
+    inputs: str
+    checks: list[Check]
+    owner: int
+    authority: str
+    skill: str
+    python: str
+    mode: str
+
+
+class Outcomes(TypedDict):
+    finished: str
+    results: dict[str, SavedOutcome]
+
+
+def candidate() -> str | None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if subprocess.check_output(["git", "--no-optional-locks", "status", "--porcelain"], cwd=ROOT):
         return None
     return revision
 
 
-def create(args, base, verified):
+def create(args: Namespace, base: Path, verified: Verified | None) -> Path:
     selection = query(args)
     checks = exact(selection)
     revision = candidate()
@@ -30,7 +69,7 @@ def create(args, base, verified):
         raise ValueError("Use a clean checkout of the candidate commit.")
     root = base / secrets.token_hex(12)
     root.mkdir(parents=True)
-    run = dict(
+    run = Run(
         version=1,
         run=root.name,
         selection=selection,
@@ -48,17 +87,19 @@ def create(args, base, verified):
     return root
 
 
-def checksum(path):
+def checksum(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def history(root, group):
+def history(root: Path, group: str) -> list[Path]:
     return sorted(
         (p for p in (root / group).glob("*") if p.name.isdigit()), key=lambda p: int(p.name)
     )
 
 
-def perform(root, run, group, checks, lock, verified):
+def perform(
+    root: Path, run: Run, group: str, checks: list[Check], lock: TextIO, verified: Verified | None
+) -> None:
     attempt = max((int(p.name) for p in history(root, group)), default=0) + 1
     path = root / group / str(attempt)
     task = dict(
@@ -72,13 +113,13 @@ def perform(root, run, group, checks, lock, verified):
         checks=checks,
     )
     write(path / "assignment.json", task)
-    outcomes = {}
-    runnable = []
+    outcomes: dict[str, SavedOutcome] = {}
+    runnable: list[Check] = []
     for check in checks:
         state, reason, action = diagnosis(check)
         key = check["id"]
         if state == "blocked":
-            outcomes[key] = dict(state=state, reason=reason, next_action=action)
+            outcomes[key] = SavedOutcome(state=state, reason=reason, next_action=action)
         elif check["scope"] == "control":
             outcomes[key] = fixtures.prepare(root, check)
         else:
@@ -94,7 +135,7 @@ def perform(root, run, group, checks, lock, verified):
                 artifact = path / (key + ".json")
                 if artifact.is_file():
                     state, reason, action = assess(root, root.name, check, attempt)
-                    outcomes[key] = dict(
+                    outcomes[key] = SavedOutcome(
                         state=state,
                         reason=reason,
                         next_action=action,
@@ -102,7 +143,7 @@ def perform(root, run, group, checks, lock, verified):
                         sha256=checksum(artifact),
                     )
                 else:
-                    outcomes[key] = dict(
+                    outcomes[key] = SavedOutcome(
                         state="blocked" if code else "unrun",
                         reason="Worker failed or earlier prerequisite stopped execution",
                         next_action="Check isolation, then resume the assignment.",
@@ -112,17 +153,17 @@ def perform(root, run, group, checks, lock, verified):
     write(path / "outcomes.json", dict(finished=now(), results=outcomes))
 
 
-def inspect(root, check, run, stale):
+def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
     key, group = check["id"], check["group"]
-    attempts = []
+    attempts: list[Attempt] = []
     for path in history(root, group):
         try:
-            saved = read(path / "outcomes.json")
+            saved = cast(Outcomes, read(path / "outcomes.json"))
             item = saved["results"][key]
-            attempts.append(dict(item, attempt=int(path.name), finished=saved["finished"]))
+            attempts.append({**item, "attempt": int(path.name), "finished": saved["finished"]})
         except (OSError, KeyError, ValueError):
             attempts.append(
-                dict(
+                Attempt(
                     attempt=int(path.name),
                     state="missing",
                     reason="Incomplete attempt",
@@ -130,7 +171,7 @@ def inspect(root, check, run, stale):
                 )
             )
     latest = (
-        attempts[-1].copy() if attempts else dict(state="unrun", attempt=0, reason="Not started")
+        attempts[-1].copy() if attempts else Attempt(state="unrun", attempt=0, reason="Not started")
     )
     if stale:
         latest.update(
@@ -151,15 +192,20 @@ def inspect(root, check, run, stale):
                 "Recover original observations.",
             )
         latest.update(state=state, reason=reason, next_action=action)
-    row = dict(check, assignment=group, attempts=attempts, **latest)
-    row["proof_requirement"] = check["proof"]
-    row["proof"] = latest.get("proof")
+    row: Result = {
+        **check,
+        "assignment": group,
+        "attempts": attempts,
+        **latest,
+        "proof_requirement": check["proof"],
+        "proof": latest.get("proof"),
+    }
     if not stale and "assignment_path" in latest and check["scope"] == "control":
         fixtures.assess(root, row)
     return row
 
 
-def report(root, run, assignment, active=False):
+def report(root: Path, run: Run, assignment: str | None, active: bool = False) -> Report:
     current = catalog()
     stale = not run["candidate"] or candidate() != run["candidate"]
     results = [
@@ -175,23 +221,26 @@ def report(root, run, assignment, active=False):
             if isolation.workspace(root, r["group"]).exists()
         }
     )
-    total = counts["all"]
+    total = cast(Counts, counts["all"])
     complete = total["passed"] == total["planned"] and not remaining
-    return dict(
-        {k: v for k, v in run.items() if k != "checks"},
-        evidence=str(root),
-        assignment=assignment,
-        coverage=counts,
-        results=results,
-        remaining=remaining,
-        state="running" if active else "complete" if complete else "incomplete",
-        reason=f"{total['selected']} selected, {total['passed']} supported passes of {total['planned']} planned checks.",
-        pending_decisions=HUMAN,
-        next_action="Inspect individual results and outstanding decisions.",
+    return cast(
+        Report,
+        dict(
+            {k: v for k, v in run.items() if k != "checks"},
+            evidence=str(root),
+            assignment=assignment,
+            coverage=counts,
+            results=results,
+            remaining=remaining,
+            state="running" if active else "complete" if complete else "incomplete",
+            reason=f"{total['selected']} selected, {total['passed']} supported passes of {total['planned']} planned checks.",
+            pending_decisions=HUMAN,
+            next_action="Inspect individual results and outstanding decisions.",
+        ),
     )
 
 
-def session(args):
+def session(args: Namespace) -> Report:
     base = Path(
         args.evidence
         or os.environ.get(
@@ -204,6 +253,7 @@ def session(args):
         raise ValueError("Use review with --verdicts.")
     if args.command not in ("run", "resume") and query(args):
         raise ValueError("Use --assignment GROUP to narrow an existing run.")
+    verified = None
     if args.command == "run":
         if args.run or args.assignment:
             raise ValueError("A new run takes a selection only.")
@@ -215,7 +265,7 @@ def session(args):
         root = base / args.run
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
         raise ValueError("Require a private proof directory owned by this user.")
-    run = read(root / "run.json")
+    run = cast(Run, read(root / "run.json"))
     if run["run"] != root.name or run["owner"] != os.getuid():
         raise ValueError("Run or owner mismatch.")
     if args.command in ("run", "resume"):
@@ -231,7 +281,7 @@ def session(args):
             raise ValueError("Use the same input selection to resume.")
         if run["candidate"] != candidate():
             raise ValueError("Candidate changed. Retain the evidence and start a new run.")
-    groups = {}
+    groups: dict[str, list[Check]] = {}
     for c in run["checks"]:
         if not re.fullmatch("[a-z0-9_.-]+", c["id"]) or not re.fullmatch(
             "[a-z0-9][a-z0-9_-]*", c["group"]

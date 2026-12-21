@@ -1,20 +1,27 @@
 """Exercise the Guided publication commands with a disposable fork and GitHub double."""
 
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, overload
+from unittest.mock import patch
 
 import pagination as bug
+
+if TYPE_CHECKING:
+    from publish import Change, Draft, Preview, Push
 
 GUIDED = Path(__file__).resolve().parents[2] / "skills/agentworks-guided"
 CREDIT = "Co-authored with agentworks AI agents"
 CHECK = "python3 -m unittest test_pages.Pagination.test_page_count"
 
 
-def install_github(root):
+def install_github(root: Path) -> None:
     # Redirect transport only. Leave the real advertised push URL observable.
     shim = root / "git"
     shim.write_text("""#!/bin/sh
@@ -28,7 +35,7 @@ esac
 
 
 class Publication(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -47,7 +54,7 @@ class Publication(unittest.TestCase):
         self.git("remote", "add", "fork", f"https://github.com/{bug.FORK}.git")
         install_github(self.root)
 
-    def git(self, *args, cwd=None):
+    def git(self, *args: str, cwd: Path | None = None) -> str:
         return subprocess.run(
             ["git", *args],
             check=True,
@@ -57,7 +64,7 @@ class Publication(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
-    def implement(self):
+    def implement(self) -> None:
         (self.work / "test_pages.py").write_text(bug.REGRESSION)
         red = subprocess.run(CHECK.split(), cwd=self.work, env=self.env, capture_output=True)
         self.assertEqual(1, red.returncode)
@@ -75,28 +82,40 @@ class Publication(unittest.TestCase):
         self.git("diff", self.base, "HEAD")
         subprocess.run(CHECK.split(), cwd=self.work, env=self.env, capture_output=True, check=True)
         self.head = self.git("rev-parse", "HEAD")
-        self.preview = dict(
-            issue=bug.ISSUE,
-            remote="fork",
-            source=bug.FORK,
-            branch=bug.BRANCH,
-            target=bug.TARGET,
-            base="main",
-            start=self.base,
-            head=self.head,
-            checks={CHECK: 0},
-            documentation="No change to the CLI contract.",
-            signing=False,
-            title="fix: count partial pages",
-            body=(
+        self.preview: Change = {
+            "issue": bug.ISSUE,
+            "remote": "fork",
+            "source": bug.FORK,
+            "branch": bug.BRANCH,
+            "target": bug.TARGET,
+            "base": "main",
+            "start": self.base,
+            "head": self.head,
+            "checks": {CHECK: 0},
+            "documentation": "No change to the CLI contract.",
+            "signing": False,
+            "title": "fix: count partial pages",
+            "body": (
                 f"{CREDIT}.\n\nCount partial pages to avoid losing items.\n"
                 "floor → ceiling division. CLI callers see 11 10 return 2 instead of 1.\n"
                 f"{CHECK} passed on {self.head}. Revert restores truncation.\n"
                 "No known gaps. [x] Findings verified. https://jira.invalid/browse/ENG-42"
             ),
-        )
+        }
 
-    def call(self, *args, ok=True):
+    @overload
+    def call(self, action: Literal["preview"], /, *, ok: Literal[True] = True) -> Preview: ...
+    @overload
+    def call(
+        self, action: Literal["draft"], digest: str, /, *, ok: Literal[True] = True
+    ) -> Draft: ...
+    @overload
+    def call(
+        self, action: Literal["push"], digest: str, /, *, ok: Literal[True] = True
+    ) -> Push: ...
+    @overload
+    def call(self, *args: str, ok: Literal[False]) -> str: ...
+    def call(self, *args: str, ok: bool = True) -> Preview | Draft | Push | str:
         result = subprocess.run(
             ["python3", GUIDED / "publish.py", *args],
             cwd=self.work,
@@ -108,7 +127,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(ok, result.returncode == 0, result.stderr)
         return json.loads(result.stdout) if ok else result.stderr
 
-    def test_only_approved_child_keys_can_contribute_to_the_primary_pr(self):
+    def test_only_approved_child_keys_can_contribute_to_the_primary_pr(self) -> None:
         self.implement()
         self.preview.update(issue="ENG-40", children=[bug.ISSUE, "ENG-43"])
         self.preview["body"] = self.preview["body"].replace(bug.ISSUE, "ENG-40")
@@ -119,7 +138,7 @@ class Publication(unittest.TestCase):
         self.preview["children"] = [bug.ISSUE, "ENG-43"]
         self.assertEqual("ENG-40", self.call("draft", digest)["issue"])
 
-    def test_decline_and_stale_evidence_stay_local(self):
+    def test_decline_and_stale_evidence_stay_local(self) -> None:
         self.implement()
         preview = self.call("preview")
         self.assertEqual(self.preview, preview["change"])
@@ -130,7 +149,7 @@ class Publication(unittest.TestCase):
         self.assertFalse(self.git("ls-remote", "fork", f"refs/heads/{bug.BRANCH}"))
         self.assertFalse((self.root / "pulls.json").exists())
 
-    def test_session_recovery_rejects_preview_drift_or_missing_authority(self):
+    def test_session_recovery_rejects_preview_drift_or_missing_authority(self) -> None:
         self.implement()
         approved = self.call("preview")["digest"]
         self.call("draft", ok=False)
@@ -140,20 +159,15 @@ class Publication(unittest.TestCase):
             ("children", ["ENG-12"]),
             ("head", "a" * 40),
         ):
-            old = self.preview.get(name)
-            self.preview[name] = value
-            self.call("draft", approved, ok=False)
-            if old is None:
-                del self.preview[name]
-            else:
-                self.preview[name] = old
+            with patch.dict(self.preview, {name: value}):
+                self.call("draft", approved, ok=False)
         self.assertFalse(self.git("ls-remote", "fork", "refs/heads/" + bug.BRANCH))
         self.assertFalse((self.root / "pulls.json").exists())
         self.assertEqual(bug.DRAFT, self.call("draft", approved)["url"])
         self.assertEqual(bug.DRAFT, self.call("draft", approved)["url"])
         self.assertEqual(1, len(json.loads((self.root / "pulls.json").read_text())))
 
-    def test_push_only_then_approved_draft_with_lost_receipt(self):
+    def test_push_only_then_approved_draft_with_lost_receipt(self) -> None:
         self.implement()
         approval = self.call("preview")["push_digest"]
         self.call("push", approval)
@@ -178,7 +192,7 @@ class Publication(unittest.TestCase):
         self.assertEqual("main", self.git("branch", "--show-current", cwd=self.source))
         self.assertEqual("", self.git("status", "--porcelain", cwd=self.source))
 
-    def test_closed_draft_does_not_restore_a_deleted_branch(self):
+    def test_closed_draft_does_not_restore_a_deleted_branch(self) -> None:
         self.implement()
         approval = self.call("preview")["digest"]
         self.call("draft", approval)
@@ -191,18 +205,18 @@ class Publication(unittest.TestCase):
         self.assertFalse(self.git("ls-remote", "fork", f"refs/heads/{bug.BRANCH}"))
         self.assertEqual([draft], json.loads(store.read_text()))
 
-    def test_a_blank_command_cannot_prove_passing_checks(self):
+    def test_a_blank_command_cannot_prove_passing_checks(self) -> None:
         self.implement()
         self.preview["checks"] = {"   ": 0}
         self.assertIn("checks", self.call("preview", ok=False))
 
-    def test_wrong_head_blocks_handoff(self):
+    def test_wrong_head_blocks_handoff(self) -> None:
         self.implement()
         (self.root / "wrong").touch()
         self.assertIn("draft", self.call("draft", self.call("preview")["digest"], ok=False))
         self.assertEqual(1, len(json.loads((self.root / "pulls.json").read_text())))
 
-    def test_protected_direct_push_and_missing_signature(self):
+    def test_protected_direct_push_and_missing_signature(self) -> None:
         self.implement()
         self.preview["signing"] = True
         self.assertIn("verify-commit", self.call("preview", ok=False))
@@ -211,7 +225,7 @@ class Publication(unittest.TestCase):
         self.assertFalse(self.git("ls-remote", "fork", f"refs/heads/{bug.BRANCH}"))
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "requires ssh-keygen")
-    def test_direct_push_with_signed_commit(self):
+    def test_direct_push_with_signed_commit(self) -> None:
         key = self.root / "key"
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-f", str(key), "-N", ""],
@@ -229,21 +243,21 @@ class Publication(unittest.TestCase):
         self.git("remote", "set-url", "fork", f"https://github.com/{bug.TARGET}.git")
         self.assertEqual(self.head, self.call("draft", self.call("preview")["digest"])["head"])
 
-    def test_push_url_change_invalidates_the_preview(self):
+    def test_push_url_change_invalidates_the_preview(self) -> None:
         self.implement()
         approval = self.call("preview")["digest"]
         self.git("remote", "set-url", "--push", "fork", f"git@github.com:{bug.FORK}.git")
         self.assertIn("preview", self.call("draft", approval, ok=False))
         self.assertFalse((self.root / "pulls.json").exists())
 
-    def test_diverged_branch_stays_untouched(self):
+    def test_diverged_branch_stays_untouched(self) -> None:
         self.implement()
         self.git("branch", bug.BRANCH, self.base, cwd=self.fork)
         self.assertIn("elsewhere", self.call("draft", self.call("preview")["digest"], ok=False))
         self.assertEqual(self.base, self.git("rev-parse", bug.BRANCH, cwd=self.fork))
         self.assertFalse((self.root / "pulls.json").exists())
 
-    def test_resume_from_pr_url_reuses_only_matching_reports_and_approved_files(self):
+    def test_resume_from_pr_url_reuses_only_matching_reports_and_approved_files(self) -> None:
         self.implement()
         self.call("draft", self.call("preview")["digest"])
         import hashlib
@@ -252,7 +266,7 @@ class Publication(unittest.TestCase):
             str(self.root / name): hashlib.sha256((self.root / name).read_bytes()).hexdigest()
             for name in ("spec.md", "plan.md")
         }
-        request = dict(
+        request: dict[str, object] = dict(
             issue=bug.ISSUE,
             target=bug.TARGET,
             base="main",
@@ -261,7 +275,7 @@ class Publication(unittest.TestCase):
             approved=files,
         )
 
-        def resume():
+        def resume() -> dict[str, str | list[str]]:
             reply = subprocess.run(
                 ["python3", GUIDED / "resume.py", bug.DRAFT],
                 cwd=self.work,
@@ -285,12 +299,15 @@ class Publication(unittest.TestCase):
         saved.write_text(json.dumps([pr]))
         first = resume()
         self.assertEqual("pair", first["next"])
-        report = dict(reviewed=self.head, pair="fresh", scope=first["scope"], findings=[])
-        request.update(reports={"Spec": report})
+        report: dict[str, object] = dict(
+            reviewed=self.head, pair="fresh", scope=first["scope"], findings=[]
+        )
+        reports = {"Spec": report}
+        request.update(reports=reports)
         self.assertEqual("pair", resume()["next"])
-        request["reports"]["Standards"] = dict(report, pair="other")
+        reports["Standards"] = dict(report, pair="other")
         self.assertEqual("pair", resume()["next"])
-        request["reports"]["Standards"] = dict(report, reviewed="a" * 40)
+        reports["Standards"] = dict(report, reviewed="a" * 40)
         self.assertEqual("pair", resume()["next"])
         for invalid in (
             dict(pair=" "),
@@ -299,12 +316,11 @@ class Publication(unittest.TestCase):
             dict(findings=[" "]),
         ):
             with self.subTest(invalid=invalid):
-                request["reports"] = {
-                    axis: dict(report, **invalid) for axis in ("Spec", "Standards")
-                }
+                reports = {axis: dict(report, **invalid) for axis in ("Spec", "Standards")}
+                request["reports"] = reports
                 self.assertEqual("pair", resume()["next"])
-        request["reports"]["Spec"] = dict(report, findings=["Single item is missing."])
-        request["reports"]["Standards"] = dict(report)
+        reports["Spec"] = dict(report, findings=["Single item is missing."])
+        reports["Standards"] = dict(report)
         self.assertEqual("assess", resume()["next"])
         (self.root / "spec.md").write_text("Edited after approval")
         self.assertEqual("clarify", resume()["next"])
@@ -316,7 +332,7 @@ class Publication(unittest.TestCase):
         request.update(source=bug.FORK)
         self.assertFalse((self.root / "comments.json").exists())
 
-        def resume_with_comment(text):
+        def resume_with_comment(text: str) -> str | list[str]:
             body = CREDIT + ".\n\n" + text
             (self.root / "comments.json").write_text(
                 json.dumps(
@@ -354,7 +370,7 @@ class Publication(unittest.TestCase):
             "checks", resume_with_comment(self.head + " — Both reviewers found no issues.")
         )
 
-    def test_resume_counts_distinct_coderabbit_pushes_and_refuses_ambiguity(self):
+    def test_resume_counts_distinct_coderabbit_pushes_and_refuses_ambiguity(self) -> None:
         self.implement()
         self.call("draft", self.call("preview")["digest"])
         first = self.head
@@ -365,7 +381,7 @@ class Publication(unittest.TestCase):
         (pr,) = json.loads(saved.read_bytes())
         pr["head"]["sha"] = self.head
         saved.write_text(json.dumps([pr]))
-        context = dict(
+        context: dict[str, object] = dict(
             issue=bug.ISSUE,
             target=bug.TARGET,
             base="main",
@@ -374,7 +390,7 @@ class Publication(unittest.TestCase):
             approved={},
         )
 
-        def resume():
+        def resume() -> dict[str, str | list[str]]:
             reply = subprocess.run(
                 ["python3", GUIDED / "resume.py", bug.DRAFT],
                 cwd=self.work,
@@ -386,7 +402,7 @@ class Publication(unittest.TestCase):
             self.assertEqual(0, reply.returncode, reply.stderr)
             return json.loads(reply.stdout)
 
-        def comment(text):
+        def comment(text: str) -> dict[str, object]:
             return dict(
                 user=dict(login="dev"),
                 body=CREDIT + ".\n\n" + text,

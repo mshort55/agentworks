@@ -14,13 +14,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, TypedDict, TypeGuard, cast, overload
 
 from tools import ROOT
 
 MANIFEST = "organization.json"
 REQUIRED = ("architecture", "commits", "issues", "pull-requests")
+
+
+class Config(TypedDict):
+    skills: dict[str, str]
+    worker: list[str]
+
+
+class Manifest(Config):
+    revision: str
+    files: dict[str, str]
 
 
 class OrganizationError(ValueError):
@@ -37,33 +49,43 @@ class Selection:
     worker: tuple[str, ...]
 
     @property
-    def names(self):
+    def names(self) -> dict[str, str]:
         return {role: Path(path).name for role, path in self.skills.items()}
 
     @property
-    def worker_names(self):
+    def worker_names(self) -> tuple[str, ...]:
         return tuple(self.names[role] for role in self.worker)
 
-    def installed(self, path):
+    def installed(self, path: str) -> str:
         for folder in self.skills.values():
             if path.startswith(folder + "/"):
                 return "skills/" + Path(folder).name + path[len(folder) :]
         raise OrganizationError("File outside the selected skill directories.")
 
     @property
-    def config(self):
+    def config(self) -> Config:
         return {"skills": self.skills, "worker": list(self.worker)}
 
 
-def selection(config):
+def is_mapping(value: object) -> TypeGuard[dict[str, object]]:
+    # JSON object keys are always strings.
+    return isinstance(value, dict)
+
+
+def is_worker(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(k, str) for k in cast(list[object], value))
+
+
+def selection(config: Mapping[str, object]) -> Selection:
     """Only allow distinct, non-overlapping skill directories and safe invocation names."""
     from tools.imports import SKILLS
 
-    roles, worker = config.get("skills"), config.get("worker")
+    roles = config.get("skills")
+    worker = config.get("worker")
     if (
-        not isinstance(roles, dict)
-        or not isinstance(worker, list)
-        or not all(isinstance(k, str) and k in roles for k in worker)
+        not is_mapping(roles)
+        or not is_worker(worker)
+        or not all(k in roles for k in worker)
         or len(set(worker)) != len(worker)
         or not set(REQUIRED) <= set(worker)
     ):
@@ -88,7 +110,7 @@ def selection(config):
                 "Use separate relative skill directories with unique non-public names."
             )
         reserved.add(Path(folder).name)
-    return Selection(roles, tuple(worker))
+    return Selection(cast(dict[str, str], roles), tuple(worker))
 
 
 @dataclass(frozen=True, repr=False)
@@ -99,7 +121,7 @@ class Verified:
     selection: Selection
 
     @property
-    def manifest(self):
+    def manifest(self) -> Manifest:
         return {
             **self.selection.config,
             "revision": self.revision,
@@ -107,11 +129,11 @@ class Verified:
         }
 
     @property
-    def installed(self):
+    def installed(self) -> dict[str, bytes]:
         return {self.selection.installed(k): v for k, v in self.files.items()}
 
 
-def _git(checkout, *args):
+def _git(checkout: Path, *args: str) -> bytes:
     # Ignore inherited worktree, index, object store and credential overrides.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
@@ -134,7 +156,7 @@ def _git(checkout, *args):
         ) from None
 
 
-def _checkout(org_root, saved):
+def _checkout(org_root: str | Path, saved: str | Path | None) -> Path:
     path = org_root or os.environ.get("AGENTWORKS_ORG_ROOT") or saved
     if not path:
         raise MissingOrganization("Supply --org-root PATH or set AGENTWORKS_ORG_ROOT for delivery.")
@@ -148,7 +170,7 @@ def _checkout(org_root, saved):
     return checkout
 
 
-def _read_commit(checkout, revision, selected):
+def _read_commit(checkout: Path, revision: object, selected: Selection) -> Verified:
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{7,40}", revision):
         raise OrganizationError(
             "Supply a local commit ID, using 7 to 40 lowercase hexadecimal digits."
@@ -161,7 +183,7 @@ def _read_commit(checkout, revision, selected):
     ):
         raise OrganizationError("The requested revision must identify a local commit.")
     entries = _git(checkout, "ls-tree", "-rz", full, "--", *selected.skills.values())
-    blobs = {}
+    blobs: dict[str, str] = {}
     for line in entries.split(b"\0"):
         if not line:
             continue
@@ -197,7 +219,7 @@ def _read_commit(checkout, revision, selected):
     return Verified(checkout, full, files, selected)
 
 
-def _private_path(root, name):
+def _private_path(root: Path, name: str) -> Path:
     path = root / name
     if path.is_symlink() or _git(root, "ls-files", "-z", "--", name):
         raise OrganizationError(f"Keep {name} local, untracked and free of symlinks.")
@@ -205,7 +227,7 @@ def _private_path(root, name):
     return path
 
 
-def _manifest_bytes(root):
+def _manifest_bytes(root: Path) -> bytes | None:
     path = _private_path(root, MANIFEST)
     if not path.exists():
         return None
@@ -214,50 +236,57 @@ def _manifest_bytes(root):
     return path.read_bytes()
 
 
-def _unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     d = dict(pairs)
     if len(pairs) != len(d):
         raise OrganizationError(f"Remove duplicate keys from {MANIFEST}.")
     return d
 
 
-def _parse(raw, *, for_pin=False):
+@overload
+def _parse(raw: bytes, *, for_pin: Literal[False] = False) -> Manifest: ...
+@overload
+def _parse(raw: bytes, *, for_pin: Literal[True]) -> Config | Manifest: ...
+def _parse(raw: bytes, *, for_pin: bool = False) -> Config | Manifest:
     try:
-        manifest = json.loads(raw, object_pairs_hook=_unique)
+        manifest: object = json.loads(raw, object_pairs_hook=unique)
     except (json.JSONDecodeError, UnicodeError):
         raise OrganizationError(f"Invalid JSON in {MANIFEST}.") from None
-    if not isinstance(manifest, dict) or set(manifest) - {"skills", "worker", "revision", "files"}:
+    if not is_mapping(manifest) or set(manifest) - {"skills", "worker", "revision", "files"}:
         raise OrganizationError(f"Check the organization settings in {MANIFEST}.")
     selected = selection(manifest)
     if for_pin and not ({"files", "revision"} & manifest.keys()):
-        return manifest
+        return cast(Config, manifest)
     if not isinstance(manifest.get("files"), dict) or "revision" not in manifest:
         raise OrganizationError(f"Provide a revision and file digests together in {MANIFEST}.")
+    parsed = cast(Manifest, manifest)
     if for_pin:
         if not re.fullmatch("[0-9a-f]{40}", str(manifest["revision"])):
             raise OrganizationError("Use a complete previous revision or omit both pin fields.")
-        return manifest
-    for path in manifest["files"]:
+        return parsed
+    for path in parsed["files"]:
         selected.installed(path)
 
-    def valid(value, size):
+    def valid(value: object, size: int) -> bool:
         return (
             isinstance(value, str)
             and len(value) == size
             and value != "0" * size
-            and re.fullmatch("[0-9a-f]+", value)
+            and bool(re.fullmatch("[0-9a-f]+", value))
         )
 
     if not valid(manifest["revision"], 40) or not all(
-        valid(v, 64) for v in manifest["files"].values()
+        valid(v, 64) for v in parsed["files"].values()
     ):
         raise OrganizationError(
             "Replace dummy values with a reviewed full commit ID and SHA-256 digests."
         )
-    return manifest
+    return parsed
 
 
-def load(org_root="", *, saved=None, root=ROOT):
+def load(
+    org_root: str | Path = "", *, saved: str | Path | None = None, root: Path = ROOT
+) -> Verified:
     """Read only the locally reviewed manifest and the objects it identifies."""
     raw = _manifest_bytes(root)
     if raw is None:
@@ -273,7 +302,7 @@ def load(org_root="", *, saved=None, root=ROOT):
     return verified
 
 
-def _confirm(preview):
+def _confirm(preview: str) -> bool:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise OrganizationError(
             "Use an interactive terminal for private pin preview and confirmation."
@@ -282,7 +311,14 @@ def _confirm(preview):
     return input(f"Replace {MANIFEST}? [y/N] ").strip().lower() in ("y", "yes")
 
 
-def pin(revision, org_root="", *, saved=None, root=ROOT, confirm=_confirm):
+def pin(
+    revision: str,
+    org_root: str | Path = "",
+    *,
+    saved: str | Path | None = None,
+    root: Path = ROOT,
+    confirm: Callable[[str], bool] = _confirm,
+) -> bool:
     """Preview a candidate and replace the local manifest only after approval."""
     if not revision:
         raise OrganizationError("Specify --revision COMMIT.")
@@ -300,7 +336,9 @@ def pin(revision, org_root="", *, saved=None, root=ROOT, confirm=_confirm):
     for role, folder in selected.skills.items():
         scope = "local and Worker" if role in selected.worker else "local only"
         lines.append(f"{role} ({scope}) → {folder}")
-    prior = previous.get("files", {})
+    prior: dict[str, str] = {}
+    if "files" in previous:
+        prior = previous["files"]
     for name in sorted(prior.keys() - candidate["files"].keys()):
         lines.append(f"removed   {name!r}")
     for name, digest in candidate["files"].items():
@@ -321,7 +359,7 @@ def pin(revision, org_root="", *, saved=None, root=ROOT, confirm=_confirm):
     return True
 
 
-def _stage(root):
+def _stage(root: Path) -> Path:
     build = _private_path(root, ".build")
     stage = build / "organization"
     if (
@@ -333,7 +371,9 @@ def _stage(root):
     return stage
 
 
-def assemble(org_root="", *, saved=None, root=ROOT):
+def assemble(
+    org_root: str | Path = "", *, saved: str | Path | None = None, root: Path = ROOT
+) -> Verified:
     """Replace disposable staging using only the verified objects from this call.
 
     Callers must use the returned inputs. Never consume an older stage after an error.
@@ -362,7 +402,7 @@ def assemble(org_root="", *, saved=None, root=ROOT):
     return verified
 
 
-def clean(*, root=ROOT):
+def clean(*, root: Path = ROOT) -> None:
     """Remove only generated organization skills. Keep the pin and installed copies."""
     stage = _stage(root)
     if stage.exists():

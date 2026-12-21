@@ -1,5 +1,16 @@
 """Verify and reconcile an owned workspace on the developer's managed gateway."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable, Iterator
+
+    from .contracts import JsonObject
 import json
 import re
 import subprocess
@@ -17,9 +28,9 @@ WORKFLOWS = {
 }
 
 
-def pages(command, env, field, reason):
+def pages(command: list[str], env: dict[str, str], field: str, reason: str) -> Iterator[JsonObject]:
     seen = set()
-    page = []
+    page: list[str] = []
     while True:
         try:
             raw = openshell.run(*command, "-o", "json", "--page-size", "100", *page, env=env)
@@ -31,9 +42,9 @@ def pages(command, env, field, reason):
         except (ValueError, OSError, subprocess.SubprocessError):
             raise Blocked(reason) from None
         require(
-            isinstance(value, dict)
+            is_object(value)
             and isinstance(value.get(field), list)
-            and all(isinstance(item, dict) for item in value[field]),
+            and all(is_object(item) for item in value[field]),
             reason,
         )
         yield from value[field]
@@ -51,7 +62,7 @@ def pages(command, env, field, reason):
         page = ["--page-token", token]
 
 
-def access(binary, config, env, *, target=True):
+def access(binary: str, config: JsonObject, env: dict[str, str], *, target: bool = True) -> None:
     prefix = [binary, "--gateway", config["gateway"], "--workspace"]
     visible = list(
         pages(
@@ -109,11 +120,13 @@ def access(binary, config, env, *, target=True):
     )
 
 
-def workspaces(command, env, config, *, review=False):
-    rows = {}
+def workspaces(
+    command: list[str], env: dict[str, str], config: JsonObject, *, review: bool = False
+) -> bool:
+    rows: dict[str, JsonObject] = {}
     for data in pages(command + ["workspace", "list"], env, "workspaces", "workspace"):
         require(
-            isinstance(data, dict)
+            is_object(data)
             and isinstance(data.get("name"), str)
             and data["name"] not in rows
             and isinstance(data.get("id"), str)
@@ -139,7 +152,7 @@ def workspaces(command, env, config, *, review=False):
         config["workspace_mode"] = "existing"
     managed = config.get("workspace_mode") == "managed"
     require(
-        isinstance(labels, dict)
+        is_object(labels)
         and (
             labels.get("agentworks-installation") == config["installation"]
             if managed
@@ -165,7 +178,7 @@ def workspaces(command, env, config, *, review=False):
     return True
 
 
-def member(command, env, config):
+def member(command: list[str], env: dict[str, str], config: JsonObject) -> bool:
     members = list(
         pages(command + ["list", "--workspace", config["workspace"]], env, "members", "workspace")
     )
@@ -180,7 +193,9 @@ def member(command, env, config):
     return True
 
 
-def inspect(args, config, admin, result):
+def inspect(
+    args: Namespace, config: JsonObject, admin: dict[str, str], result: JsonObject
+) -> tuple[bool, bool]:
     command = [args.openshell, "--gateway", args.gateway]
     present = workspaces(command, admin, config, review=True)
     granted = present and member(command + ["workspace", "member"], admin, config)
@@ -194,10 +209,17 @@ def inspect(args, config, admin, result):
     return present, granted
 
 
-def ensure(args, config, admin, state, save, result):
+def ensure(
+    args: Namespace,
+    config: JsonObject,
+    admin: dict[str, str],
+    state: JsonObject,
+    save: Callable[[], None],
+    result: JsonObject,
+) -> None:
     from . import providers
 
-    def change(*cmd):
+    def change(*cmd: str) -> None:
         save()
         # An interrupted response needs the same independent readback.
         with suppress(OSError, subprocess.SubprocessError, ValueError):

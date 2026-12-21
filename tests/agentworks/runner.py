@@ -2,11 +2,13 @@
 
 import json
 import os
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
+from unittest import TestCase
 
 
-def serve(test, home):
+def serve(test: TestCase, home: Path) -> None:
     if "OFFLINE_CODEX" in os.environ:
         import jira_fixture
         from acceptance.loopback import enable_loopback
@@ -15,7 +17,7 @@ def serve(test, home):
         jira_fixture.start(test, home)
 
 
-def job(env, event="push"):
+def job(env: Mapping[str, str], event: str = "push") -> dict[str, str]:
     home = Path(env["HOME"])
     keys = {
         "PYTHONPATH",
@@ -57,7 +59,7 @@ def job(env, event="push"):
     )
 
 
-def access(event):
+def access(event: str) -> dict[str, str]:
     return dict(
         AGENTWORKS_AUDIT_TOKEN="read-only",
         GH_TOKEN="job",
@@ -66,7 +68,7 @@ def access(event):
     )
 
 
-def running(job, fault):
+def running(job: Mapping[str, object], fault: str) -> dict[str, object]:
     entry = dict(
         run_id=job["id"],
         run_attempt=job["run_attempt"],
@@ -80,7 +82,7 @@ def running(job, fault):
     return dict(total_count=len(jobs), jobs=jobs)
 
 
-def launch(source, command, directory, env):
+def launch(source: str, command: str, directory: Path, env: Mapping[str, str]) -> None:
     """Check the installed bootstrap step and preserve the controlled test clock."""
     import shlex
     import subprocess

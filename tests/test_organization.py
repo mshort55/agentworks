@@ -12,7 +12,7 @@ from tools import organization
 
 
 class Organization(unittest.TestCase):
-    def git(self, root, *args):
+    def git(self, root: Path, *args: str) -> str:
         return (
             subprocess.check_output(
                 ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
@@ -23,12 +23,12 @@ class Organization(unittest.TestCase):
             .strip()
         )
 
-    def commit(self):
+    def commit(self) -> str:
         self.git(self.source, "add", "skills")
         self.git(self.source, "commit", "-qm", "Synthetic skills")
         return self.git(self.source, "rev-parse", "HEAD")
 
-    def setUp(self):
+    def setUp(self) -> None:
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(
             patch.dict(
@@ -65,7 +65,7 @@ class Organization(unittest.TestCase):
         self.original = self.commit()
         self.name = next(n for n in self.names if not n.endswith("SKILL.md"))
 
-    def test_confirm_pin(self):
+    def test_confirm_pin(self) -> None:
         example = json.loads((organization.ROOT / "organization.example.json").read_bytes())
         for bad in (
             "../escape",
@@ -93,7 +93,7 @@ class Organization(unittest.TestCase):
         (self.source / self.name).write_bytes(b"changed input")
         replacement = self.commit()
 
-        def decline(preview):
+        def decline(preview: str) -> bool:
             self.assertIn(replacement, preview)
             self.assertIn(self.original, preview)
             self.assertIn("changed   " + self.name, preview)
@@ -120,7 +120,7 @@ class Organization(unittest.TestCase):
         with self.assertRaisesRegex(organization.OrganizationError, "declared skill name"):
             organization.pin(self.commit(), root=self.root, confirm=lambda _: True)
 
-    def test_rebuild(self):
+    def test_rebuild(self) -> None:
         with self.assertRaises(organization.MissingOrganization):
             organization.assemble(root=self.root)
         self.manifest.write_text(json.dumps(self.example))

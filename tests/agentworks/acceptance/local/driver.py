@@ -1,5 +1,7 @@
 """Gather evidence from the disposable local installation without recording skill content."""
 
+from __future__ import annotations
+
 import base64
 import json
 import os
@@ -8,17 +10,25 @@ import runpy
 import sys
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ..records import ROOT
+from ..records import ROOT, Assessment, Check, Observation, Shared
 from ..staging import install
+
+if TYPE_CHECKING:
+    from skill_inputs import SkillInputs
+
 
 SKILLS = ROOT / "skills"
 IMPORTS = ROOT / "tools/imports"
 
 
-def routing(imports, release, installed):
+def routing(installed: set[str]) -> bool:
     """Compare actual named invocations with the intended plugin and Worker audiences."""
-    calls = {name: set(imports.CALLS.get(name, ())) for name in imports.SKILLS}
+    from automation.agentworks import release
+    from tools import imports
+
+    calls: dict[str, set[str]] = {name: set(imports.CALLS.get(name, ())) for name in imports.SKILLS}
     for name in imports.SETUP_REFERENCES:
         calls[name].add("agentworks-setup")
     common = {"ask-agentworks", "agentworks-setup", "retro"}
@@ -44,7 +54,9 @@ def routing(imports, release, installed):
     return True
 
 
-def distribution(key, imports, release):
+def distribution(key: str) -> dict[str, bool]:
+    from automation.agentworks import release
+    from tools import imports
     from tools.imports.generate import NOTICE_HASH, validate
 
     template = IMPORTS / "templates"
@@ -82,7 +94,10 @@ def distribution(key, imports, release):
     return facts
 
 
-def worker(selection, imports, release):
+def worker(selection: SkillInputs) -> dict[str, bool]:
+    from automation.agentworks import release
+    from tools import imports
+
     binary = release.worker(SKILLS)
     bundle = json.loads(binary)
     expected = selection["files"]
@@ -91,7 +106,7 @@ def worker(selection, imports, release):
         for name in expected
         if name.startswith(selection["roles"]["issues"] + "/") and not name.endswith("/SKILL.md")
     ]
-    callers = set()
+    callers: set[str] = set()
     for name in ("delivery", "followup", "integration", "review"):
         text = (ROOT / f"automation/agentworks/{name}.py").read_text()
         callers.update(re.findall(r"\$([a-z][a-z0-9-]*)", text))
@@ -113,7 +128,7 @@ def worker(selection, imports, release):
     )
 
 
-def advice(key, names):
+def advice(key: str, names: list[str]) -> bool:
     recommend = runpy.run_path(str(SKILLS / "ask-agentworks/recommend.py"))["recommend"]
     if key == "advice.availability":
         return "verified private inputs" in recommend("guided", names) and (
@@ -128,7 +143,9 @@ def advice(key, names):
     return "Restore the Guided plugin" in reply and "$agentworks:" not in reply
 
 
-def onboarding(key, imports):
+def onboarding(key: str) -> dict[str, bool]:
+    from tools import imports
+
     folder = SKILLS / "agentworks-setup"
     guide = (folder / "SKILL.md").read_text()
     manifest = json.loads((IMPORTS / "distribution.json").read_bytes())
@@ -168,13 +185,12 @@ def onboarding(key, imports):
     return dict(onboarding_templates=matched, guidance=evidence)
 
 
-def run(check, shared):
+def run(check: Check, shared: Shared) -> dict[str, bool]:
     sys.path.insert(0, str(ROOT))
     try:
         from skill_inputs import expected as inputs
 
-        from automation.agentworks import release
-        from tools import imports, staging
+        from tools import staging
 
         key = check["id"]
         names = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
@@ -182,12 +198,12 @@ def run(check, shared):
         expected = sorted((*staging.PLANNING, *staging.DELIVERY, *selection["roles"].values()))
         facts = dict(
             inventory=names == expected and len(set(names)) == len(expected),
-            routing=routing(imports, release, set(names)),
+            routing=routing(set(names)),
         )
         if key.startswith(("imports.", "catalog.")):
-            facts.update(distribution(key, imports, release))
+            facts.update(distribution(key))
         elif key.startswith(("assembly.", "knowledge.", "installation.")):
-            facts.update(worker(selection, imports, release))
+            facts.update(worker(selection))
             if key == "installation.developer-set":
                 install()
                 (path,) = Path(os.environ["CODEX_HOME"]).glob(
@@ -204,13 +220,13 @@ def run(check, shared):
         elif key.startswith("advice."):
             facts["advice"] = advice(key, names)
         else:
-            facts.update(onboarding(key, imports))
+            facts.update(onboarding(key))
         return facts
     finally:
         sys.path.pop(0)
 
 
-def review(check, data):
+def review(check: Check, data: Observation) -> Assessment:
     key = check["id"]
     required = {"inventory", "routing"}
     if key.startswith(("imports.", "catalog.")):

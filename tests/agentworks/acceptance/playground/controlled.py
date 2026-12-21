@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """A process-shared gh double. Serialize individual service requests, never sessions."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Never
+
+    from agentworks.contracts import JsonObject
 import fcntl
 import hashlib
 import json
@@ -13,23 +21,23 @@ args = sys.argv[1:]
 assert args[0] == "api"
 endpoint = args[1]
 method = args[args.index("-X") + 1] if "-X" in args else "GET"
-body = json.load(sys.stdin) if "--input" in args else None
+body: JsonObject = json.load(sys.stdin) if "--input" in args else {}
 repo = "dev/agentworks-playground"
 
 
-def fail(n):
+def fail(n: int) -> Never:
     print(f"gh: simulated error (HTTP {n})", file=sys.stderr)
     sys.exit(1)
 
 
-def fixture(tree):
+def fixture(tree: list[JsonObject]) -> list[JsonObject]:
     for item in tree:
         blob = item.pop("content").encode()
         item["sha"] = hashlib.sha1(f"blob {len(blob)}\0".encode() + blob).hexdigest()
     return tree
 
 
-def respond(db):
+def respond(db: JsonObject) -> JsonObject | list[list[JsonObject]]:
     if endpoint == "user/repos":
         assert body["private"] and body["name"] == "agentworks-playground"
         db["repo"] = db["initial"]

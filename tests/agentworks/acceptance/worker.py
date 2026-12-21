@@ -3,19 +3,20 @@
 import sys
 from importlib import import_module
 from pathlib import Path
+from typing import cast
 
 from .loopback import enable_loopback
-from .records import now, read, write
+from .records import Assignment, Driver, Observation, Shared, now, read, write
 
 
-def execute(path):
+def execute(path: Path) -> None:
     enable_loopback()
     import os
 
     from .records import ROOT
 
     os.chdir(ROOT)
-    assignment = read(path)
+    assignment = cast(Assignment, read(path))
     from .selection import exact
 
     checks = assignment["checks"]
@@ -23,15 +24,15 @@ def execute(path):
         raise ValueError("Assignment is not a single current catalog entry.")
     if checks[0]["mode"] == "live" or checks[0]["scope"] == "control":
         raise ValueError("No live or blind dispatch through the worker.")
-    shared = {}
+    shared: Shared = {}
     try:
         check = checks[0]
         started = now()
         try:
-            driver = import_module(f"acceptance.{check['area']}.driver")
+            driver = cast(Driver, import_module(f"acceptance.{check['area']}.driver"))
             if check["area"] == "local":
 
-                def checkpoint(partial):
+                def checkpoint(partial: Observation) -> None:
                     write(
                         path.parent / (check["id"] + ".json"),
                         dict(

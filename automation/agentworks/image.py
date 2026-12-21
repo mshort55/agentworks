@@ -6,8 +6,11 @@ import re
 import subprocess
 import tempfile
 import time
+from argparse import Namespace
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from .hosted import Blocked, require
 from .openshell import unique
@@ -16,13 +19,29 @@ REPOSITORY = r"[a-z0-9][a-z0-9.-]*\.[a-z]+(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+
 BASE_DIGEST = "sha256:ea11210fde94c6212a82f3e4305df718afaa8138e1276cf525ca9320322efbbf"
 
 
-def base(env):
+class ImageConfig(TypedDict):
+    inputs: dict[str, str]
+    image: str
+
+
+class State(TypedDict):
+    registry: NotRequired[str]
+    config: NotRequired[ImageConfig | None]
+    owner_id: int
+
+
+class Plan(TypedDict):
+    observed: dict[str, int]
+    steps: dict[str, str]
+
+
+def base(env: Mapping[str, str]) -> str:
     path = env.get("AGENTWORKS_WORKER_BASE", "")
     require(re.fullmatch(REPOSITORY, path), "build")
     return path + "@" + BASE_DIGEST
 
 
-def context():
+def context() -> dict[str, bytes]:
     root = Path(__file__).parents[1] / "worker"
     files = ("Dockerfile", "jira.lock")
     require(
@@ -31,18 +50,18 @@ def context():
     return {name: (root / name).read_bytes() for name in files}
 
 
-def inputs(files, env=os.environ):
+def inputs(files: Mapping[str, bytes], env: Mapping[str, str] = os.environ) -> dict[str, str]:
     return {
         name: sha256(data).hexdigest()
         for name, data in dict(files, base=base(env).encode()).items()
     }
 
 
-def tag(build):
+def tag(build: Mapping[str, str]) -> str:
     return sha256(json.dumps(build, sort_keys=True).encode()).hexdigest()
 
 
-def access(destination, gateway, owner):
+def access(destination: str, gateway: str, owner: int) -> dict[str, str]:
     """Trust only an independently pinned, short-lived private ACL observation."""
     try:
         path = Path(os.environ["AGENTWORKS_REGISTRY_EVIDENCE"])
@@ -79,7 +98,9 @@ def access(destination, gateway, owner):
         raise Blocked("registry") from None
 
 
-def docker(*args, cwd=None, timeout=60):
+def docker(
+    *args: str | Path, cwd: str | None = None, timeout: float = 60
+) -> subprocess.CompletedProcess[str]:
     # Keep provider values, OIDC and GitHub tokens out of the Docker process.
     env = {
         k: os.environ[k]
@@ -97,7 +118,7 @@ def docker(*args, cwd=None, timeout=60):
     )
 
 
-def manifest(ref, *, optional=False):
+def manifest(ref: str, *, optional: bool = False) -> str | None:
     try:
         p = docker("imagetools", "inspect", ref)
         if (
@@ -115,7 +136,14 @@ def manifest(ref, *, optional=False):
         raise Blocked("registry") from None
 
 
-def inspect(destination, build, gateway, owner, config=None, expected=None):
+def inspect(
+    destination: str,
+    build: dict[str, str],
+    gateway: str,
+    owner: int,
+    config: ImageConfig | None = None,
+    expected: str | None = None,
+) -> str | None:
     approved = access(destination, gateway, owner)
     key = tag(build)
     if config and config["inputs"] == build:
@@ -129,9 +157,15 @@ def inspect(destination, build, gateway, owner, config=None, expected=None):
     return image
 
 
-def plan(args, result, state, config, gateway):
+def plan(
+    args: Namespace,
+    result: Plan,
+    state: State,
+    config: ImageConfig | None,
+    gateway: Mapping[str, str],
+) -> tuple[str | None, dict[str, str]]:
     known = state.get("registry") or (config and config["image"].split("@")[0])
-    destination = args.registry or known
+    destination = args.registry or known or ""
     require(
         destination
         and re.fullmatch(REPOSITORY, destination)
@@ -149,7 +183,9 @@ def plan(args, result, state, config, gateway):
     return current, build
 
 
-def ensure(state, gateway, build):
+def ensure(state: State, gateway: str, build: dict[str, str]) -> str | None:
+    if "registry" not in state:
+        raise Blocked("registry")
     destination = state["registry"]
     image = inspect(destination, build, gateway, state["owner_id"], state.get("config"))
     if not image:

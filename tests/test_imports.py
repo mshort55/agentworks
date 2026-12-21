@@ -1,24 +1,30 @@
 """A controlled import fixture. No upstream checkout or service access required."""
 
 import hashlib
+import io
 import re
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from tools import typecheck
 from tools.imports import CALLS, IMPORTED_PATHS, SETUP_REFERENCES, SKILLS, WORKER
 from tools.imports.generate import NOTICE, ROOT, generate, validate
 
 
 class Imports(unittest.TestCase):
-    def test_lint_scope(self):
+    def test_lint_scope(self) -> None:
+        typecheck.check_scope()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
             owned = {
                 "automation/agentworks/cli.py",
+                "new_package/module.py",
+                "new_package/gui.pyw",
                 "bin/agentworks",
                 "bin/verify-agentworks",
                 "skills/agentworks-setup/interview.py",
@@ -42,7 +48,30 @@ class Imports(unittest.TestCase):
             self.assertEqual({str(Path(f).relative_to(root)) for f in files.splitlines()}, owned)
             subprocess.run(["ruff", "format", "--check", ".", *imported], cwd=root, check=True)
 
-    def test_distribution(self):
+            # Both tools must see new files and launchers, even without a .py suffix.
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertTrue(typecheck.check(root, strict=True), output.getvalue())
+                for name in owned:
+                    (root / name).write_text(
+                        "def value():\n    count: int = 'wrong'\n    return count\n"
+                        "\ndef identity(item) -> object:\n    return item\n"
+                    )
+                self.assertFalse(typecheck.check(root, strict=True))
+            for name in owned:
+                self.assertIn(f"{name}:2:", output.getvalue())
+                self.assertIn(f"{name}:1: ANN201", output.getvalue())
+                self.assertIn(f"{name}:5: Type annotation is missing", output.getvalue())
+
+            with redirect_stdout(io.StringIO()):
+                self.assertTrue(typecheck.compare("pyright", {"old.py": ["error"]}, {"old.py": 1}))
+                self.assertFalse(
+                    typecheck.compare("pyright", {"old.py": ["error", "new"]}, {"old.py": 1})
+                )
+                self.assertFalse(typecheck.compare("pyright", {"new.py": ["error"]}, {"old.py": 1}))
+                self.assertFalse(typecheck.compare("returns", {}, {"old.py": 1}))
+
+    def test_distribution(self) -> None:
         from tools.staging import copy_skill, verify_imports
 
         with tempfile.TemporaryDirectory() as directory:
@@ -59,7 +88,7 @@ class Imports(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "distribution"):
                 verify_imports(skills)
 
-    def test_regeneration(self):
+    def test_regeneration(self) -> None:
         # Use the installed public layout as a fixture, with a synthetic PR notice.
         roots = [ROOT / "skills" / name for name in SKILLS] + [ROOT / "tools/imports/templates"]
         files = {
@@ -85,8 +114,8 @@ class Imports(unittest.TestCase):
             b'---\nname: tdd\n---\nCall the Skill tool with "codebase-design".'
         )
         with patch("tools.imports.generate.read_upstream", return_value=fixture):
-            first = generate(None)
-            self.assertEqual(first, generate(None))
+            first = generate(ROOT)
+            self.assertEqual(first, generate(ROOT))
             for caller in SETUP_REFERENCES:
                 path = f"skills/{caller}/SKILL.md"
                 self.assertIn(b"`$agentworks:agentworks-setup`", first[path])
@@ -99,14 +128,14 @@ class Imports(unittest.TestCase):
                 qualified = set(re.findall(r"\$agentworks:([a-z-]+)", text))
                 self.assertTrue(set(targets) <= qualified, caller)
             self.assertEqual(
-                generate(None, pristine=True)["skills/pr/LICENSE"], b"Example license\n"
+                generate(ROOT, pristine=True)["skills/pr/LICENSE"], b"Example license\n"
             )
             self.assertEqual(
                 first["skills/pr/LICENSE"], b"Example license\n\n" + NOTICE.read_bytes()
             )
             del fixture["skills/codebase-design/SKILL.md"]
             with self.assertRaisesRegex(ValueError, "codebase-design"):
-                generate(None)
+                generate(ROOT)
         with (
             patch("tools.imports.generate.WORKER", ("tdd",)),
             self.assertRaisesRegex(ValueError, "dependency"),

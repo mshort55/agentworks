@@ -1,22 +1,42 @@
 """Coordinate the latest tested head under the shared PR writer claim."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Store
 import json
 import re
 import subprocess
 import time
+from typing import TYPE_CHECKING
 
 from . import delivery, followup, gateway, jobs, ownership, release, results, review, watchers
-from .observe import PROMOTE, seconds
-from .observe import Source as Evidence
+
+if TYPE_CHECKING:
+    from observe import PROMOTE, seconds
+    from observe import Source as Evidence
+else:
+    from .observe import PROMOTE, seconds
+    from .observe import Source as Evidence
 
 
 class Source(Evidence):
-    def __init__(self, command, record, workspace=None):
+    def __init__(
+        self, command: list[str], record: JsonObject, workspace: Workspace | None = None
+    ) -> None:
         super().__init__(command, record)
         self.record = record
         self.workspace = workspace
 
-    def write(self, operation, head, endpoint, body):
+    def write(self, operation: str, head: str, endpoint: str, body: object) -> None:
         from hashlib import sha256
 
         from . import roles
@@ -44,12 +64,12 @@ class Source(Evidence):
         finally:
             gateway.remove(workspace, sandbox)
 
-    def notice(self, head, message):
+    def notice(self, head: str, message: str) -> str:
         from .notifications import DISCLOSURE
 
         body = f"{DISCLOSURE}\n\n{message}\n\nCommit {head}"
 
-        def existing():
+        def existing() -> str | None:
             return next(
                 (
                     row["html_url"]
@@ -71,7 +91,7 @@ class Source(Evidence):
         return url
 
 
-def block(record, reason, discussion=None):
+def block(record: JsonObject, reason: str, discussion: str | None = None) -> None:
     draft = record["draft"]
     record.update(
         status="waiting",
@@ -85,12 +105,12 @@ def block(record, reason, discussion=None):
     )
 
 
-def concern(source, record, reason):
+def concern(source: Source, record: JsonObject, reason: str) -> None:
     discussion = source.notice(record["checks"]["head"], reason)
     block(record, reason, discussion)
 
 
-def rabbit(source, record):
+def rabbit(source: Source, record: JsonObject) -> bool | None:
     state = record["checks"]
     head, signal = state["head"], state["signal"]
     now = time.time()
@@ -156,7 +176,9 @@ def rabbit(source, record):
     concern(source, record, "CodeRabbit completion unverified. Please inspect the latest review.")
 
 
-def disconnected(source, record, check, save):
+def disconnected(
+    source: Source, record: JsonObject, check: JsonObject, save: Callable[[], None]
+) -> bool:
     url = check["url"] or ""
     path = "https://github.com/" + source.draft["destination"] + "/actions/runs/"
     job = re.fullmatch(re.escape(path) + r"[0-9]+/job/([0-9]+)", url)
@@ -191,7 +213,7 @@ def disconnected(source, record, check, save):
     return True
 
 
-def observe(source, record, save):
+def observe(source: Source, record: JsonObject, save: Callable[[], None]) -> str | None:
     state = record["checks"]
     head = state["head"]
     pr, manual, checks, signal = source.inspect(head)
@@ -259,7 +281,13 @@ def observe(source, record, save):
             return "handoff"
 
 
-def recheck(workspace, source, record, files, save):
+def recheck(
+    workspace: Workspace,
+    source: Source,
+    record: JsonObject,
+    files: dict[str, str],
+    save: Callable[[], None],
+) -> bool:
     state = record["checks"]
     head = state["recheck"] or source.api(source.root + "/pulls/" + source.number)["head"]["sha"]
     if not re.fullmatch("[0-9a-f]{40}", head):
@@ -322,7 +350,13 @@ Do not edit, push or post. Wait if unresolved. Return key, start and tested
     return True
 
 
-def proceed(workspace, source, record, files, save):
+def proceed(
+    workspace: Workspace,
+    source: Source,
+    record: JsonObject,
+    files: dict[str, str],
+    save: Callable[[], None],
+) -> None:
     state = record["checks"]
     if "sandbox" in state and not review.stopped(workspace, state["sandbox"]):
         state.pop("sandbox")
@@ -363,9 +397,11 @@ def proceed(workspace, source, record, files, save):
         followup.handoff(workspace, record, files, save)
 
 
-def advance(repo, path, config, files, *, retry=False):
+def advance(
+    repo: Store, path: str, config: JsonObject, files: dict[str, str], *, retry: bool = False
+) -> None:
     data, sha = repo.read(path)
-    record = json.loads(data)
+    record = load_record(data)
     if retry and record["stage"] == "checks" and record["status"] in ("failed", "waiting"):
         record.pop("error", None)
         record.pop("blocker", None)
@@ -379,7 +415,7 @@ def advance(repo, path, config, files, *, retry=False):
         if active or repo.read(path)[0] != data:
             return
 
-        def save():
+        def save() -> None:
             nonlocal sha
             payload = json.dumps(record).encode()
             repo.put(path, payload, sha)

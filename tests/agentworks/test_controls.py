@@ -1,17 +1,20 @@
 """Installed agentworks requests with simulated private and product services."""
 
 import json
+from collections.abc import Mapping, Sequence
+from concurrent.futures import Future
+from pathlib import Path
+from typing import cast
 
 import pagination as bug
 import test_checks
-import test_factory
 import test_parallel
-from test_delivery import DeliveryFixture
+from test_delivery import DeliveryFixture, Run
 from test_factory import FactoryFixture
 
 
 class SetupAlerts(FactoryFixture):
-    def test_receipt_requires_opt_in_and_reuses_closed_test_issue(self):
+    def test_receipt_requires_opt_in_and_reuses_closed_test_issue(self) -> None:
         path = self.home / "issues.json"
         self.assertIn("settings/notifications", self.cli(*self.setup))
         self.assertFalse(path.exists())
@@ -28,7 +31,7 @@ class SetupAlerts(FactoryFixture):
             )
         self.assertFalse((self.checkout / "runs").exists())
 
-    def test_restore_only_failed_alert_and_reconcile_lost_mention(self):
+    def test_restore_only_failed_alert_and_reconcile_lost_mention(self) -> None:
         self.plan.write_text("Incomplete")
         denied = self.home / "deny-comment"
         denied.touch()
@@ -49,9 +52,7 @@ class SetupAlerts(FactoryFixture):
 
 
 class Recovery(DeliveryFixture):
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def test_retry_denied_push_preserves_checkout_and_does_not_rerun_implementation(self):
+    def test_retry_denied_push_preserves_checkout_and_does_not_rerun_implementation(self) -> None:
         run = self.submit("denied")
         (self.home / "mode").write_text("")
         self.assertEqual(run["link"], self.cli("retry", run["link"]).strip())
@@ -61,7 +62,7 @@ class Recovery(DeliveryFixture):
         self.assertEqual(1, len(self.events("implement")))
         self.assertEqual(1, len(self.events("push")))
 
-    def test_retry_lost_checkout_reports_the_loss(self):
+    def test_retry_lost_checkout_reports_the_loss(self) -> None:
         import shutil
 
         run = self.submit("denied")
@@ -72,7 +73,7 @@ class Recovery(DeliveryFixture):
         self.assertEqual(run["issue"], final["issue"])
         self.assertFalse(self.events("push"))
 
-    def test_missing_checkout_uses_exact_tested_remote_without_another_push(self):
+    def test_missing_checkout_uses_exact_tested_remote_without_another_push(self) -> None:
         import shutil
         import subprocess
 
@@ -91,11 +92,8 @@ class Recovery(DeliveryFixture):
         self.assertFalse(self.events("push"))
 
 
-class Decisions(DeliveryFixture):
-    start = test_parallel.Parallel.start
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def test_recheck_only_one_decision_with_remote_evidence(self):
+class Decisions(test_parallel.ParallelFixture):
+    def test_recheck_only_one_decision_with_remote_evidence(self) -> None:
         marker = self.home / "decision"
         marker.touch()
         run = self.start(test_parallel.ticket("decision"), test_parallel.ticket("other"))
@@ -113,12 +111,8 @@ class Decisions(DeliveryFixture):
         )
 
 
-class LaterReview(DeliveryFixture):
-    invoke_skill = test_factory.Factory.invoke_skill
-    begin = test_checks.Checks.begin
-    tick = test_checks.Checks.tick
-
-    def test_review_only_factory_pr_from_handoff_then_explicit_full_scope(self):
+class LaterReview(test_checks.CheckFixture):
+    def test_review_only_factory_pr_from_handoff_then_explicit_full_scope(self) -> None:
         import subprocess
 
         self.begin(ci="SUCCESS", rabbit="Review skipped")
@@ -157,28 +151,15 @@ class LaterReview(DeliveryFixture):
         self.tick(60, rabbit="Review completed")
         self.assertEqual(run["link"], self.invoke_skill("review-pr", bug.DRAFT, "--full").strip())
         for e in self.events("review-diff")[-2:]:
-            self.assertIn("later", e["files"])
-            self.assertIn("pages.py", e["files"])
+            self.assertIsInstance(e["files"], list)
+            files = cast(list[str], e["files"])
+            self.assertIn("later", files)
+            self.assertIn("pages.py", files)
         self.assertEqual(3, len(self.events("Spec")))
 
 
-class Revisions(DeliveryFixture):
-    start = test_parallel.Parallel.start
-    invoke_skill = test_factory.Factory.invoke_skill
-
-    def wait_for_pause(self, worker, marker):
-        import time
-
-        deadline = time.monotonic() + 360
-        while not marker.exists():
-            if worker.done():
-                worker.result()
-                self.fail(f"Worker finished before reaching {marker.name}")
-            if time.monotonic() >= deadline:
-                self.fail(f"Timed out waiting for {marker.name}")
-            time.sleep(0.05)
-
-    def replace(self, run, items):
+class RevisionFixture(test_parallel.ParallelFixture):
+    def replace(self, run: Run, items: Sequence[Mapping[str, object]]) -> Run:
         (self.home / "tickets.json").write_text(json.dumps(items))
         args = [
             "revise",
@@ -196,7 +177,21 @@ class Revisions(DeliveryFixture):
         self.assertEqual(run["link"], self.invoke_skill(*args).strip())
         return json.loads(self.cli("status", run["link"]))
 
-    def test_competing_replacements_report_loser_and_ignore_replay(self):
+
+class Revisions(RevisionFixture):
+    def wait_for_pause[T](self, worker: Future[T], marker: Path) -> None:
+        import time
+
+        deadline = time.monotonic() + 360
+        while not marker.exists():
+            if worker.done():
+                worker.result()
+                self.fail(f"Worker finished before reaching {marker.name}")
+            if time.monotonic() >= deadline:
+                self.fail(f"Timed out waiting for {marker.name}")
+            time.sleep(0.05)
+
+    def test_competing_replacements_report_loser_and_ignore_replay(self) -> None:
         import hashlib
         import shutil
         import subprocess
@@ -211,7 +206,7 @@ class Revisions(DeliveryFixture):
         for title in ("Option A", "Option B"):
             self.replace(run, [test_parallel.ticket("library", title=title)])
         (self.home / "offline").unlink()
-        commits = []
+        commits: list[str] = []
         for path in self.checkout.glob("requests/*.json"):
             request = json.loads(path.read_bytes())
             if request["operation"] != "revise":
@@ -222,7 +217,7 @@ class Revisions(DeliveryFixture):
             (self.home / sha).write_text("requests/" + path.name)
             shutil.copytree(self.checkout, self.home / "snapshots" / sha)
 
-        def dispatch(sha):
+        def dispatch(sha: str) -> None:
             subprocess.run(
                 ["python3", "-m", "agentworks.actions"],
                 cwd=self.checkout,
@@ -245,7 +240,7 @@ class Revisions(DeliveryFixture):
         self.assertEqual(1, len(self.events("jira")))
         self.assertFalse(self.events("draft"))
 
-    def test_upstream_change_stops_active_client_and_holds_its_consumers(self):
+    def test_upstream_change_stops_active_client_and_holds_its_consumers(self) -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         items = [
@@ -286,7 +281,7 @@ class Revisions(DeliveryFixture):
         self.assertEqual(1, [e["item"] for e in self.events("draft")].count("client"))
         self.assertEqual(replacement["revision"], latest["client"]["revision"])
 
-    def test_replacement_validated_and_existing_draft_retested_across_dependencies(self):
+    def test_replacement_validated_and_existing_draft_retested_across_dependencies(self) -> None:
         items = [
             test_parallel.ticket("library"),
             test_parallel.ticket("client", depends_on=["merge:library"]),
@@ -312,7 +307,7 @@ class Revisions(DeliveryFixture):
         self.assertEqual(3, len(self.events("Spec")))
         self.assertEqual(3, len(self.events("jira")))
 
-    def test_removed_pr_is_left_open_until_jira_decision_and_resume(self):
+    def test_removed_pr_is_left_open_until_jira_decision_and_resume(self) -> None:
         items = [test_parallel.ticket("old"), test_parallel.ticket("keep")]
         run = self.start(*items)
         revised = self.replace(run, items[1:])
@@ -326,7 +321,7 @@ class Revisions(DeliveryFixture):
         self.assertEqual(1, len(self.events("closed")))
         self.assertEqual(2, len(self.events("implement")))
 
-    def test_removal_decision_cannot_close_a_pr_after_jira_visibility_changes(self):
+    def test_removal_decision_cannot_close_a_pr_after_jira_visibility_changes(self) -> None:
         items = [test_parallel.ticket("old"), test_parallel.ticket("keep")]
         run = self.start(*items)
         self.replace(run, items[1:])
@@ -336,7 +331,7 @@ class Revisions(DeliveryFixture):
         self.cli("resume", run["link"], "--issue", "old")
         self.assertFalse(self.events("closed"))
 
-    def test_merged_requirement_stays_private_until_separate_approval(self):
+    def test_merged_requirement_stays_private_until_separate_approval(self) -> None:
         items = [test_parallel.ticket("old"), test_parallel.ticket("keep")]
         run = self.start(*items)
         (self.home / "merged").touch()
@@ -348,7 +343,7 @@ class Revisions(DeliveryFixture):
         self.assertEqual(2, len(self.events("jira")))
         self.assertFalse(self.events("closed"))
 
-    def test_approved_merged_followup_reuses_neither_key_nor_pr(self):
+    def test_approved_merged_followup_reuses_neither_key_nor_pr(self) -> None:
         items = [test_parallel.ticket("old"), test_parallel.ticket("keep")]
         run = self.start(*items)
         (self.home / "merged").touch()
@@ -362,7 +357,7 @@ class Revisions(DeliveryFixture):
         self.assertNotEqual(after["old"]["issue"]["key"], after["old-followup"]["issue"]["key"])
         self.assertNotEqual(after["old"]["draft"]["pr"], after["old-followup"]["draft"]["pr"])
 
-    def test_stopped_publisher_cannot_push_after_revision(self):
+    def test_stopped_publisher_cannot_push_after_revision(self) -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         ready = self.home / "before-push"
@@ -387,7 +382,7 @@ class Revisions(DeliveryFixture):
 
 
 class AlertFailures(FactoryFixture):
-    def test_creation_retry_only_repairs_issue_after_two_read_failures(self):
+    def test_creation_retry_only_repairs_issue_after_two_read_failures(self) -> None:
         (self.home / "issue-outage").touch()
         link = self.cli("submit", *self.selection, "--plan", "plan.txt").strip()
         run = json.loads(self.cli("status", link))
@@ -401,7 +396,7 @@ class AlertFailures(FactoryFixture):
         self.assertIn("url", json.loads(self.cli("status", link))["notification"])
         self.assertEqual(3, sum(c[:2] == ["codex", "exec"] for c in self.requests()))
 
-    def test_failed_test_mention_does_not_block_setup(self):
+    def test_failed_test_mention_does_not_block_setup(self) -> None:
         (self.home / "deny-comment").touch()
         output = self.cli(*self.setup, "--test-mention")
         self.assertIn("denied", output)
@@ -409,11 +404,8 @@ class AlertFailures(FactoryFixture):
         self.assertEqual("closed", json.loads((self.home / "issues.json").read_bytes())[0]["state"])
 
 
-class DirectReview(DeliveryFixture):
-    begin = test_checks.Checks.begin
-    tick = test_checks.Checks.tick
-
-    def test_direct_actions_reject_foreign_pr_and_explain_changed_history(self):
+class DirectReview(test_checks.CheckFixture):
+    def test_direct_actions_reject_foreign_pr_and_explain_changed_history(self) -> None:
         import subprocess
 
         self.begin(ci="SUCCESS", rabbit="Review skipped")
@@ -464,7 +456,7 @@ class DirectReview(DeliveryFixture):
         self.assertEqual(2, len(self.events("Spec")))
         self.assertIn("no longer an ancestor", json.loads(path.read_bytes())["comments"][-1])
 
-    def test_closure_retry_and_failed_handoff_alert_preserve_jira_handoff(self):
+    def test_closure_retry_and_failed_handoff_alert_preserve_jira_handoff(self) -> None:
         self.begin(ci="SUCCESS")
         (self.home / "deny-comment").touch()
         (self.home / "deny-close").touch()
@@ -486,14 +478,8 @@ class DirectReview(DeliveryFixture):
         self.assertEqual(1, len(issue["comments"]))
 
 
-class RevisionRecovery(DeliveryFixture):
-    start = test_parallel.Parallel.start
-    replace = Revisions.replace
-    invoke_skill = test_factory.Factory.invoke_skill
-    begin = test_checks.Checks.begin
-    tick = test_checks.Checks.tick
-
-    def test_revision_recovers_unverified_jira_key(self):
+class RevisionRecovery(test_checks.CheckFixture, RevisionFixture):
+    def test_revision_recovers_unverified_jira_key(self) -> None:
         item = test_parallel.ticket("app")
         (self.home / "unverified").touch()
         first = self.start(item)
@@ -504,7 +490,7 @@ class RevisionRecovery(DeliveryFixture):
         self.assertEqual(["ENG-10"], [e["key"] for e in self.events("recovered")])
         self.assertEqual(1, len(self.events("create")))
 
-    def test_revision_releases_changed_dependent_after_retained_child(self):
+    def test_revision_releases_changed_dependent_after_retained_child(self) -> None:
         story = test_parallel.ticket("group", "Story")
         first = dict(story, id="one", parent="group", type="Sub-task")
         second = dict(first, id="two", depends_on=["integrate:one"])
@@ -515,7 +501,7 @@ class RevisionRecovery(DeliveryFixture):
         self.assertEqual("checks", group["stage"], group.get("error"))
         self.assertEqual(2, len(self.events("Spec")))
 
-    def test_changed_child_keeps_all_jira_keys_and_prior_integration(self):
+    def test_changed_child_keeps_all_jira_keys_and_prior_integration(self) -> None:
         story = test_parallel.ticket("group", "Story")
         children = [
             dict(story, id=name, parent="group", type="Sub-task") for name in ("alpha", "beta")
@@ -529,7 +515,7 @@ class RevisionRecovery(DeliveryFixture):
             self.assertEqual(before["children"][name]["issue"], after["children"][name]["issue"])
         self.assertNotEqual(before["draft"]["head"], after["draft"]["head"])
 
-    def test_missing_private_issue_does_not_lose_the_handoff_alert(self):
+    def test_missing_private_issue_does_not_lose_the_handoff_alert(self) -> None:
         outage = self.home / "issue-outage"
         outage.touch()
         self.begin(ci="SUCCESS")
@@ -546,7 +532,7 @@ class RevisionRecovery(DeliveryFixture):
         self.assertEqual(1, len(issue["comments"]))
         self.assertEqual(1, len(self.events("jira-handoff")))
 
-    def test_revision_branch_change_requires_distinct_identity_before_writes(self):
+    def test_revision_branch_change_requires_distinct_identity_before_writes(self) -> None:
         item = test_parallel.ticket("app")
         run = self.start(item)
         result = self.replace(run, [dict(item, branch="other")])
@@ -555,7 +541,7 @@ class RevisionRecovery(DeliveryFixture):
         self.assertEqual(1, len(self.events("jira")))
         self.assertEqual(1, len(self.events("draft")))
 
-    def test_interrupted_revision_validation_recovers_on_action_replay(self):
+    def test_interrupted_revision_validation_recovers_on_action_replay(self) -> None:
         import subprocess
 
         item = test_parallel.ticket("app")
@@ -599,7 +585,7 @@ class RevisionRecovery(DeliveryFixture):
 
 
 class SupersededAlert(FactoryFixture):
-    def test_replacement_suppresses_the_delayed_alert_and_stale_answer(self):
+    def test_replacement_suppresses_the_delayed_alert_and_stale_answer(self) -> None:
         self.plan.write_text("Unresolved first plan")
         (self.home / "deny-comment").touch()
         link = self.cli("submit", *self.selection, "--plan", "plan.txt").strip()

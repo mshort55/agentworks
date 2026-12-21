@@ -1,5 +1,12 @@
 """Opt-in native Codex probe for the same controlled implementation and publication."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from acceptance.loopback import Reply, Request
+    from agentworks.contracts import JsonObject
 import json
 import os
 import shlex
@@ -11,7 +18,7 @@ from acceptance.loopback import run
 from skill_inputs import role
 
 
-def execute(args, task):
+def execute(args: list[str], task: JsonObject) -> None:
     # Keep the private service fixture outside the product, within Codex's sandbox.
     shared = Path.home()
     for name in ("mode", "jira.json"):
@@ -19,8 +26,10 @@ def execute(args, task):
     Path("task.json").write_text(json.dumps(task))
     step = Path(__file__).resolve().with_name("bug_worker.py")
 
-    def respond(request):
-        calls = [v for v in request["input"] if v["type"] == "function_call_output"]
+    def respond(request: Request) -> Reply:
+        calls = [
+            v for v in request["input"] if v["type"] == "function_call_output" and "output" in v
+        ]
         if not calls:
             messages = [
                 v["content"][0]["text"]

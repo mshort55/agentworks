@@ -1,5 +1,11 @@
 """Scripted native worker responses in disposable Git clones."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import time
 from pathlib import Path
@@ -8,7 +14,7 @@ import pagination as bug
 from bug_worker import HOME, JIRA, MODE, PRODUCT, check, commit, git, log
 
 
-def review(task):
+def review(task: JsonObject) -> JsonObject:
     stage = task["stage"]
     head = task["permission"]["tested"] if stage == "review-post" else git("rev-parse", "HEAD")
     if stage != "review-post":
@@ -21,7 +27,7 @@ def review(task):
         assert bug.DRAFT in json.loads(JIRA.read_bytes())["links"]
         assert saved["head"] == head
         approved = Path(task["files"]["spec.md"]).read_text()
-        evidence = dict(
+        evidence: JsonObject = dict(
             reviewed=head,
             base=git("rev-parse", "origin/main"),
             standards=["AGENTS.md"],
@@ -83,7 +89,7 @@ def review(task):
             findings = [
                 "AGENTS.md requires regression tests fail on recurrence. Assertion ignores output."
             ]
-        evidence = dict(reviewed=head, findings=findings)
+        evidence: JsonObject = dict(reviewed=head, findings=findings)
         if MODE == "stale-report" and stage == "Spec":
             evidence["reviewed"] = "f" * 40
     elif stage == "assess":
@@ -161,7 +167,7 @@ def review(task):
                     attempts=[dict(prediction="Original fails", result="Still passed")],
                 )
             ]
-        evidence = dict(
+        evidence: JsonObject = dict(
             key=bug.ISSUE,
             reviewed=task["review"]["reviewed"],
             start=head,
@@ -187,7 +193,7 @@ def review(task):
                 raise SystemExit(1)
         saved = json.loads(draft.read_bytes())
         number = 1 + saved["comments"].index(body)
-        evidence = dict(
+        evidence: JsonObject = dict(
             comment=bug.DRAFT + f"#issuecomment-{number}",
             body=body,
             head=saved["head"],

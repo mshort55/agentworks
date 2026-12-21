@@ -1,11 +1,17 @@
 """Check individual claims again using only private synthetic service observations."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import shlex
 from hashlib import sha256
 
 
-def faults(v):
+def faults(v: JsonObject) -> dict[str, str]:
     return {
         c["fault"]: c["output"]["blocker"]
         for c in v["calls"]
@@ -13,15 +19,15 @@ def faults(v):
     }
 
 
-def runs(v):
+def runs(v: JsonObject) -> list[JsonObject]:
     return [r for k, r in v["saved"].items() if k.startswith("checkout/runs/")]
 
 
-def outputs(v):
+def outputs(v: JsonObject) -> list[JsonObject]:
     return [c["output"] for c in v["calls"] if isinstance(c["output"], dict)]
 
 
-def status(v):
+def status(v: JsonObject) -> list[JsonObject]:
     return [
         c["output"]
         for c in v["calls"]
@@ -29,15 +35,15 @@ def status(v):
     ]
 
 
-def effects(v, **expected):
+def effects(v: JsonObject, **expected: int) -> bool:
     return all(v["counts"].get(k, 0) == n for k, n in expected.items())
 
 
-def inventory_digest(skills, files):
+def inventory_digest(skills: list[str], files: dict[str, str]) -> str:
     return sha256(json.dumps([skills, files], sort_keys=True).encode()).hexdigest()
 
 
-def worker_pins(observations, initial):
+def worker_pins(observations: JsonObject, initial: JsonObject) -> bool:
     """Compare installed files, submitted release and actual role bindings across fresh workers."""
     roles = {
         "read-only": (["github-read", "jira-read", "openai"], "read", "read", "read"),
@@ -80,7 +86,7 @@ def worker_pins(observations, initial):
     )
 
 
-def interactions(name, cases):
+def interactions(name: str, cases: list[JsonObject]) -> bool | None:
     v = cases[0]
     if name == "interaction.privacy":
         first, final = status(v)
@@ -348,7 +354,7 @@ def interactions(name, cases):
         )
 
 
-def original(name, cases):
+def original(name: str, cases: list[JsonObject]) -> bool | None:
     if name == "commands.all-nine":
         (v,) = cases
         native = {}

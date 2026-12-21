@@ -5,13 +5,15 @@ import subprocess
 
 import pagination as bug
 import test_delivery
-import test_factory
 
 
-class Checks(test_delivery.DeliveryFixture):
-    invoke_skill = test_factory.Factory.invoke_skill
+class CheckFixture(test_delivery.DeliveryFixture):
+    def notice(self) -> str:
+        body = self.events("notice")[0]["body"]
+        assert isinstance(body, str)
+        return body
 
-    def begin(self, **settings):
+    def begin(self, **settings: object) -> test_delivery.Run:
         (self.home / "sitecustomize.py").write_text(
             "import time, os\ntime.time = lambda: float(os.environ['CLOCK'])\n"
         )
@@ -22,21 +24,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.run_state = self.submit()
         return self.run_state
 
-    def test_draft_waits_and_only_eligible_prs_can_be_checked(self):
-        run = self.begin()
-        self.assertEqual("active", self.schedule.read_text())
-        self.assertEqual("pending", run["checks"]["ci"])
-        count = len([c for c in self.requests() if c[0] == "codex"])
-        for call in (self.cli, self.invoke_skill):
-            self.assertIn("watched", call("check-pr", bug.DRAFT + "2", success=False))
-            self.assertEqual(run["link"], call("check-pr", bug.DRAFT).strip())
-        self.assertTrue(json.loads((self.home / "draft.json").read_bytes())["draft"])
-        self.assertEqual(count, len([c for c in self.requests() if c[0] == "codex"]))
-        self.assertEqual(
-            1, len([c for c in self.requests() if c[0] == "gh" and c[2].endswith("/enable")])
-        )
-
-    def tick(self, elapsed=0, **signals):
+    def tick(self, elapsed: int = 0, **signals: object) -> test_delivery.Run:
         self.env["CLOCK"] = str(getattr(self, "epoch", 1800000000) + elapsed)
         signals.setdefault("promoted", "SUCCESS")
         self.settings.write_text(json.dumps(signals))
@@ -59,7 +47,23 @@ class Checks(test_delivery.DeliveryFixture):
         )
         return json.loads(self.cli("status", self.run_state["link"]))
 
-    def test_safe_promotion_observes_newly_required_ci_and_draft_skip(self):
+
+class Checks(CheckFixture):
+    def test_draft_waits_and_only_eligible_prs_can_be_checked(self) -> None:
+        run = self.begin()
+        self.assertEqual("active", self.schedule.read_text())
+        self.assertEqual("pending", run["checks"]["ci"])
+        count = len([c for c in self.requests() if c[0] == "codex"])
+        for call in (self.cli, self.invoke_skill):
+            self.assertIn("watched", call("check-pr", bug.DRAFT + "2", success=False))
+            self.assertEqual(run["link"], call("check-pr", bug.DRAFT).strip())
+        self.assertTrue(json.loads((self.home / "draft.json").read_bytes())["draft"])
+        self.assertEqual(count, len([c for c in self.requests() if c[0] == "codex"]))
+        self.assertEqual(
+            1, len([c for c in self.requests() if c[0] == "gh" and c[2].endswith("/enable")])
+        )
+
+    def test_safe_promotion_observes_newly_required_ci_and_draft_skip(self) -> None:
         run = self.begin(ci="SUCCESS", rabbit="Review skipped")
         self.assertEqual(1, len(self.events("promote")))
         self.assertEqual("pending", run["checks"]["ci"])
@@ -67,19 +71,19 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertFalse(json.loads((self.home / "draft.json").read_bytes())["draft"])
         self.assertNotIn("handoff", run)
 
-    def test_auto_merge_keeps_draft_and_ends_watch(self):
+    def test_auto_merge_keeps_draft_and_ends_watch(self) -> None:
         run = self.begin(ci="SUCCESS", auto=True)
         self.assertFalse(self.events("promote"))
         self.assertIn("manual", run["blocker"]["reason"])
         self.assertEqual("disabled_manually", self.schedule.read_text())
 
-    def test_missing_review_requests_once_then_blocks(self):
+    def test_missing_review_requests_once_then_blocks(self) -> None:
         self.begin(ci="SUCCESS", rabbit="Review skipped")
         self.tick(1799)
         self.assertFalse(self.events("notice"))
         self.tick(1800)
         self.assertEqual(1, len(self.events("notice")))
-        self.assertIn("@coderabbitai review", self.events("notice")[0]["body"])
+        self.assertIn("@coderabbitai review", self.notice())
         self.invoke_skill("check-pr", bug.DRAFT)
         self.tick(3599)
         run = self.tick(3600)
@@ -87,7 +91,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertIn("start", run["blocker"]["reason"])
         self.assertEqual(0, run["checks"]["batches"])
 
-    def test_rate_limit_retry_uses_report_time_and_spent_retry_survives_restart(self):
+    def test_rate_limit_retry_uses_report_time_and_spent_retry_survives_restart(self) -> None:
         self.begin(ci="SUCCESS")
         report = dict(rabbit="Rate limit exceeded", at=1800000010)
         self.tick(100, **report)
@@ -99,7 +103,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual("waiting", run["status"])
         self.assertIn("rate", run["blocker"]["reason"])
 
-    def test_delay_notice_measured_from_start_not_promotion(self):
+    def test_delay_notice_measured_from_start_not_promotion(self) -> None:
         self.begin(ci="SUCCESS")
         report = dict(rabbit="Review in progress", at=1800001200)
         self.tick(1200, **report)
@@ -108,10 +112,10 @@ class Checks(test_delivery.DeliveryFixture):
         self.tick(4800, **report)
         run = self.tick(5000, **report)
         self.assertEqual(1, len(self.events("notice")))
-        self.assertIn(run["review"]["tested"], self.events("notice")[0]["body"])
+        self.assertIn(run["review"]["tested"], self.notice())
         self.assertEqual("queued", run["status"])
 
-    def test_disconnected_runner_is_retried_only_three_times_on_the_same_commit(self):
+    def test_disconnected_runner_is_retried_only_three_times_on_the_same_commit(self) -> None:
         run = self.begin(runner=1)
         for attempt in (2, 3, 4):
             run = self.tick(30 * attempt, runner=attempt)
@@ -120,14 +124,14 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("notice")))
         self.assertEqual(1, len(self.events("push")))
 
-    def test_new_thread_after_checks_blocks_the_separate_jira_handoff(self):
+    def test_new_thread_after_checks_blocks_the_separate_jira_handoff(self) -> None:
         self.begin(ci="SUCCESS")
         (self.home / "late-finding").touch()
         run = self.tick(90, rabbit="Review completed")
         self.assertNotIn("handoff", run)
         self.assertFalse(self.events("jira-handoff"))
 
-    def test_complete_current_pass_recovers_one_jira_handoff_and_stops(self):
+    def test_complete_current_pass_recovers_one_jira_handoff_and_stops(self) -> None:
         self.begin(ci="SUCCESS", rabbit="Review skipped")
         self.assertNotIn("handoff", self.tick(30, rabbit="Review skipped"))
         (self.home / "lose-handoff").touch()
@@ -138,6 +142,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("jira-handoff")))
         self.assertEqual(2, len(self.events("handoff")))
         body = self.events("jira-handoff")[0]["body"]
+        assert isinstance(body, str)
         self.assertIn("ready for final review", body)
         self.assertIn(run["handoff"]["tested"], body)
         self.assertIn(bug.DRAFT, body)
@@ -146,7 +151,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("review")))
         self.assertEqual(1, len(self.events("jira-handoff")))
 
-    def test_fix_batches_are_grouped_recovered_once_and_limit_checked_after_third(self):
+    def test_fix_batches_are_grouped_recovered_once_and_limit_checked_after_third(self) -> None:
         self.begin(ci="SUCCESS")
         (self.home / "lose-fix").touch()
         for batch in range(1, 4):
@@ -162,7 +167,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(6, len(self.events("reply")))
         self.assertEqual([], self.events("jira-handoff"))
 
-    def test_revision_keeps_the_same_pr_fix_budget(self):
+    def test_revision_keeps_the_same_pr_fix_budget(self) -> None:
         run = self.begin(ci="SUCCESS")
         for batch in range(1, 4):
             self.tick(batch * 100, rabbit="Review completed", findings=[batch])
@@ -189,7 +194,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(3, current["checks"]["batches"])
         self.assertIn("discussion_r4", current["blocker"]["reason"])
 
-    def test_defer_only_costs_no_batch_and_handoff_requires_reply(self):
+    def test_defer_only_costs_no_batch_and_handoff_requires_reply(self) -> None:
         self.begin(ci="SUCCESS")
         run = self.tick(100, rabbit="Review completed", findings=[0])
         self.assertEqual(1, len(self.events("reply")), run.get("error"))
@@ -197,16 +202,16 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("jira-handoff")))
         self.assertEqual(0, len(self.events("fix-push")))
 
-    def test_ci_diagnosis_pauses_before_repeating_a_prediction(self):
+    def test_ci_diagnosis_pauses_before_repeating_a_prediction(self) -> None:
         run = self.begin(ci="FAILURE")
         self.assertEqual(1, len(self.events("fix-push")), run.get("error"))
         run = self.tick(100, ci="FAILURE")
         self.assertEqual("waiting", run["status"])
         self.assertEqual(1, len(self.events("fix-push")))
-        self.assertIn("https://ci.invalid", self.events("notice")[0]["body"])
+        self.assertIn("https://ci.invalid", self.notice())
         self.assertEqual(0, run["checks"]["batches"])
 
-    def test_developer_push_waits_for_resume_and_retests_current_head_once(self):
+    def test_developer_push_waits_for_resume_and_retests_current_head_once(self) -> None:
         self.begin(ci="FAILURE")
         run = self.tick(100, ci="FAILURE")
         self.assertEqual("waiting", run["status"])
@@ -242,7 +247,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("Spec")))
         self.assertEqual(1, len(self.events("promote")))
 
-    def test_monitor_reuses_pinned_workflow_after_upgrade(self):
+    def test_monitor_reuses_pinned_workflow_after_upgrade(self) -> None:
         import time
 
         # Isolated Python restoration ignores PYTHONPATH, including a fixture clock.
@@ -272,7 +277,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual("handoff", final["stage"])
         self.assertEqual(run["release"], final["release"])
 
-    def test_rate_limit_supplied_deadline_and_deduplicated_feedback(self):
+    def test_rate_limit_supplied_deadline_and_deduplicated_feedback(self) -> None:
         self.begin(ci="SUCCESS")
         signal = dict(rabbit="Rate limit exceeded. Retry in 5 minutes", at=1800000050)
         self.tick(349, **signal)
@@ -285,8 +290,8 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual("handoff", final["stage"], final.get("error"))
         self.assertEqual(1, final["checks"]["batches"])
 
-    def test_clean_review_after_third_fix_uses_new_head_and_records_status_warning(self):
-        self.begin(ci="SUCCESS")
+    def test_clean_review_after_third_fix_uses_new_head_and_records_status_warning(self) -> None:
+        run = self.begin(ci="SUCCESS")
         for number in range(1, 4):
             run = self.tick(number * 100, rabbit="Review completed", findings=[number])
             self.assertEqual(number, run["checks"]["batches"], run.get("error"))
@@ -298,7 +303,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual("In Progress", final["handoff"]["status"])
         self.assertEqual(1, len(self.events("jira-handoff")))
 
-    def test_failed_cleanup_never_repeats_handoff_or_loses_the_checkout(self):
+    def test_failed_cleanup_never_repeats_handoff_or_loses_the_checkout(self) -> None:
         self.begin(ci="SUCCESS")
         (self.home / "fail-cleanup").touch()
         with self.assertRaises(subprocess.CalledProcessError):
@@ -310,7 +315,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, len(self.events("jira-handoff")))
         self.assertFalse(list(self.home.glob("aw-*")))
 
-    def test_completed_check_started_before_promotion_is_stale(self):
+    def test_completed_check_started_before_promotion_is_stale(self) -> None:
         old = 1799999900
         self.begin(ci="SUCCESS", check_start=old, rabbit="Review in progress")
         run = self.tick(100, rabbit="Review completed", check_start=old)
@@ -319,7 +324,7 @@ class Checks(test_delivery.DeliveryFixture):
         run = self.tick(300, rabbit="Review completed", check_start=1800000200)
         self.assertEqual("handoff", run["stage"])
 
-    def test_latest_started_review_controls_handoff(self):
+    def test_latest_started_review_controls_handoff(self) -> None:
         self.begin(ci="SUCCESS")
         run = self.tick(210, rabbit="Review completed", check_start=1800000060, second=1800000180)
         self.assertEqual([], self.events("jira-handoff"))
@@ -330,14 +335,14 @@ class Checks(test_delivery.DeliveryFixture):
         run = self.tick(300, rabbit="Review completed", check_start=1800000180)
         self.assertEqual("handoff", run["stage"])
 
-    def test_draft_check_in_promotion_second_cannot_finish_new_review(self):
+    def test_draft_check_in_promotion_second_cannot_finish_new_review(self) -> None:
         self.begin(ci="SUCCESS", check_start=1800000000, rabbit="Review in progress")
         self.tick(90, rabbit="Review completed", check_start=1800000000)
         self.assertEqual([], self.events("jira-handoff"))
         run = self.tick(180, rabbit="Review completed", check_start=1800000095)
         self.assertEqual("handoff", run["stage"])
 
-    def test_replacement_review_gets_its_own_hour(self):
+    def test_replacement_review_gets_its_own_hour(self) -> None:
         self.begin(ci="SUCCESS")
         self.tick(500, rabbit="Review in progress", check_start=1800000400)
         replacement = dict(rabbit="Review in progress", check_start=1800003500)
@@ -346,9 +351,9 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual([], self.events("notice"))
         self.tick(7100, **replacement)
         self.assertEqual(1, len(self.events("notice")))
-        self.assertIn("hour", self.events("notice")[0]["body"])
+        self.assertIn("hour", self.notice())
 
-    def test_missing_signal_preserves_supplied_retry_time(self):
+    def test_missing_signal_preserves_supplied_retry_time(self) -> None:
         self.begin(ci="SUCCESS")
         self.tick(300, rabbit="Rate limit exceeded. Retry in 90 minutes", at=1800000200)
         self.tick(2000)
@@ -356,11 +361,11 @@ class Checks(test_delivery.DeliveryFixture):
         self.tick(5600)
         self.tick(5601)
         self.assertEqual(1, len(self.events("notice")))
-        self.assertIn("Retry after rate limit", self.events("notice")[0]["body"])
+        self.assertIn("Retry after rate limit", self.notice())
         run = self.tick(5700, rabbit="Rate limit exceeded")
         self.assertIn("rate limit repeated", run["blocker"]["reason"])
 
-    def test_unchanged_deferred_thread_keeps_its_reply_after_fix_push(self):
+    def test_unchanged_deferred_thread_keeps_its_reply_after_fix_push(self) -> None:
         self.begin(ci="SUCCESS")
         self.tick(50, rabbit="Review completed", findings=[0, 1])
         run = self.tick(250, rabbit="Review completed", findings=[0])
@@ -369,7 +374,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertEqual(1, run["checks"]["batches"])
         self.assertEqual("handoff", run["stage"])
 
-    def test_handoff_warning_cannot_mask_a_changed_jira_status(self):
+    def test_handoff_warning_cannot_mask_a_changed_jira_status(self) -> None:
         self.begin(ci="SUCCESS")
         (self.home / "no-review").touch()
         (self.home / "closed-status").touch()
@@ -378,7 +383,7 @@ class Checks(test_delivery.DeliveryFixture):
         self.assertNotIn("handoff", run)
         self.assertIn("Unverified Jira handoff", run["error"])
 
-    def test_manual_merge_permission_cannot_move_between_installations(self):
+    def test_manual_merge_permission_cannot_move_between_installations(self) -> None:
         (self.home / "fault").write_text("different-installation")
         error = self.cli(
             "submit",

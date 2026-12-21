@@ -1,5 +1,11 @@
 """Worker pins and Codex registration shared by setup and delivery."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import base64
 import json
 import re
@@ -23,7 +29,7 @@ BINDING = dict(
 )
 
 
-def validate_jira(config):
+def validate_jira(config: JsonObject) -> None:
     require(
         re.fullmatch(r"https://[a-zA-Z0-9.-]+", config.get("jira_site", ""))
         and re.fullmatch(r"[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+", config.get("jira_email", "")),
@@ -31,7 +37,7 @@ def validate_jira(config):
     )
 
 
-def identity(config, name, role="read-only"):
+def identity(config: JsonObject, name: str, role: str = "read-only") -> JsonObject:
     from .sandbox import attachments
 
     bindings = dict(openai="codex")
@@ -60,7 +66,7 @@ def identity(config, name, role="read-only"):
     )
 
 
-def inventory(data):
+def inventory(data: dict[str, str]) -> JsonObject:
     return dict(
         skills=sorted(release.WORKER),
         matt=release.MATT,
@@ -95,8 +101,16 @@ print(json.dumps(dict(tools=tools, codex=version("codex", "--version"),
 """
 
 
-def verify(run, env, config, data, permission=None, *, delivery=False):
-    def read(reason, *args):
+def verify(
+    run: list[str],
+    env: dict[str, str] | None,
+    config: JsonObject,
+    data: dict[str, str],
+    permission: JsonObject | None = None,
+    *,
+    delivery: bool = False,
+) -> None:
+    def read(reason: str, *args: str) -> JsonObject:
         try:
             p = subprocess.run(
                 run + list(args),
@@ -153,14 +167,14 @@ def verify(run, env, config, data, permission=None, *, delivery=False):
         )
 
 
-def payload():
+def payload() -> dict[str, str]:
     raw = Path("worker.json").read_bytes()
     if sha256(raw).hexdigest() != release.WORKER_SHA256:
         raise ValueError("Restore the original Worker file manifest")
     return json.loads(raw)
 
 
-def isolation(config):
+def isolation(config: JsonObject) -> None:
     # No independent OpenShell-only equivalence proof is available.
     require(config["sandbox"] == "both", "isolation")
 
@@ -168,7 +182,9 @@ def isolation(config):
 READ = ["get_projects", "get_issue", "search_issues"]
 
 
-def server(config, permission, delivery):
+def server(
+    config: JsonObject, permission: JsonObject | None, delivery: bool
+) -> tuple[bool, list[str], JsonObject]:
     validate_jira(config)
     enabled = permission is None or permission["kind"] == "jira"
     if not enabled:
@@ -195,7 +211,9 @@ def server(config, permission, delivery):
     return enabled, tools, dict(launcher, type="stdio", env=settings, env_vars=["JIRA_API_TOKEN"])
 
 
-def registration(permission, config, *, delivery=True):
+def registration(
+    permission: JsonObject | None, config: JsonObject, *, delivery: bool = True
+) -> JsonObject:
     enabled, tools, transport = server(config, permission, delivery)
     flag = json.dumps(enabled)
     entry = f"""[mcp_servers.jira]

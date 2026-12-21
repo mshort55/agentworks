@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Controlled GitHub, Actions, OpenShell and model responses."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from acceptance.loopback import Reply, Request
+
 import json
 import os
 import shutil
@@ -31,7 +38,7 @@ if not (name == "gh" and "--jq" in args):
         history.write(json.dumps([name, *args]) + "\n")
 
 
-def reply(data):
+def reply(data: object) -> None:
     print(json.dumps(data))
     sys.exit()
 
@@ -69,7 +76,7 @@ if name == "openshell":
         workspace_fixture.handle(root, home, args, config, failure)
 
 
-def dispatch(checkout, key):
+def dispatch(checkout: Path, key: str) -> str:
     marker = root / "delivery-job"
     marker.unlink(missing_ok=True)
     if key != "schedule" and json.loads((checkout / key).read_bytes())["operation"] in (
@@ -88,7 +95,7 @@ def dispatch(checkout, key):
         work = Path(runner) / "work"
         shutil.copytree(checkout, work)
 
-        def git(*cmd):
+        def git(*cmd: str) -> str:
             return subprocess.check_output(["git", *cmd], cwd=work, text=True).strip()
 
         git("init", "-q", "-b", "main")
@@ -179,7 +186,7 @@ def dispatch(checkout, key):
 if name in ("openshell", "codex") and (
     (root / "delivery").exists() or (root / "delivery-job").exists()
 ):
-    import service
+    import service as service
 
 if name == "gh":
     if args[0] == "dispatch":
@@ -354,7 +361,7 @@ if name == "gh":
         sys.exit(1)
     # Delivery regressions can dispatch concurrent, interrupted or replayed jobs.
     if (root / "delivery").exists() and ("/actions/runs/" in path or "/contents/requests/" in path):
-        import service
+        import service as service
     if "/actions/runs/" in path and path.endswith("/jobs"):
         reply(actions_runner.running(json.loads((root / "run").read_bytes()), failure))
     if "/actions/runs/" in path:
@@ -382,7 +389,7 @@ if name == "gh":
             sys.exit(1)
         reply(dict(commit=dict(sha=sha)))
     os.environ["HOME"] = str(root)
-    import service  # noqa: F401 - dispatch the controlled service on import
+    import service as service
 
 if name == "docker":
     import registry_fixture
@@ -423,8 +430,12 @@ if name == "codex":
         settings = home / ".codex/config.toml"
         settings.write_text(settings.read_text().replace("/opt/jira", str(root / "jira")))
 
-        def respond(body):
-            calls = [item for item in body["input"] if item["type"] == "function_call_output"]
+        def respond(body: Request) -> Reply:
+            calls = [
+                item
+                for item in body["input"]
+                if item["type"] == "function_call_output" and "output" in item
+            ]
             if len(calls) < len(task["commands"]):
                 return "command", task["commands"][len(calls)]
             if len(calls) == 2:

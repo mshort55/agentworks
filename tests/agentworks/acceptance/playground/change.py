@@ -1,6 +1,7 @@
 """Scripted changes against the actual v1 fixture, used only in disposable checkouts."""
 
 import subprocess
+from pathlib import Path
 
 CHANGES = {
     "guided-api": (
@@ -37,7 +38,7 @@ CHANGES = {
 }
 
 
-def repair(root, scenario):
+def repair(root: Path, scenario: str) -> dict[str, object]:
     ui = scenario.endswith("-ui")
     source = root / ("ui.mjs" if ui else "tasks.py")
     tests = root / ("test_ui.mjs" if ui else "test_tasks.py")
@@ -55,7 +56,7 @@ def repair(root, scenario):
         ]
     )
 
-    def check():
+    def check() -> subprocess.CompletedProcess[str]:
         return subprocess.run(cmd, cwd=root, text=True, capture_output=True)
 
     red = check()

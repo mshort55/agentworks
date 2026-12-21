@@ -1,5 +1,11 @@
 """Run inside a fresh OpenShell worker. Keep the Jira server and credential in that worker."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, overload
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -7,13 +13,15 @@ import subprocess
 import sys
 
 
-def require(condition):
+def require(condition: object) -> None:
     if not condition:
         raise ValueError("Invalid Jira MCP evidence or unauthorized operation")
 
 
-def call(server, method, **params):
-    message = dict(jsonrpc="2.0", method=method, params=params)
+def call(server: subprocess.Popen[str], method: str, **params: object) -> JsonObject:
+    if server.stdin is None or server.stdout is None:
+        raise ValueError("Missing Jira transport")
+    message: JsonObject = dict(jsonrpc="2.0", method=method, params=params)
     if not method.startswith("notifications/"):
         message["id"] = 1
     print(json.dumps(message), file=server.stdin, flush=True)
@@ -24,9 +32,22 @@ def call(server, method, **params):
                 continue
             require(response["id"] == 1 and not response.get("error"))
             return response["result"]
+    return {}
 
 
-def tool(server, name, **arguments):
+@overload
+def tool(
+    server: subprocess.Popen[str], name: Literal["get_issue"], **arguments: object
+) -> JsonObject: ...
+@overload
+def tool(
+    server: subprocess.Popen[str],
+    name: Literal["search_users", "search_issues"],
+    **arguments: object,
+) -> list[JsonObject]: ...
+def tool(
+    server: subprocess.Popen[str], name: str, **arguments: object
+) -> JsonObject | list[JsonObject]:
     data = call(server, "tools/call", name=name, arguments=arguments)
     require(not data.get("isError"))
     require(all(item["type"] == "text" for item in data["content"]))
@@ -37,7 +58,7 @@ def tool(server, name, **arguments):
     return item
 
 
-def recipient(server, email):
+def recipient(server: subprocess.Popen[str], email: str) -> JsonObject:
     users = tool(server, "search_users", query=email)
     require(isinstance(users, list) and len(users) == 1)
     (user,) = users
@@ -52,7 +73,7 @@ def recipient(server, email):
     return user
 
 
-def issue(server, p, key):
+def issue(server: subprocess.Popen[str], p: JsonObject, key: str) -> JsonObject:
     require(
         re.fullmatch(re.escape(p["project"]) + "-[1-9][0-9]*", key)
         and (not p["key"] or key == p["key"])
@@ -96,7 +117,7 @@ def issue(server, p, key):
     return saved
 
 
-def original_comment(p, saved):
+def original_comment(p: JsonObject, saved: JsonObject) -> JsonObject:
     expected = p["expected"]
     prefix = p["disclosure"] + (expected["original_findings"] or expected["findings"])
     (item,) = [
@@ -110,7 +131,7 @@ def original_comment(p, saved):
     return item
 
 
-def verify(server, p, evidence):
+def verify(server: subprocess.Popen[str], p: JsonObject, evidence: JsonObject) -> str | bool:
     saved = issue(server, p, evidence["key"])
     stage = p["operation"]
     if stage == "jira":
@@ -161,7 +182,9 @@ def verify(server, p, evidence):
 
 # Authorize the actual arguments forwarded over stdio, including calls the
 # worker did not report. A malformed or unknown tool never reaches Jira.
-def authorized(server, p, name, args):
+def authorized(
+    server: subprocess.Popen[str], p: JsonObject, name: str, args: JsonObject
+) -> JsonObject:
     if name in (
         "get_projects",
         "search_users",
@@ -303,7 +326,7 @@ def authorized(server, p, name, args):
     return args
 
 
-def assign(server, p, args):
+def assign(server: subprocess.Popen[str], p: JsonObject, args: JsonObject) -> JsonObject:
     email = os.environ["JIRA_EMAIL"]
     user = recipient(server, email)
     require(user["display_name"] == p["recipient"])
@@ -311,13 +334,13 @@ def assign(server, p, args):
     return dict(args, assignee=account if ":" in account else email)
 
 
-def proxy(server, scope):
+def proxy(server: subprocess.Popen[str], scope: JsonObject) -> None:
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
         if "id" not in request:
             continue
-        reply = dict(jsonrpc="2.0", id=request["id"])
+        reply: JsonObject = dict(jsonrpc="2.0", id=request["id"])
         try:
             if method == "initialize":
                 value = dict(
@@ -349,7 +372,7 @@ def proxy(server, scope):
         print(json.dumps(reply), flush=True)
 
 
-def main():
+def main() -> None:
     if sys.argv[1:] == ["serve"]:
         with open("assignment.json") as data:
             request = json.load(data)
@@ -398,7 +421,8 @@ def main():
                 result = recipient(server, request["email"])["display_name"]
             print(json.dumps(result))
         finally:
-            server.stdin.close()
+            if server.stdin is not None:
+                server.stdin.close()
 
 
 if __name__ == "__main__":

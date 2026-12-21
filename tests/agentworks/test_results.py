@@ -10,9 +10,12 @@ from agentworks.results import accept
 
 
 class RecordedDraft(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         ids = dict(run="factory", revision="a" * 40, stage="draft", execution="worker")
-        self.record = dict(ids, history=[], status="running", targets=["team/app"])
+        self.history: list[dict[str, object]] = []
+        self.record: dict[str, object] = dict(
+            ids, history=self.history, status="running", targets=["team/app"]
+        )
         self.evidence = dict(
             key="ENG-42",
             destination="team/app",
@@ -25,7 +28,7 @@ class RecordedDraft(unittest.TestCase):
         )
         self.reply = dict(ids, outcome="complete", evidence=self.evidence)
 
-    def test_review_once_for_verified_draft(self):
+    def test_review_once_for_verified_draft(self) -> None:
         raw = json.dumps(self.reply)
         accept(self.record, raw)
         self.assertEqual("review", self.record["stage"])
@@ -33,9 +36,9 @@ class RecordedDraft(unittest.TestCase):
         self.assertEqual(self.evidence, self.record["draft"])
         with self.assertRaises(ValueError):
             accept(self.record, raw)
-        self.assertEqual(1, len(self.record["history"]))
+        self.assertEqual(1, len(self.history))
 
-    def test_no_review_on_invalid_result(self):
+    def test_no_review_on_invalid_result(self) -> None:
         for raw in (
             "success",
             "{}",
@@ -58,7 +61,7 @@ class RecordedDraft(unittest.TestCase):
         self.assertEqual("draft", self.record["stage"])
         self.assertEqual([], self.record["history"])
 
-    def test_extra_payload_never_enters_draft_history(self):
+    def test_extra_payload_never_enters_draft_history(self) -> None:
         for result in (
             dict(self.reply, patch="source"),
             dict(self.reply, evidence=dict(self.evidence, patch="source")),
@@ -67,7 +70,7 @@ class RecordedDraft(unittest.TestCase):
                 accept(self.record, json.dumps(result))
         self.assertEqual([], self.record["history"])
 
-    def test_wait_cannot_bypass_evidence_checks(self):
+    def test_wait_cannot_bypass_evidence_checks(self) -> None:
         self.record["url"] = "https://github.com/dev/agentworks-actions"
         problem = dict(
             reason="Missing scope", needed="Clarification", affected=[{"patch": "source"}]

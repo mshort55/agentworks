@@ -1,5 +1,13 @@
 """Conditional updates. Every writer presents the current assignment attempt."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+
+    from agentworks.contracts import JsonObject
 import json
 import re
 from pathlib import Path
@@ -12,7 +20,7 @@ SHARED = ("base", "setup", "notification")
 STEPS = ("work", "publish", "submit", "setup", "mention")
 
 
-def observation(args, run, item):
+def observation(args: Namespace, run: JsonObject, item: JsonObject) -> JsonObject:
     require(args.readback, "Supply fresh independent stop or service evidence privately.")
     value = json.loads(Path(args.readback).read_text())
     require(
@@ -26,7 +34,7 @@ def observation(args, run, item):
     return value
 
 
-def stopped(value):
+def stopped(value: JsonObject) -> None:
     require(
         value["result"] in ("stopped", "revoked")
         and value["verified_by"] != value["owner"]
@@ -36,7 +44,9 @@ def stopped(value):
     )
 
 
-def reconcile(run, name, item, proof, finish):
+def reconcile(
+    run: JsonObject, name: str, item: JsonObject, proof: JsonObject, finish: bool
+) -> None:
     """An independent reviewer reads LAB via Jira MCP. Never invoke Jira from a CLI."""
     result = pulls(run, item)
     if item.get("submission"):
@@ -114,7 +124,7 @@ def reconcile(run, name, item, proof, finish):
     )
 
 
-def update(args, run):
+def update(args: Namespace, run: JsonObject) -> None:
     op, name = args.operation, args.assignment
     claims = run["assignments"]
     require(

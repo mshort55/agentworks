@@ -1,5 +1,17 @@
 """Read-only hosted setup with ephemeral OpenShell service-account registrations."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable, Iterator
+
+    from .contracts import JsonObject
+    from .github import Repository
 import json
 import os
 import re
@@ -67,16 +79,16 @@ REMEDIES = {
 
 
 class Blocked(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason: str) -> None:
         self.reason = reason
 
 
-def require(condition, reason):
+def require(condition: object, reason: str) -> None:
     if not condition:
         raise Blocked(reason)
 
 
-def report():
+def report() -> JsonObject:
     return dict(
         state="pending",
         scope="service-read",
@@ -95,7 +107,7 @@ def report():
     )
 
 
-def block(result, reason):
+def block(result: JsonObject, reason: str) -> None:
     result["capabilities"]["github"] = "pending"
     administrator = {"qualification", "admission", "cleanup", "gateway-grants"}
     result.update(
@@ -109,7 +121,9 @@ def block(result, reason):
     )
 
 
-def installation(repo, info, config, pin, result):
+def installation(
+    repo: Repository, info: JsonObject, config: JsonObject, pin: str, result: JsonObject
+) -> None:
     require(
         config["owner"] == repo.owner
         and config["owner_id"] == info["owner"]["id"]
@@ -151,11 +165,11 @@ def installation(repo, info, config, pin, result):
     )
 
 
-def commands(config):
+def commands(config: JsonObject) -> list[str]:
     return ["gh api user --jq .login", f"gh api repos/{config['target']} --jq .full_name"]
 
 
-def worker_identity(config, name):
+def worker_identity(config: JsonObject, name: str) -> JsonObject:
     from . import worker
 
     root = Path(__file__).parents[1]
@@ -167,7 +181,7 @@ def worker_identity(config, name):
     return dict(worker.identity(config, name), **worker.inventory(data))
 
 
-def receipt(repo, config, result, execution):
+def receipt(repo: Repository, config: JsonObject, result: JsonObject, execution: str) -> JsonObject:
     """Reconstruct the bounded public response. Never echo arbitrary saved data."""
     require(re.fullmatch("[a-f0-9]{32}", execution), "evidence")
     path = f"setup/{execution}.json"
@@ -284,7 +298,9 @@ def receipt(repo, config, result, execution):
     return checked
 
 
-def inspect(args, authorize, result):
+def inspect(
+    args: Namespace, authorize: Callable[[], tuple[Repository, JsonObject]], result: JsonObject
+) -> JsonObject:
     from .installation import inventory, prepare
 
     prepared = prepare(args, authorize, result)
@@ -323,7 +339,7 @@ def inspect(args, authorize, result):
     return readiness.notify(repo, status, args.test_mention and not args.plan)
 
 
-def setup(args, authorize):
+def setup(args: Namespace, authorize: Callable[[], tuple[Repository, JsonObject]]) -> None:
     result = report()
     from . import openshell
 
@@ -396,14 +412,20 @@ def setup(args, authorize):
         raise SystemExit(1)
 
 
-def services(result):
+def services(result: JsonObject) -> None:
     proof = result["proof"]
     for key, capability in (("mcp", "jira"), ("project", "project")):
         if key in proof:
             result["capabilities"][capability] = "observed"
 
 
-def observe(command, config, proof, env, **context):
+def observe(
+    command: list[str],
+    config: JsonObject,
+    proof: JsonObject,
+    env: dict[str, str],
+    **context: object,
+) -> None:
     expected = commands(config)
     direct = subprocess.run(
         command + shlex.split(expected[0]), text=True, env=env, capture_output=True, timeout=30
@@ -496,7 +518,7 @@ def observe(command, config, proof, env, **context):
     require("shell" in proof, "authentication")
     require(
         projects is not None
-        and all(isinstance(p, dict) and isinstance(p.get("key"), str) for p in projects),
+        and all(is_object(p) and isinstance(p.get("key"), str) for p in projects),
         "registration",
     )
     proof["mcp"] = "jira.get_projects"
@@ -506,7 +528,9 @@ def observe(command, config, proof, env, **context):
 
 
 @contextmanager
-def registration(config, cleanup):
+def registration(
+    config: JsonObject, cleanup: JsonObject
+) -> Iterator[tuple[list[str], dict[str, str], float]]:
     from . import openshell, provision
 
     binary = openshell.bootstrap({}, plan=False)
@@ -527,7 +551,7 @@ def registration(config, cleanup):
             cleanup.update(registration="removed")
 
 
-def probe(config, binding, result):
+def probe(config: JsonObject, binding: JsonObject, result: JsonObject) -> None:
     from . import gateway, ownership, readiness, sandbox, worker
 
     proof, cleanup = result["proof"], result["cleanup"]
@@ -562,7 +586,14 @@ def probe(config, binding, result):
                 cleanup["sandbox"] = "unused"
 
 
-def coordinate(repo, info, config, execution, job, controls):
+def coordinate(
+    repo: Repository,
+    info: JsonObject,
+    config: JsonObject,
+    execution: str,
+    job: JsonObject,
+    controls: JsonObject,
+) -> None:
     result = report()
     pin = job["release"]
     installation(repo, info, config, pin, result)

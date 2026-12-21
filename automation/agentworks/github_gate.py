@@ -1,5 +1,11 @@
 """Worker stdio tool. Derive all gh paths and request fields from one assignment."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, overload
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -9,12 +15,22 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-def require(condition):
+def require(condition: object) -> None:
     if not condition:
         raise ValueError("Unverified publication")
 
 
-def api(path, method="GET", *, pages=False, **fields):
+@overload
+def api(
+    path: str, method: str = "GET", *, pages: Literal[True], **fields: object
+) -> list[JsonObject]: ...
+@overload
+def api(
+    path: str, method: str = "GET", *, pages: Literal[False] = False, **fields: object
+) -> JsonObject: ...
+def api(
+    path: str, method: str = "GET", *, pages: bool = False, **fields: object
+) -> JsonObject | list[JsonObject]:
     args = ["/usr/local/bin/gh", "api", path, "--hostname", "github.com", "-X", method]
     if pages:
         args += ["--paginate", "--slurp"]
@@ -30,16 +46,16 @@ def api(path, method="GET", *, pages=False, **fields):
         stderr=subprocess.DEVNULL,
         input=json.dumps(fields).encode() if fields else b"",
     )
-    result = json.loads(raw)
     if pages:
+        result: list[list[JsonObject]] = json.loads(raw)
         require(
             isinstance(result, list) and result and all(isinstance(page, list) for page in result)
         )
         return [row for page in result for row in page]
-    return result
+    return json.loads(raw)
 
 
-def current(p):
+def current(p: JsonObject) -> JsonObject | None:
     require(api("user")["login"] == p["owner"])
     for name in (p["target"], p["push_target"]):
         require(
@@ -76,12 +92,14 @@ def current(p):
     return pr
 
 
-def description(p, body):
+def description(p: JsonObject, body: str) -> None:
     link = p["jira_site"] + "/browse/" + p["key"]
     require(body.startswith(p["disclosure"]) and re.search(re.escape(link) + r"(?=$|[\s)>])", body))
 
 
-def comments(p, pr, thread=None):
+def comments(
+    p: JsonObject, pr: JsonObject, thread: str | None = None
+) -> tuple[str, list[JsonObject]]:
     root = f"repos/{p['target']}"
     number = pr["number"]
     path = root + f"/issues/{number}/comments"
@@ -89,7 +107,9 @@ def comments(p, pr, thread=None):
     if thread is not None:
         finding = p["threads"][thread]
         match = re.fullmatch("(thread|comment|review)([0-9]+)", thread)
-        require(match and finding["url"].startswith(pr["html_url"] + "#"))
+        if match is None:
+            raise ValueError("Invalid thread")
+        require(finding["url"].startswith(pr["html_url"] + "#"))
         if match[1] == "thread":
             relation = int(match[2])
             require(finding["url"] == pr["html_url"] + "#discussion_r" + match[2])
@@ -104,7 +124,7 @@ def comments(p, pr, thread=None):
     return path, saved
 
 
-def matches(p, thread, body):
+def matches(p: JsonObject, thread: str, body: str) -> bool:
     if (
         body.count(p["disclosure"].strip()) != 1
         or not body.startswith(p["disclosure"])
@@ -116,7 +136,7 @@ def matches(p, thread, body):
     return bool(re.search(re.escape(p["threads"][thread]["url"]) + r"(?=$|[\s)>.,])", body))
 
 
-def comment(p, pr, args):
+def comment(p: JsonObject, pr: JsonObject, args: JsonObject) -> JsonObject:
     thread = args.get("thread")
     body = args["body"]
     require(p["kind"] == "reply" and body.startswith(p["disclosure"]))
@@ -125,6 +145,7 @@ def comment(p, pr, args):
     else:
         require(
             p["operation"] == "publish-fix"
+            and thread is not None
             and thread in p["threads"]
             and args == dict(action="reply", body=body, thread=thread)
             and matches(p, thread, body)
@@ -148,11 +169,20 @@ def comment(p, pr, args):
     return dict(url=result["html_url"], head=p["tested"])
 
 
-def invoke(p, args):
+def existing(p: JsonObject) -> JsonObject:
+    pr = current(p)
+    if pr is None:
+        raise ValueError("Expected an existing pull request")
+    return pr
+
+
+def invoke(p: JsonObject, args: JsonObject) -> JsonObject:
     pr = current(p)
     action = args["action"]
     path = "repos/" + p["target"] + "/pulls"
-    if action in ("review", "reply"):
+    if pr is None and action not in ("draft", "inspect"):
+        raise ValueError("Expected an existing pull request")
+    if action in ("review", "reply") and pr is not None:
         return comment(p, pr, args)
     if action == "draft":
         require(
@@ -175,9 +205,9 @@ def invoke(p, args):
                 draft=True,
                 maintainer_can_modify=False,
             )
-        pr = current(p)
+        pr = existing(p)
         require(pr["draft"] is True and pr["title"] == args["title"] and pr["body"] == args["body"])
-    elif action == "description":
+    elif action == "description" and pr is not None:
         require(
             p["kind"] == "publisher"
             and set(args) == {"action", "body"}
@@ -188,13 +218,13 @@ def invoke(p, args):
         if body not in pr["body"]:
             body = pr["body"] + "\n\n" + body
             api(path + "/" + str(pr["number"]), "PATCH", body=body)
-            pr = current(p)
+            pr = existing(p)
             require(pr["body"] == body)
-    elif action == "close":
+    elif action == "close" and pr is not None:
         require(p["kind"] == "close" and p["pr"] and args == {"action": "close"})
         if pr["state"] == "open":
             api(path + "/" + str(pr["number"]), "PATCH", state="closed")
-            pr = current(p)
+            pr = existing(p)
         require(pr["state"] == "closed")
     else:
         require(args == {"action": "inspect"})
@@ -204,8 +234,8 @@ def invoke(p, args):
     )
 
 
-def verify(p, evidence):
-    pr = current(p)
+def verify(p: JsonObject, evidence: JsonObject) -> None:
+    pr = existing(p)
     if p["kind"] == "close":
         require(
             pr["state"] == "closed" and evidence["pr"] == p["pr"] and evidence["closed"] is True
@@ -234,7 +264,7 @@ def verify(p, evidence):
         current(p)
 
 
-def serve(permission):
+def serve(permission: JsonObject) -> None:
     fields = {k: dict(type="string") for k in ("action", "title", "body", "thread")}
     tool = dict(
         name="github",
@@ -248,7 +278,7 @@ def serve(permission):
         message = json.loads(line)
         if "id" not in message:
             continue
-        reply = dict(jsonrpc="2.0", id=message["id"])
+        reply: JsonObject = dict(jsonrpc="2.0", id=message["id"])
         try:
             method = message["method"]
             if method == "initialize":

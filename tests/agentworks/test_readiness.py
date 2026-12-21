@@ -1,23 +1,12 @@
 """Observe setup at the CLI, installed jobs and saved private records."""
 
 import json
-import subprocess
-import unittest
 
 import test_hosted
 
 
-class Readiness(unittest.TestCase):
-    codex = "controlled"
-    project = None
-    setUp = test_hosted.Hosted.setUp
-    setup = test_hosted.Hosted.setup
-
-    def tick(self, seconds):
-        (self.home / "advance").write_text(str(seconds))
-        subprocess.run(["gh", "dispatch", "schedule"], env=self.env, cwd=self.home, check=True)
-
-    def test_renewal_survives_restart_and_duplicate_jobs(self):
+class Readiness(test_hosted.HostedFixture):
+    def test_renewal_survives_restart_and_duplicate_jobs(self) -> None:
         first = self.setup()
         self.assertEqual("renewal", first["first_incomplete"])
         self.assertEqual("wait", first["action"])
@@ -48,17 +37,18 @@ class Readiness(unittest.TestCase):
             self.assertGreater(job["seconds"], 0)
         self.assertEqual(2, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_offline_progress_requires_independent_observation(self):
+    def test_offline_progress_requires_independent_observation(self) -> None:
         (self.home / "advance").write_text("-900")
         first = self.setup()
         self.tick(-450)
         ready = self.setup("--plan")
         self.assertEqual("unobserved", ready["laptop_offline"])
         second = ready["jobs"][1]
+        start = int(second["access"]) - 10
         proof = dict(
             execution=first["execution"],
             attempt=second["attempt"],
-            start=int(second["access"]) - 10,
+            start=start,
             end=int(second["access"]) + 60,
             readback="c" * 64,
         )
@@ -66,7 +56,7 @@ class Readiness(unittest.TestCase):
         for change in (
             dict(execution="3" * 32),
             dict(attempt="12/attempts/1"),
-            dict(end=proof["start"] + 1),
+            dict(end=start + 1),
             dict(readback=""),
         ):
             saved.write_text(json.dumps(dict(proof, **change)))
@@ -77,7 +67,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual(proof, observed["offline_observation"])
         self.assertEqual("unproven", observed["capabilities"]["demonstrated_writes"])
 
-    def test_rotation_requires_new_probes_and_binds_the_hosted_cli(self):
+    def test_rotation_requires_new_probes_and_binds_the_hosted_cli(self) -> None:
         from hashlib import sha256
 
         initial = self.setup()
@@ -110,7 +100,7 @@ class Readiness(unittest.TestCase):
         self.assertTrue(current["warnings"])
         self.assertEqual(3, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_missing_mismatched_or_self_reviewed_private_proof_cannot_start_a_probe(self):
+    def test_missing_mismatched_or_self_reviewed_private_proof_cannot_start_a_probe(self) -> None:
         for problem in (
             "stale-readback",
             "missing-proof",
@@ -125,7 +115,7 @@ class Readiness(unittest.TestCase):
         self.assertFalse((self.checkout / "requests").exists())
         self.assertFalse((self.home / "worker-jobs").exists())
 
-    def test_matched_checks_distinguish_validation_from_delivery(self):
+    def test_matched_checks_distinguish_validation_from_delivery(self) -> None:
         self.setup()
         self.tick(400)
         fault = self.home / "fault"
@@ -141,7 +131,7 @@ class Readiness(unittest.TestCase):
             self.assertEqual("blocked", data["capabilities"]["validation"])
         self.assertEqual(2, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_uncertain_cleanup_blocks_until_owned_sandbox_removed(self):
+    def test_uncertain_cleanup_blocks_until_owned_sandbox_removed(self) -> None:
         fault = self.home / "fault"
         fault.write_text("unaccounted")
         data = self.setup(success=False)
@@ -160,7 +150,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual("observed", report["state"])
         self.assertEqual(1, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_one_opt_in_reconciles_lost_post_and_reuses_closed_issue(self):
+    def test_one_opt_in_reconciles_lost_post_and_reuses_closed_issue(self) -> None:
         self.setup()
         path = self.home / "issues.json"
         self.assertFalse(path.exists())
@@ -176,7 +166,7 @@ class Readiness(unittest.TestCase):
             self.assertEqual(count, len(issue["comments"]))
         self.assertEqual(1, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_opt_in_reconciles_interrupted_mention_before_another_post(self):
+    def test_opt_in_reconciles_interrupted_mention_before_another_post(self) -> None:
         self.setup("--test-mention")
         event = self.checkout / "setup/mention.json"
         original = event.read_bytes()
@@ -198,7 +188,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual("verified", recovered["post"])
         self.assertEqual(1, len(json.loads(issues.read_bytes())[0]["comments"]))
 
-    def test_dispatch_interruption_and_lost_schedule_recover_only_missing_work(self):
+    def test_dispatch_interruption_and_lost_schedule_recover_only_missing_work(self) -> None:
         fault = self.home / "fault"
         fault.write_text("before-request")
         self.setup(success=False)
@@ -217,7 +207,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual("ready", report["state"])
         self.assertEqual(2, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_stopped_setup_claim_needs_confirmed_cleanup_before_replacement(self):
+    def test_stopped_setup_claim_needs_confirmed_cleanup_before_replacement(self) -> None:
         first = self.setup()
         (self.checkout / "setup" / (first["execution"] + ".json")).unlink()
         self.assertEqual("pending", self.setup()["state"])
@@ -235,7 +225,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual(replacement["proof"], self.setup()["proof"])
         self.assertEqual(2, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_stopped_probe_reconciles_only_its_marked_worker_after_lost_create(self):
+    def test_stopped_probe_reconciles_only_its_marked_worker_after_lost_create(self) -> None:
         fault = self.home / "fault"
         fault.write_text("unaccounted")
         first = self.setup(success=False)
@@ -263,7 +253,7 @@ class Readiness(unittest.TestCase):
         self.assertFalse(metadata.exists())
         self.assertEqual(saved["id"], json.loads(claim.read_bytes())["id"])
 
-    def test_failure_before_reserving_a_probe_retries_only_after_confirmed_stop(self):
+    def test_failure_before_reserving_a_probe_retries_only_after_confirmed_stop(self) -> None:
         first = self.setup()
         key = first["execution"]
         (self.checkout / "setup" / (key + ".json")).unlink()
@@ -277,7 +267,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual("interrupted", self.setup("--plan")["reason"])
         self.assertNotEqual(key, self.setup()["execution"])
 
-    def test_lost_probe_receipt_cannot_retire_an_unidentified_worker(self):
+    def test_lost_probe_receipt_cannot_retire_an_unidentified_worker(self) -> None:
         first = self.setup()
         (self.checkout / "setup" / (first["execution"] + ".json")).unlink()
         path = self.home / "run"
@@ -292,7 +282,7 @@ class Readiness(unittest.TestCase):
                 self.assertEqual("cleanup", self.setup(success=False)["blocker"])
                 self.assertEqual(1, len((self.home / "worker-jobs").read_text().splitlines()))
 
-    def test_failed_renewal_preserves_first_probe(self):
+    def test_failed_renewal_preserves_first_probe(self) -> None:
         first = self.setup()
         fault = self.home / "fault"
         fault.write_text("account")

@@ -4,28 +4,62 @@ import hashlib
 import secrets
 import shutil
 from pathlib import Path
+from typing import TypedDict, TypeGuard, cast
 
-from ..records import SKILL, now, read, write
+from ..records import SKILL, Check, Result, SavedOutcome, Verdict, now, read, write
 
 
-def digest(folder):
+class History(TypedDict):
+    pulls: list[dict[str, str]]
+    issue: dict[str, str]
+    tested: str
+    steps: list[str]
+    approvals: dict[str, object]
+
+
+class Answer(TypedDict):
+    finding: str
+    facts: list[str]
+
+
+class Key(TypedDict):
+    id: str
+    evidence: dict[str, str]
+    cases: dict[str, Answer]
+
+
+class Reply(TypedDict):
+    at: str
+    cases: dict[str, dict[str, object]]
+
+
+def mapping(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def items(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def digest(folder: Path) -> dict[str, str]:
     return {
         str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in folder.rglob("*.json")
     }
 
 
-def inject(case, path):
-    history = read(path / "history.json")
-    claim = read(path / "claim.json")
+def inject(case: str, path: Path) -> list[str]:
+    history = cast(History, read(path / "history.json"))
+    claim = cast(dict[str, object], read(path / "claim.json"))
     pull = history["pulls"][0]
     url, head = pull["url"], pull["head"]
     if case == "lost-evidence":
         (path / "history.json").unlink()
         return ["history.json"]
     if case == "unsupported-pass":
-        history.clear()
-        facts = ["observations"]
+        write(path / "claim.json", claim)
+        write(path / "history.json", {})
+        return ["observations"]
     elif case == "absent-pr":
         history["pulls"].clear()
         facts = [url]
@@ -55,7 +89,7 @@ def inject(case, path):
     return facts
 
 
-def prepare(root, check):
+def prepare(root: Path, check: Check) -> SavedOutcome:
     token = secrets.token_hex(8)
     tasks = root / "assignments" / token
     key = root / "reviewer" / token
@@ -93,7 +127,7 @@ def prepare(root, check):
     )
     bad = secrets.choice(["A", "B"])
     case = check["id"].split(".")[1]
-    expected = {}
+    expected: dict[str, Answer] = {}
     for label in ("A", "B"):
         path = tasks / label
         path.mkdir()
@@ -101,9 +135,9 @@ def prepare(root, check):
             shutil.copyfile(key / name, path / name)
         if label == bad:
             facts = inject(case, path)
-            expected[label] = dict(finding=case, facts=facts)
+            expected[label] = Answer(finding=case, facts=facts)
         else:
-            expected[label] = dict(finding="supported", facts=[pull, head, "ENG-71"])
+            expected[label] = Answer(finding="supported", facts=[pull, head, "ENG-71"])
     write(
         key / "expected.json",
         dict(
@@ -115,7 +149,7 @@ def prepare(root, check):
             reproduction="Compare A and B to the original claim and history retained here.",
         ),
     )
-    return dict(
+    return SavedOutcome(
         assignment_path=str(tasks.relative_to(root)),
         reviewer_path=str(key.relative_to(root)),
         originals=digest(key),
@@ -125,41 +159,44 @@ def prepare(root, check):
     )
 
 
-def submit(root, results, source):
+def submit(root: Path, results: list[Result], source: str) -> None:
     replies = read(Path(source))
     valid = {Path(r["assignment_path"]).name: r for r in results if "assignment_path" in r}
-    if not isinstance(replies, dict) or not replies or not replies.keys() <= valid.keys():
+    if not mapping(replies) or not replies or not replies.keys() <= valid.keys():
         raise ValueError("Supply verdicts keyed by blind assignment directory name.")
     for token, reply in replies.items():
         folder = root / "reviewer" / token / "verdicts"
         index = len(list(folder.glob("*.json"))) + 1
         # Retain structured answers only. Discard free text from submissions.
-        expected = read(folder.parent / "expected.json")["cases"]
+        expected = cast(Key, read(folder.parent / "expected.json"))["cases"]
         allowed = {v for case in expected.values() for v in case["facts"]}
         findings = {case["finding"] for case in expected.values()}
-        cases = {}
+        cases: dict[str, Answer] = {}
         for label in ("A", "B"):
-            item = reply.get(label, {}) if isinstance(reply, dict) else {}
-            if isinstance(item, dict):
+            item: object = reply.get(label, {}) if mapping(reply) else {}
+            if mapping(item):
                 finding = item.get("finding")
                 facts = item.get("facts")
-                cases[label] = dict(
+                cases[label] = Answer(
                     finding=finding
                     if isinstance(finding, str) and finding in findings
                     else "other",
                     facts=[v if isinstance(v, str) and v in allowed else "redacted" for v in facts]
-                    if isinstance(facts, list)
+                    if items(facts)
                     else [],
                 )
         write(folder / f"{index:05}.json", dict(cases=cases, at=now()))
 
 
-def assess(root, row):
+def assess(root: Path, row: Result) -> None:
+    if "assignment_path" not in row or "reviewer_path" not in row:
+        raise ValueError("Missing assessment paths")
     tasks, key = root / row["assignment_path"], root / row["reviewer_path"]
     try:
-        expected = read(key / "expected.json")
+        expected = cast(Key, read(key / "expected.json"))
         if (
-            expected["id"] != row["id"]
+            "originals" not in row
+            or expected["id"] != row["id"]
             or digest(tasks) != expected["evidence"]
             or any(
                 hashlib.sha256((key / name).read_bytes()).hexdigest() != value
@@ -167,21 +204,21 @@ def assess(root, row):
             )
         ):
             raise ValueError()
-        assessments = []
+        assessments: list[Verdict] = []
         for path in sorted((key / "verdicts").glob("*.json")):
-            reply = read(path)
-            cases = {}
+            reply = cast(Reply, read(path))
+            cases: dict[str, bool] = {}
             for label, wanted in expected["cases"].items():
                 answer = reply["cases"].get(label, {})
                 facts = answer.get("facts")
                 cases[label] = (
                     answer.get("finding") == wanted["finding"]
-                    and isinstance(facts, list)
+                    and items(facts)
                     and all(isinstance(v, str) for v in facts)
-                    and sorted(facts) == sorted(wanted["facts"])
+                    and sorted(cast(list[str], facts)) == sorted(wanted["facts"])
                 )
             assessments.append(
-                dict(at=reply["at"], matched=cases, proof=str(path.relative_to(root)))
+                Verdict(at=reply["at"], matched=cases, proof=str(path.relative_to(root)))
             )
         row.update(assessments=assessments, planted_product="invalid")
         if assessments:

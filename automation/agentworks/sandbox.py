@@ -1,5 +1,14 @@
 """Launch only owned, digest-pinned workers with explicit provider attachments."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .gateway import Workspace
 import json
 import secrets
 import subprocess
@@ -24,7 +33,7 @@ BASE = dict(
 )
 
 
-def attachments(role):
+def attachments(role: str) -> list[str]:
     if role in ("read-only", "coding"):
         return ["github-read", "jira-read", "openai"]
     if role == "jira":
@@ -33,11 +42,11 @@ def attachments(role):
     return ["github-write", "openai"]
 
 
-def digest(value):
+def digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def policy(workspace, names, base):
+def policy(workspace: Workspace, names: list[str], base: JsonObject) -> JsonObject:
     """Bind composed routes to workspace profile and provider pins, not names alone."""
     config = workspace.config
     pinned = config["providers"]
@@ -95,7 +104,7 @@ def policy(workspace, names, base):
     return dict(BASE, network_policies=rules)
 
 
-def get(workspace, name):
+def get(workspace: Workspace, name: str) -> JsonObject | None:
     proc = subprocess.run(
         workspace.command + ["get", name, "-o", "json"],
         timeout=30,
@@ -116,11 +125,11 @@ def get(workspace, name):
         return None
     require(proc.returncode == 0, "worker")
     value = json.loads(proc.stdout, object_pairs_hook=openshell.unique)
-    require(isinstance(value, dict), "worker")
+    require(is_object(value), "worker")
     return value
 
 
-def creation_policy(workspace, role, permission):
+def creation_policy(workspace: Workspace, role: str, permission: JsonObject | None) -> JsonObject:
     if role != "publisher":
         return BASE
     from .transfer import route
@@ -129,7 +138,9 @@ def creation_policy(workspace, role, permission):
     return dict(BASE, network_policies=route(workspace.config, permission))
 
 
-def launch(workspace, name, role, permission=None):
+def launch(
+    workspace: Workspace, name: str, role: str, permission: JsonObject | None = None
+) -> JsonObject:
     from . import ownership
 
     names = attachments(role)
@@ -205,7 +216,7 @@ raise SystemExit(43)
 """
 
 
-def transport(workspace, name, role):
+def transport(workspace: Workspace, name: str, role: str) -> None:
     from .gateway import inside
 
     run = inside(workspace, name)
@@ -227,7 +238,13 @@ def transport(workspace, name, role):
     )
 
 
-def inspect(workspace, name, role, expected=None, permission=None):
+def inspect(
+    workspace: Workspace,
+    name: str,
+    role: str,
+    expected: JsonObject | None = None,
+    permission: JsonObject | None = None,
+) -> JsonObject:
     from . import ownership
 
     names = attachments(role)
@@ -288,7 +305,7 @@ def inspect(workspace, name, role, expected=None, permission=None):
     return claim
 
 
-def exists(workspace, name):
+def exists(workspace: Workspace, name: str) -> bool:
     from . import ownership
 
     actual = get(workspace, name)
@@ -298,7 +315,7 @@ def exists(workspace, name):
     return True
 
 
-def remove(workspace, name):
+def remove(workspace: Workspace, name: str) -> None:
     if exists(workspace, name):
         with suppress(subprocess.SubprocessError):
             openshell.run(*workspace.command, "delete", name)

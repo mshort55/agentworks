@@ -1,5 +1,16 @@
 """Keep each primary's delivery state independent inside the private run."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+    from .github import Repository, Store
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +22,7 @@ class Superseded(RuntimeError):
     """A different execution advanced this issue first."""
 
 
-def validate_keys(issues, previous, updated):
+def validate_keys(issues: dict[str, JsonObject], previous: JsonObject, updated: JsonObject) -> None:
     """Reserve every primary and child key against the same run snapshot."""
     claimed = {
         row["issue"]["key"]
@@ -20,7 +31,7 @@ def validate_keys(issues, previous, updated):
         if "issue" in row
     }
 
-    def reserve(prior, node):
+    def reserve(prior: JsonObject, node: JsonObject) -> None:
         if "issue" not in node or "issue" in prior:
             return
         key = node["issue"]["key"]
@@ -42,15 +53,19 @@ def validate_keys(issues, previous, updated):
 class IssueRepository:
     """Expose one issue to the regular stage drivers. CAS retries only sibling edits."""
 
-    def __init__(self, repo, path, identity, revision=None):
+    def __init__(self, repo: Store, path: str, identity: str, revision: str | None = None) -> None:
         self.revision = revision
         self.repo, self.path, self.identity = repo, path, identity
         self.collection = "children" if isinstance(repo, IssueRepository) else "issues"
 
-    def __getattr__(self, name):
+    @property
+    def root(self) -> str:
+        return self.repo.root
+
+    def __getattr__(self, name: str) -> object:
         return getattr(self.repo, name)
 
-    def current(self, root, *, completing_review=False):
+    def current(self, root: JsonObject, *, completing_review: bool = False) -> JsonObject:
         node = root[self.collection].get(self.identity)
         if not node or (self.revision and node["revision"] != self.revision):
             raise Superseded("Superseded issue revision")
@@ -65,17 +80,17 @@ class IssueRepository:
             raise Superseded("Replacement validation has fenced the prior delivery")
         return node
 
-    def read(self, path):
+    def read(self, path: str) -> tuple[bytes | None, str | bytes | None]:
         if path != self.path:
             return self.repo.read(path)
         data, _ = self.repo.read(path)
-        node = self.current(json.loads(data), completing_review=True)
+        node = self.current(load_record(data), completing_review=True)
         self.revision = node["revision"]
         value = json.dumps(node).encode()
         return value, value
 
-    def saver(self, node, token):
-        def save():
+    def saver(self, node: JsonObject, token: bytes | str | None) -> Callable[[], None]:
+        def save() -> None:
             nonlocal token
             data = json.dumps(node).encode()
             self.put(self.path, data, token)
@@ -85,13 +100,13 @@ class IssueRepository:
 
         return save
 
-    def put(self, path, data, sha=None):
+    def put(self, path: str, data: bytes, sha: bytes | str | None = None) -> str:
         if path != self.path:
             return self.repo.put(path, data, sha)
         while True:
             raw, previous = self.repo.read(path)
-            root = json.loads(raw)
-            node = json.loads(data)
+            root = load_record(raw)
+            node = load_record(data)
             previous_node = self.current(root, completing_review=node["stage"] == "assess")
             if json.dumps(previous_node).encode() != sha:
                 raise Superseded("Superseded issue execution")
@@ -105,7 +120,7 @@ class IssueRepository:
                     raise
 
 
-def planned(root):
+def planned(root: JsonObject) -> JsonObject:
     shared = {
         k: root[k]
         for k in (
@@ -124,7 +139,7 @@ def planned(root):
     for k in ("origin", "snapshot", "digest", "clarifications", "destinations", "playground"):
         if k in root:
             shared[k] = root[k]
-    issues = {}
+    issues: dict[str, JsonObject] = {}
     for item in root["plan"]:
         if "parent" not in item:
             item = dict(item)
@@ -146,32 +161,41 @@ def planned(root):
     return issues
 
 
-def initialize(repo, path, root, sha):
+def initialize(repo: Repository, path: str, root: JsonObject, sha: str | None) -> None:
     root.update(stage="delivery", status="active", issues=planned(root))
     repo.put(path, json.dumps(root).encode(), sha)
 
 
-def advance(repo, path, config, files, *, retry=False, target=None, selected=None):
+def advance(
+    repo: Repository,
+    path: str,
+    config: JsonObject,
+    files: dict[str, str],
+    *,
+    retry: bool = False,
+    target: str | None = None,
+    selected: str | None = None,
+) -> bool:
     data, sha = repo.read(path)
-    root = json.loads(data)
+    root = load_record(data)
     if root["stage"] == "validated" and len(root["plan"]) > 1:
         initialize(repo, path, root, sha)
     if "issues" not in root:
         return False
 
-    def view_for(identity):
+    def view_for(identity: str) -> IssueRepository:
         return IssueRepository(repo, path, identity, root["issues"][identity]["revision"])
 
-    def progress(identity):
+    def progress(identity: str) -> None:
         view = view_for(identity)
         data, sha = view.read(path)
-        primary = json.loads(data)
+        primary = load_record(data)
         if "issue" not in primary:
             return
         if not dependencies.eligible(view, path, config, files):
             return
         data, sha = view.read(path)
-        primary = json.loads(data)
+        primary = load_record(data)
         if primary.get("children") and primary["stage"] == "implement":
             for child in primary["children"].values():
                 if child["stage"] == "planned":
@@ -196,7 +220,7 @@ def advance(repo, path, config, files, *, retry=False, target=None, selected=Non
                     jira_only=True,
                 )
             integration.combine(view, path, config, files)
-            if json.loads(view.read(path)[0])["stage"] == "implement":
+            if load_record(view.read(path)[0])["stage"] == "implement":
                 return
         delivery.advance(view, path, config, files, retry=retry)
         review.advance(view, path, config, files, retry=retry)
@@ -208,7 +232,7 @@ def advance(repo, path, config, files, *, retry=False, target=None, selected=Non
                 selected if selected is not None else [target] if target else list(root["issues"])
             )
 
-            def create(identity):
+            def create(identity: str) -> None:
                 delivery.advance(
                     view_for(identity), path, config, files, retry=retry, jira_only=True
                 )
@@ -225,7 +249,7 @@ def advance(repo, path, config, files, *, retry=False, target=None, selected=Non
                     # Link only waiting consumers, using their own approved files.
                     from . import controls
 
-                    latest = json.loads(repo.read(path)[0])["issues"]
+                    latest = load_record(repo.read(path)[0])["issues"]
                     for name, node in latest.items():
                         if (
                             node["stage"] == "prerequisite"
@@ -242,14 +266,16 @@ def advance(repo, path, config, files, *, retry=False, target=None, selected=Non
     return True
 
 
-def check_watch(repo, path, config, record, files):
+def check_watch(
+    repo: Repository, path: str, config: JsonObject, record: JsonObject, files: dict[str, str]
+) -> None:
     from . import controls
 
-    root = json.loads(repo.read(path)[0])
+    root = load_record(repo.read(path)[0])
     if root["issues"][record["portfolio_id"]]["revision"] != record["revision"]:
         return
 
-    def view(identity):
+    def view(identity: str) -> IssueRepository:
         return IssueRepository(repo, path, identity, root["issues"][identity]["revision"])
 
     try:
@@ -270,11 +296,13 @@ def check_watch(repo, path, config, record, files):
         checks.advance(view(record["portfolio_id"]), path, config, files)
 
 
-def resume(repo, path, config, files, target):
+def resume(
+    repo: Repository, path: str, config: JsonObject, files: dict[str, str], target: str | None
+) -> bool:
     """Manual recheck only. Repeat requests never reopen a satisfied gate."""
     view = IssueRepository(repo, path, target)
     data, token = view.read(path)
-    node = json.loads(data)
+    node = load_record(data)
     if node["stage"] not in ("release", "closed-dependency") or node["status"] != "waiting":
         return False
     save = view.saver(node, token)

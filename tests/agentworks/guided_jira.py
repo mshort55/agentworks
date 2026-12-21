@@ -1,5 +1,12 @@
 """Single-issue Jira service double for the controlled Codex turn."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
 import json
 import sys
 from pathlib import Path
@@ -7,10 +14,13 @@ from pathlib import Path
 import pagination as bug
 
 store = Path("jira.json")
-state = json.loads(store.read_text()) if store.exists() else dict(calls=[], comments=[], links=[])
+state: JsonObject = (
+    json.loads(store.read_text()) if store.exists() else dict(calls=[], comments=[], links=[])
+)
 operation = sys.argv[1]
 data = json.loads(sys.argv[2]) if len(sys.argv) > 2 else None
 if operation == "create":
+    assert data is not None
     assert "issue" not in state and state["calls"][-1] == "search"
     state["issue"] = dict(key=bug.ISSUE, status="New", **data)
 elif operation == "transition":

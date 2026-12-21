@@ -1,5 +1,7 @@
 """Native Codex at both ends with scripted Responses in a private network namespace."""
 
+from __future__ import annotations
+
 import json
 import os
 import shlex
@@ -16,11 +18,11 @@ class Native(test_hosted.Hosted):
     project = "LAB"
     invoke = guided_codex.Guided.invoke
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.codex = subprocess.check_output(["codex", "--version"], text=True).strip()
         super().setUp()
 
-    def test_native(self):
+    def test_native(self) -> None:
         from acceptance.loopback import enable_loopback
 
         enable_loopback()
@@ -29,7 +31,9 @@ class Native(test_hosted.Hosted):
 
         history = start(self, self.home)
         (self.home / ".env").write_text("JIRA_SERVER_URL=https://untrusted.invalid")
-        (self.home / "native").write_text(shutil.which("codex"))
+        binary = shutil.which("codex")
+        assert binary and self.project
+        (self.home / "native").write_text(binary)
         src = test_hosted.ROOT / "skills/agentworks-automated"
         skill = Path(os.environ["CODEX_HOME"]) / "skills/agentworks-automated"
         shutil.copytree(src, skill)
@@ -61,7 +65,7 @@ class Native(test_hosted.Hosted):
         os.mkfifo(request)
         os.mkfifo(reply)
 
-        def runner():
+        def runner() -> None:
             key = request.read_text()
             job = subprocess.run(
                 [self.home / "gh", "dispatch", key],

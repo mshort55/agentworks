@@ -1,17 +1,23 @@
 """Local gh API transport for publication worker tool calls and independent readback."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import sys
 from pathlib import Path
 from urllib.parse import unquote
 
 
-def program(source):
+def program(source: str) -> str:
     command = repr([sys.executable, "-I", str(Path(__file__).resolve())])[1:-1]
     return source.replace('"/usr/local/bin/gh"', command)
 
 
-def gh():
+def gh() -> JsonObject | list[list[JsonObject]] | None:
     home = Path.cwd().parent
     p = json.loads(Path("assignment.json").read_bytes())["permission"]
     assert "github-write" in json.loads(Path("providers").read_bytes())
@@ -27,7 +33,7 @@ def gh():
 
             return history(home, path)
         return [[dict(ref="refs/heads/" + branch, object=dict(sha="a" * 40))]]
-    matches = []
+    matches: list[JsonObject] = []
     for file in home.glob("draft*.json"):
         row = json.loads(file.read_bytes())
         if row["branch"] == p["branch"] and row["destination"] == p["target"]:
@@ -55,6 +61,7 @@ def gh():
             ],
         ]
     if path.endswith("/pulls"):
+        assert data is not None
         assert data["head"] == "dev:fix/pages" and data["draft"] and not matches
         with (home / "draft.json").open("x") as out:
             json.dump(

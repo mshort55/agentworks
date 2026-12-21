@@ -1,5 +1,14 @@
 """Single controlled Codex interactions inside the isolated verifier."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from acceptance.loopback import Reply, Request
+    from agentworks.contracts import JsonObject
 import json
 import os
 import re
@@ -22,18 +31,26 @@ PLUGIN = "agentworks"
 
 
 class Guided(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.product = bug.seed(self.root)
 
-    def invoke(self, skill, name, request, commands, readonly=False, summarize=None):
+    def invoke(
+        self,
+        skill: Path,
+        name: str,
+        request: str,
+        commands: list[str],
+        readonly: bool = False,
+        summarize: Callable[[list[str]], str] | None = None,
+    ) -> list[str]:
         prompt = f"${name} {request}"
-        outputs = []
-        chunks = []
+        outputs: list[str] = []
+        chunks: list[str] = []
 
-        def respond(body):
+        def respond(body: Request) -> Reply:
             messages = [i["content"][0]["text"] for i in body["input"] if i.get("role") == "user"]
             self.assertIn(prompt, messages)
             injected = [m for m in messages if m.startswith("<skill>")]
@@ -42,7 +59,12 @@ class Guided(unittest.TestCase):
             self.assertIn(skill.read_text().strip(), injected[0])
             # Codex may append a developer message after a long-running command yields.
             result = next(
-                (i for i in reversed(body["input"]) if i["type"] == "function_call_output"), None
+                (
+                    i
+                    for i in reversed(body["input"])
+                    if i["type"] == "function_call_output" and "output" in i
+                ),
+                None,
             )
             if result:
                 header, chunk = result["output"].split("Output:\n", 1)
@@ -83,7 +105,7 @@ class Guided(unittest.TestCase):
         self.assertEqual(len(commands), len(outputs))
         return outputs
 
-    def test_invocation_before_work_approval(self):
+    def test_invocation_before_work_approval(self) -> None:
         for name in ("agentworks-automated", "agentworks-guided"):
             skill = next(
                 Path(os.environ["CODEX_HOME"]).glob(f"plugins/cache/*/*/*/skills/{name}/SKILL.md")
@@ -100,13 +122,13 @@ class Guided(unittest.TestCase):
             ["plan.md", "product", "spec.md"], sorted(p.name for p in self.root.iterdir())
         )
 
-    def test_new_bug(self):
+    def test_new_bug(self) -> None:
         self.deliver(False)
 
-    def test_assigned_bug(self):
+    def test_assigned_bug(self) -> None:
         self.deliver(True)
 
-    def deliver(self, reused):
+    def deliver(self, reused: bool) -> None:
         skill = next(
             Path(os.environ["CODEX_HOME"]).glob(
                 "plugins/cache/*/*/*/skills/agentworks-guided/SKILL.md"
@@ -160,7 +182,7 @@ class Guided(unittest.TestCase):
                 )
             )
 
-        def jira(operation, data=None):
+        def jira(operation: str, data: JsonObject | str | None = None) -> str:
             return shlex.join(
                 [
                     "python3",
@@ -170,7 +192,7 @@ class Guided(unittest.TestCase):
                 ]
             )
 
-        def consult(*names):
+        def consult(*names: str) -> str:
             paths = [selection / n / "SKILL.md" for n in names]
             if role("issues") in names:
                 paths.extend(
@@ -300,7 +322,7 @@ class Guided(unittest.TestCase):
         self.assertIn("parallel sub-agents", parent[-1])
         self.assertIn("code-review", skill.read_text())
 
-        def reviewer(axis):
+        def reviewer(axis: str) -> str:
             prompt = axis + " review only. Inspect " + head
             if axis == "Spec":
                 prompt += " " + bug.ISSUE + " " + bug.SPEC
@@ -312,9 +334,9 @@ class Guided(unittest.TestCase):
                     .split("### 4.")[0]
                 )
 
-            def respond(body):
+            def respond(body: Request) -> Reply:
                 last = body["input"][-1]
-                if last["type"] == "function_call_output":
+                if last["type"] == "function_call_output" and "output" in last:
                     self.assertIn(head, last["output"])
                     self.assertIn("Review the CLI", last["output"])
                     self.assertIn("test_pages.py", last["output"])

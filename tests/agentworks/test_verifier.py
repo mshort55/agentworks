@@ -5,23 +5,25 @@ import io
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
 from .acceptance import cli, selection, session
+from .acceptance.records import Check
 
 
 class Selection(unittest.TestCase):
-    def test_exact_check(self):
+    def test_exact_check(self) -> None:
         row = dict(id="tiny.one", scope="original", group="tiny", step=1, mode="local")
-        invoked = []
+        invoked: list[Check] = []
 
-        def spy(args):
+        def spy(args: Namespace) -> dict[str, object]:
             invoked.extend(selection.exact(selection.query(args)))
             return {}
 
         with (
-            patch.object(selection, "catalog", return_value={row["id"]: row}),
+            patch.object(selection, "catalog", return_value={"tiny.one": row}),
             patch.object(cli, "session", side_effect=spy),
             contextlib.redirect_stderr(io.StringIO()),
             contextlib.redirect_stdout(io.StringIO()),
@@ -56,7 +58,7 @@ class Selection(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(session, "perform") as worker,
-            patch.object(selection, "catalog", return_value={row["id"]: row}),
+            patch.object(selection, "catalog", return_value={"tiny.one": row}),
         ):
             root = Path(folder) / ("e" * 24)
             session.write(
@@ -80,9 +82,9 @@ class Selection(unittest.TestCase):
                 session.session(args)
             worker.assert_not_called()
 
-    def test_bound_inputs(self):
+    def test_bound_inputs(self) -> None:
         import json
-        from types import SimpleNamespace
+        from dataclasses import replace
 
         from tools import organization
 
@@ -91,17 +93,29 @@ class Selection(unittest.TestCase):
         example = (organization.ROOT / "organization.example.json").read_bytes()
         selected = organization.selection(json.loads(example))
         name = selected.skills["issues"] + "/SKILL.md"
-        reviewed = SimpleNamespace(
-            manifest={"dummy": True}, installed={name: b"approved test fixture"}, selection=selected
+        reviewed = organization.Verified(
+            Path("fixture"),
+            "a" * 40,
+            {selected.skills["issues"] + "/SKILL.md": b"approved test fixture"},
+            selected,
         )
-        selections = []
+        selections: list[bytes] = []
 
-        def stage(root, destination, skills, **options):
+        def stage(
+            root: Path,
+            destination: Path,
+            skills: Path,
+            *,
+            selected: organization.Selection,
+            project: str,
+            playground: str,
+            jira_source: str,
+        ) -> None:
             self.assertEqual(skills, root / "skills")
-            self.assertEqual(options["selected"], selected)
-            self.assertEqual(options["project"], "LAB")
-            self.assertEqual(options["playground"], "dev/agentworks-playground")
-            self.assertTrue(options["jira_source"].endswith("#" + "a" * 40))
+            self.assertEqual(selected, reviewed.selection)
+            self.assertEqual(project, "LAB")
+            self.assertEqual(playground, "dev/agentworks-playground")
+            self.assertTrue(jira_source.endswith("#" + "a" * 40))
             selections.append((root / name).read_bytes())
             destination.mkdir()
 
@@ -122,7 +136,7 @@ class Selection(unittest.TestCase):
             self.assertEqual([reviewed.installed[name]], selections[1:])
             self.assertNotEqual(staging.identity(reviewed), staging.identity(None))
             self.assertNotEqual(
-                staging.identity(reviewed), staging.identity(SimpleNamespace(manifest={}))
+                staging.identity(reviewed), staging.identity(replace(reviewed, revision="b" * 40))
             )
 
             row = dict(
@@ -153,7 +167,7 @@ class Selection(unittest.TestCase):
                 verdicts=None,
             )
             with (
-                patch.object(selection, "catalog", return_value={row["id"]: row}),
+                patch.object(selection, "catalog", return_value={"tiny.one": row}),
                 patch.object(session, "perform") as worker,
                 self.assertRaisesRegex(ValueError, "current catalog"),
             ):

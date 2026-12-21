@@ -5,36 +5,85 @@ import re
 import sys
 from hashlib import sha256
 from pathlib import Path
+from typing import NotRequired, TypedDict, TypeGuard, cast
 
 if __name__ == "__main__":
     # A normal invocation must leave the managed plugin inventory unchanged.
     sys.dont_write_bytecode = True
 
-from publish import CREDIT, command, issue_keys, require
+from publish import CREDIT, Issues, command, issue_keys, require
 
 
-def matching_reports(reports, head, scope):
-    if not isinstance(reports, dict) or set(reports) != {"Spec", "Standards"}:
+class Context(Issues):
+    target: str
+    source: str
+    base: str
+    branch: str
+    approved: dict[str, str]
+    reports: NotRequired[object]
+    clarifications: NotRequired[list[object]]
+
+
+class Resume(TypedDict):
+    next: str
+    head: str
+    scope: NotRequired[str]
+    comment: NotRequired[str]
+    batches: NotRequired[list[str]]
+
+
+class Comment(TypedDict):
+    user: dict[str, str]
+    body: str
+    html_url: str
+
+
+class Ref(TypedDict):
+    ref: str
+    repo: dict[str, str]
+    sha: str
+
+
+class PullRequest(TypedDict):
+    body: str
+    head: Ref
+    base: Ref
+    html_url: str
+    draft: bool
+    state: str
+
+
+def _mapping(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def _list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def matching_reports(reports: object, head: str, scope: str) -> bool:
+    if not _mapping(reports) or set(reports) != {"Spec", "Standards"}:
         return False
     if not all(isinstance(report, dict) for report in reports.values()):
         return False
-    pair = reports["Spec"].get("pair")
+    reviews = cast(dict[str, dict[str, object]], reports)
+    pair = reviews["Spec"].get("pair")
     if not isinstance(pair, str) or not pair.strip():
         return False
-    for report in reports.values():
+    for report in reviews.values():
         findings = report.get("findings")
         if (
             report.get("pair") != pair
             or report.get("scope") != scope
             or report.get("reviewed") != head
-            or not isinstance(findings, list)
+            or not _list(findings)
             or not all(isinstance(f, str) and f.strip() for f in findings)
         ):
             return False
     return True
 
 
-def inspect(url, context):
+def inspect(url: str, context: Context) -> Resume:
     target = context["target"]
     require(
         re.fullmatch(r"[\w-]+/[\w.-]+", target, re.ASCII)
@@ -44,10 +93,10 @@ def inspect(url, context):
     )
     number = url.rsplit("/", 1)[1]
 
-    def get(path, *args):
+    def get(path: str, *args: str) -> object:
         return json.loads(command("gh", "api", path, "--hostname", "github.com", *args))
 
-    pr = get(f"repos/{target}/pulls/{number}")
+    pr = cast(PullRequest, get(f"repos/{target}/pulls/{number}"))
     prefix = CREDIT + ".\n\n"
     require(
         pr["body"].startswith(prefix) and pr["body"].count(CREDIT) == 1,
@@ -65,8 +114,11 @@ def inspect(url, context):
         and re.search(r"https://\S+/" + re.escape(context["issue"]) + r"\b", pr["body"]),
         "Clarify the open PR, issue and destinations",
     )
-    account = get("user")["login"]
-    pages = get(f"repos/{target}/issues/{number}/comments", "--paginate", "--slurp")
+    account = cast(dict[str, str], get("user"))["login"]
+    pages = cast(
+        list[list[Comment]],
+        get(f"repos/{target}/issues/{number}/comments", "--paginate", "--slurp"),
+    )
     comments = [
         c
         for page in pages
@@ -90,7 +142,10 @@ def inspect(url, context):
             reviewed, tested = outcome.groups()
         else:
             reviewed = tested = body[:40]
-        history = get(f"repos/{target}/pulls/{number}/commits", "--paginate", "--slurp")
+        history = cast(
+            list[list[dict[str, str]]],
+            get(f"repos/{target}/pulls/{number}/commits", "--paginate", "--slurp"),
+        )
         commits = [entry["sha"] for page in history for entry in page]
         require(
             reviewed in commits
@@ -99,8 +154,11 @@ def inspect(url, context):
             and head in commits,
             "Confirm review commits against this PR",
         )
-        replies = get(f"repos/{target}/pulls/{number}/comments", "--paginate", "--slurp")
-        batches = {}
+        replies = cast(
+            list[list[Comment]],
+            get(f"repos/{target}/pulls/{number}/comments", "--paginate", "--slurp"),
+        )
+        batches: dict[int, str] = {}
         for page in pages + replies:
             for row in page:
                 if row["user"]["login"] != account or not row["body"].startswith(prefix):
@@ -119,7 +177,7 @@ def inspect(url, context):
             and len(set(batches.values())) == len(batches),
             "Confirm CodeRabbit batch count",
         )
-        return dict(
+        return Resume(
             next="checks",
             head=head,
             comment=comments[0]["html_url"],
@@ -143,7 +201,7 @@ def inspect(url, context):
         ).encode()
     ).hexdigest()
     complete = matching_reports(context.get("reports"), head, scope)
-    return dict(next="assess" if complete else "pair", head=head, scope=scope)
+    return Resume(next="assess" if complete else "pair", head=head, scope=scope)
 
 
 if __name__ == "__main__":

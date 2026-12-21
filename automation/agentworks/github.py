@@ -1,5 +1,14 @@
 """All private repository access goes through the authenticated gh CLI."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, cast, overload
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .portfolio import IssueRepository
+
+    type Store = Repository | IssueRepository
 import base64
 import json
 import os
@@ -13,7 +22,45 @@ TOKENS = {
 }
 
 
-def api(path, method="GET", body=None, *, pages=False, optional=False, audit=False):
+@overload
+def api(
+    path: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    pages: Literal[True],
+    optional: Literal[False] = False,
+    audit: bool = False,
+) -> list[JsonObject]: ...
+@overload
+def api(
+    path: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    pages: Literal[False] = False,
+    optional: Literal[True],
+    audit: bool = False,
+) -> JsonObject | None: ...
+@overload
+def api(
+    path: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    pages: Literal[False] = False,
+    optional: Literal[False] = False,
+    audit: bool = False,
+) -> JsonObject: ...
+def api(
+    path: str,
+    method: str = "GET",
+    body: object = None,
+    *,
+    pages: bool = False,
+    optional: bool = False,
+    audit: bool = False,
+) -> JsonObject | list[JsonObject] | None:
     env = os.environ.copy()
     if os.getenv("GITHUB_EVENT_NAME"):
         token = TOKENS.get("AGENTWORKS_AUDIT_TOKEN" if audit else "GH_TOKEN")
@@ -37,22 +84,24 @@ def api(path, method="GET", body=None, *, pages=False, optional=False, audit=Fal
             return None
         raise RuntimeError(f"{method} {path} failed: {p.stderr.strip()}")
     result = json.loads(p.stdout) if p.stdout else None
-    if pages and (
+    if not pages:
+        return result
+    if (
         not isinstance(result, list)
         or not result
-        or not all(isinstance(page, list) for page in result)
+        or not all(isinstance(page, list) for page in cast(list[object], result))
     ):
         raise ValueError("Incomplete GitHub result")
-    return [item for page in result for item in page] if pages else result
+    return [item for page in cast(list[list[JsonObject]], result) for item in page]
 
 
 class Repository:
-    def __init__(self, owner):
+    def __init__(self, owner: str) -> None:
         self.owner = owner
         self.name = owner + "/agentworks-actions"
         self.root = "repos/" + self.name
 
-    def verify(self):
+    def verify(self) -> JsonObject:
         info = api(self.root)
         if (
             info["owner"]["login"] != self.owner
@@ -67,7 +116,7 @@ class Repository:
                 raise ValueError("Remove the additional writer and dispatch authority")
         return info
 
-    def protected(self, name):
+    def protected(self, name: str) -> str:
         try:
             item = api(self.root + "/environments/agentworks-worker/variables/" + name, audit=True)
             if item["name"] == name and isinstance(item["value"], str):
@@ -76,19 +125,21 @@ class Repository:
             pass
         raise ValueError(f"Run setup to verify the protected {name} variable.")
 
-    def read(self, path):
+    def read(self, path: str) -> tuple[bytes | None, str | None]:
         file = api(self.root + "/contents/" + path, optional=True)
         if file is None:
             return None, None
         return base64.b64decode(file["content"]), file["sha"]
 
-    def put(self, path, data, sha=None):
+    def put(self, path: str, data: bytes, sha: str | bytes | None = None) -> str:
         body = dict(message="agentworks " + path, content=base64.b64encode(data).decode())
+        if isinstance(sha, bytes):
+            raise ValueError("Expected a Git blob SHA, not an issue revision")
         if sha:
             body["sha"] = sha
         return api(self.root + "/contents/" + path, "PUT", body)["commit"]["sha"]
 
-    def create_once(self, path, content):
+    def create_once(self, path: str, content: bytes) -> None:
         try:
             self.put(path, content)
         except RuntimeError as exc:
@@ -98,6 +149,6 @@ class Repository:
             if self.read(path)[0] != content:
                 raise
 
-    def link(self, run, *, collection="runs"):
+    def link(self, run: str | None, *, collection: str = "runs") -> str:
         prefix = f"https://github.com/{self.name}/blob/{self.branch}/{collection}/"
         return prefix + (run + ".json" if run else "")

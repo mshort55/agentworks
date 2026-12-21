@@ -24,8 +24,8 @@ NOTICE_HASH = "5f13c18ea00ea5c1384f41745feeca774079164f7f59a92e4ac0899ad217b26f"
 SETUP = "skills/engineering/setup-matt-pocock-skills"
 
 
-def read_upstream(repo):
-    def git(*args):
+def read_upstream(repo: Path) -> dict[str, bytes]:
+    def git(*args: str) -> bytes:
         result = subprocess.run(
             ["git", "--no-replace-objects", "-C", str(repo), *args],
             capture_output=True,
@@ -45,7 +45,7 @@ def read_upstream(repo):
         raise ValueError("Expected the reviewed public plugin selection")
 
     entries = git("ls-tree", "-rz", REVISION, "--", *paths, SETUP, "LICENSE")
-    files = {}
+    files: dict[str, bytes] = {}
     for record in entries.rstrip(b"\0").split(b"\0"):
         meta, src = record.decode().split("\t", 1)
         mode, kind, oid = meta.split()
@@ -71,7 +71,7 @@ def read_upstream(repo):
     return files
 
 
-def validate(files):
+def validate(files: dict[str, bytes]) -> None:
     """Validate dependency closure and the reviewed upstream layout."""
     for names in (SKILLS, WORKER):
         for name in names:
@@ -85,7 +85,7 @@ def validate(files):
         raise ValueError("Incomplete skill or template inputs")
 
 
-def route_calls(name, text):
+def route_calls(name: str, text: str) -> str:
     """Qualify named calls in this distribution without changing standalone installations."""
     if name in SETUP_REFERENCES:
         setup = "`$agentworks:agentworks-setup`"
@@ -111,7 +111,7 @@ def route_calls(name, text):
     return text
 
 
-def adapt(files):
+def adapt(files: dict[str, bytes]) -> dict[str, bytes]:
     """Keep the comparison source intact and return distribution changes."""
     notice = NOTICE.read_bytes()
     if hashlib.sha256(notice).hexdigest() != NOTICE_HASH:
@@ -124,15 +124,15 @@ def adapt(files):
     return result
 
 
-def generate(repo, *, pristine=False):
+def generate(repo: Path, *, pristine: bool = False) -> dict[str, bytes]:
     files = read_upstream(repo)
     validate(files)
     return files if pristine else adapt(files)
 
 
-def compare(files):
+def compare(files: dict[str, bytes]) -> None:
     roots = [ROOT / "skills" / name for name in SKILLS] + [ROOT / "tools/imports/templates"]
-    installed = {}
+    installed: dict[str, bytes] = {}
     for root in roots:
         if root.is_symlink() or root.resolve() != root:
             raise ValueError("Unexpected link in public import directory")
@@ -145,7 +145,7 @@ def compare(files):
         raise ValueError("Public imports differ. Regenerate into a fresh directory and review.")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, help="Local mattpocock/skills Git checkout")
     parser.add_argument("--output", type=Path, help="Create a fresh directory instead of comparing")

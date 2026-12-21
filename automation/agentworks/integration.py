@@ -1,5 +1,17 @@
 """Run independent contributions together. Only Actions advances the shared ref."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Store
 import json
 import re
 import subprocess
@@ -81,12 +93,12 @@ and ask as above. Test the resolution. Do not hand the conflict back."""
 ERRORS = (ValueError, TypeError, OSError, KeyError, subprocess.CalledProcessError)
 
 
-def git(workspace, sandbox, directory, *args):
+def git(workspace: Workspace, sandbox: str, directory: str, *args: str) -> str:
     cmd = gateway.inside(workspace, sandbox) + ["git", "-C", directory, *args]
     return subprocess.check_output(cmd, text=True).strip()
 
 
-def status(node, evidence, expected):
+def status(node: JsonObject, evidence: JsonObject, expected: str) -> None:
     results.required(evidence, "key", "status")
     if "warning" in evidence:
         results.required(evidence, "warning")
@@ -97,7 +109,9 @@ def status(node, evidence, expected):
         raise ValueError("Unverified Jira transition")
 
 
-def perform(workspace, record, node, stage, files):
+def perform(
+    workspace: Workspace, record: JsonObject, node: JsonObject, stage: str, files: dict[str, str]
+) -> tuple[JsonObject | None, str | None]:
     """One invocation. The caller persists the claim before dispatch."""
     worker = stage in ("contribute", "resolve")
     common = delivery.COMMON.replace("No delegation or merge.", "No delegation or PR merge.")
@@ -127,7 +141,7 @@ Verify the root cause and include cause and before (redacted failure evidence)."
         return None, None
 
 
-def begin(node, stage):
+def begin(node: JsonObject, stage: str) -> None:
     node.update(
         status="running", operation=stage, execution=uuid.uuid4().hex, attempt=review.attempt()
     )
@@ -141,7 +155,7 @@ def begin(node, stage):
     )
 
 
-def finish(node, response):
+def finish(node: JsonObject, response: tuple[JsonObject | None, str | None]) -> None:
     result, thread = response
     if result is None:
         if node.get("recovery"):
@@ -263,7 +277,14 @@ def finish(node, response):
     )
 
 
-def run_step(workspace, record, node, stage, files, save):
+def run_step(
+    workspace: Workspace,
+    record: JsonObject,
+    node: JsonObject,
+    stage: str,
+    files: dict[str, str],
+    save: Callable[[], None],
+) -> None:
     while node["status"] == "queued":
         begin(node, stage)
         save()
@@ -276,7 +297,9 @@ def run_step(workspace, record, node, stage, files, save):
             break
 
 
-def advance_ref(child, read, ref, save):
+def advance_ref(
+    child: JsonObject, read: Callable[..., str], ref: str, save: Callable[[], None]
+) -> None:
     value = child["candidate"]
     start, tested = value["start"], value["tested"]
     directory = child["directory"]
@@ -304,9 +327,9 @@ def advance_ref(child, read, ref, save):
     save()
 
 
-def combine(repo, path, config, files):
+def combine(repo: Store, path: str, config: JsonObject, files: dict[str, str]) -> None:
     raw, sha = repo.read(path)
-    record = json.loads(raw)
+    record = load_record(raw)
     if record["stage"] != "implement" or record["status"] not in ("queued", "running"):
         return
     workspace = gateway.connect(config)
@@ -326,7 +349,7 @@ def combine(repo, path, config, files):
                     node.update(status="queued", recovery=True)
     record["coordinator"] = review.attempt()
 
-    def save():
+    def save() -> None:
         nonlocal sha
         data = json.dumps(record).encode()
         repo.put(path, data, sha)
@@ -334,7 +357,7 @@ def combine(repo, path, config, files):
         if current != data:
             raise RuntimeError("Superseded integration")
 
-    def read(directory, *args):
+    def read(directory: str, *args: str) -> str:
         return git(workspace, sandbox, directory, *args)
 
     save()
@@ -369,7 +392,7 @@ def combine(repo, path, config, files):
             record.update(initialized=True)
             save()
         while True:
-            batch = []
+            batch: list[JsonObject] = []
             for node in children.values():
                 if "issue" not in node or node["status"] != "queued" or "transition" in node:
                     continue

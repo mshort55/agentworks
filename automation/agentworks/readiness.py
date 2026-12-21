@@ -1,5 +1,15 @@
 """A setup request and two independently claimed jobs per installation attempt."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object, load_record
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Repository
 import json
 import re
 import subprocess
@@ -13,11 +23,11 @@ from .hosted import require
 CURRENT = "setup/current.json"
 
 
-def latest(repo):
+def latest(repo: Repository) -> tuple[JsonObject, str | None]:
     data, sha = repo.read(CURRENT)
     if not data:
         return {}, sha
-    request = json.loads(data)
+    request = load_record(data)
     fields = {"version", "operation", "installation", "release", "access", "execution", "controls"}
     require(
         set(request) == fields
@@ -32,7 +42,7 @@ def latest(repo):
     return request, sha
 
 
-def renewal(repo, request, failed=None):
+def renewal(repo: Repository, request: JsonObject, failed: JsonObject | None = None) -> str:
     original = request["execution"]
     path = f"setup/renewals/{original}.json"
     raw, sha = repo.read(path)
@@ -48,7 +58,7 @@ def renewal(repo, request, failed=None):
     return key
 
 
-def waiting(repo):
+def waiting(repo: Repository) -> bool:
     request, _ = latest(repo)
     if not request:
         return False
@@ -61,7 +71,13 @@ def waiting(repo):
     )
 
 
-def start(repo, info, config, request, binding):
+def start(
+    repo: Repository,
+    info: JsonObject,
+    config: JsonObject,
+    request: JsonObject | None,
+    binding: JsonObject,
+) -> None:
     """Claim the probe before registering the worker. Old pushes and early ticks cannot obtain access."""
     current, _ = latest(repo)
     if not current or (request and current != request):
@@ -70,7 +86,7 @@ def start(repo, info, config, request, binding):
     require(
         current["installation"] == config["installation"]
         and current["release"] == binding["release"]
-        and json.loads(repo.read(f"requests/{key}.json")[0]) == current,
+        and load_record(repo.read(f"requests/{key}.json")[0]) == current,
         "workflow",
     )
     result = hosted.report()
@@ -91,7 +107,7 @@ def start(repo, info, config, request, binding):
     progress(repo, status(repo, config, result, current))
 
 
-def progress(repo, checked):
+def progress(repo: Repository, checked: JsonObject) -> None:
     path = f"setup/attempts/{checked['execution']}.json"
     previous, sha = repo.read(path)
     data = json.dumps(checked).encode()
@@ -99,7 +115,7 @@ def progress(repo, checked):
         repo.put(path, data, sha)
 
 
-def dispatch(repo, current):
+def dispatch(repo: Repository, current: JsonObject) -> None:
     key = f"requests/{current['execution']}.json"
     content = json.dumps(current).encode()
     try:
@@ -111,7 +127,7 @@ def dispatch(repo, current):
         )
 
 
-def cleanup(workspace, job, *, plan=False):
+def cleanup(workspace: Workspace, job: JsonObject, *, plan: bool = False) -> None:
     """Reconcile only a marked read-only worker belonging to this execution."""
     saved = job["cleanup"]
     proof = job["proof"]
@@ -135,11 +151,11 @@ def cleanup(workspace, job, *, plan=False):
         return
 
 
-def reconcile(repo, workspace, checked):
+def reconcile(repo: Repository, workspace: Workspace, checked: JsonObject) -> bool:
     key = checked["proof"]["execution"]
     path = f"setup/{key}.json"
     data, sha = repo.read(path)
-    job = json.loads(data)
+    job = load_record(data)
     require(job["proof"] == checked["proof"], "evidence")
     cleanup(workspace, job)
     if "uncertain" in job["cleanup"].values():
@@ -161,7 +177,9 @@ def reconcile(repo, workspace, checked):
     return True
 
 
-def interrupted_probe(repo, workspace, current, key, plan):
+def interrupted_probe(
+    repo: Repository, workspace: Workspace, current: JsonObject, key: str, plan: bool
+) -> bool:
     """A missing receipt alone cannot retire an Actions claim."""
     config = workspace.config
     from .github import api
@@ -170,7 +188,7 @@ def interrupted_probe(repo, workspace, current, key, plan):
     raw = repo.read(f"setup/claims/{key}.json")[0]
     if not raw:
         return False
-    claim = json.loads(raw)
+    claim = load_record(raw)
     event = "push" if key == current["execution"] else "schedule"
     require(
         claim["event"] == event
@@ -213,7 +231,14 @@ def interrupted_probe(repo, workspace, current, key, plan):
     return True
 
 
-def inspect(repo, config, result, access, plan, workspace):
+def inspect(
+    repo: Repository,
+    config: JsonObject,
+    result: JsonObject,
+    access: str,
+    plan: bool,
+    workspace: Workspace,
+) -> JsonObject:
     current, sha = latest(repo)
     scope = dict(
         version=2,
@@ -246,7 +271,7 @@ def inspect(repo, config, result, access, plan, workspace):
             progress(repo, checked)
             dispatch(repo, current)
             return status(repo, config, result, current)
-        require(json.loads(raw) == current, "evidence")
+        require(load_record(raw) == current, "evidence")
         checked = status(repo, config, result, current)
         if checked["first_incomplete"] in ("probe", "renewal"):
             key = renewal(repo, current) if checked["jobs"] else current["execution"]
@@ -295,7 +320,9 @@ def inspect(repo, config, result, access, plan, workspace):
     return status(repo, config, result, current)
 
 
-def status(repo, config, result, current):
+def status(
+    repo: Repository, config: JsonObject, result: JsonObject, current: JsonObject
+) -> JsonObject:
     execution = current["execution"]
     first = hosted.receipt(repo, config, result.copy(), execution)
     link = f"https://github.com/{repo.name}/blob/{repo.branch}/setup/attempts/{execution}.json"
@@ -351,7 +378,7 @@ def status(repo, config, result, current):
     return report
 
 
-def qualify(repo, config, report):
+def qualify(repo: Repository, config: JsonObject, report: JsonObject) -> None:
     checks, evidence = permissions.inspect(repo, config, report["release"])
     report["checks"] = checks
     bound = evidence.get("scope") == report["proof"]["scope"]
@@ -360,7 +387,7 @@ def qualify(repo, config, report):
     second = report["jobs"][1]
     if (
         bound
-        and isinstance(offline, dict)
+        and is_object(offline)
         and set(offline) == {"execution", "attempt", "start", "end", "readback"}
         and offline["execution"] == report["execution"]
         and offline["attempt"] == second["attempt"]
@@ -411,7 +438,7 @@ def qualify(repo, config, report):
         )
 
 
-def verify(repo, config, pin, *, delivery=True):
+def verify(repo: Repository, config: JsonObject, pin: str, *, delivery: bool = True) -> None:
     """Check the current attempt and independently matched controls on both sides of dispatch."""
     current, _ = latest(repo)
     require(
@@ -419,7 +446,7 @@ def verify(repo, config, pin, *, delivery=True):
         "installation",
     )
     require(
-        current == json.loads(repo.read(f"requests/{current['execution']}.json")[0]), "evidence"
+        current == load_record(repo.read(f"requests/{current['execution']}.json")[0]), "evidence"
     )
     result = hosted.report()
     hosted.installation(repo, repo.verify(), config, pin, result)
@@ -433,7 +460,7 @@ def verify(repo, config, pin, *, delivery=True):
 MENTION = "setup/mention.json"
 
 
-def notify(repo, result, opt_in):
+def notify(repo: Repository, result: JsonObject, opt_in: bool) -> JsonObject:
     status = result["notification"] = dict(
         post="skipped",
         closure="skipped",
@@ -444,10 +471,10 @@ def notify(repo, result, opt_in):
     try:
         raw, sha = repo.read(MENTION)
         if opt_in and result["state"] != "blocked" and raw:
-            previous = json.loads(raw)
+            previous = load_record(raw)
             event = previous["execution"]
             require(re.fullmatch("[0-9a-f]{32}", event), "evidence")
-            saved = json.loads(repo.read(f"setup/mentions/{event}.json")[0] or "{}")
+            saved = load_record(repo.read(f"setup/mentions/{event}.json")[0] or "{}")
             if (
                 saved.get("post") not in ("verified", "denied")
                 or saved.get("closure") != "verified"
@@ -477,7 +504,7 @@ def notify(repo, result, opt_in):
             repo.put(MENTION, raw, sha)
             repo.put(f"requests/{event}.json", raw)
         if raw:
-            event = json.loads(raw)["execution"]
+            event = load_record(raw)["execution"]
             require(re.fullmatch("[0-9a-f]{32}", event), "evidence")
             data = repo.read(f"setup/mentions/{event}.json")[0]
             saved = json.loads(data or "{}")
@@ -492,7 +519,7 @@ def notify(repo, result, opt_in):
     return result
 
 
-def mention(repo, request, pin):
+def mention(repo: Repository, request: JsonObject, pin: str) -> None:
     from . import notifications
 
     current, _ = latest(repo)
@@ -503,7 +530,7 @@ def mention(repo, request, pin):
         or pin != current["release"]
     ):
         return
-    saved = json.loads(repo.read(MENTION)[0])
+    saved = load_record(repo.read(MENTION)[0])
     if request["operation"] == "reconcile-mention":
         if saved["execution"] == request["previous"] and re.fullmatch(
             "[0-9a-f]{32}", saved["execution"]

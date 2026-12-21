@@ -4,9 +4,11 @@ import importlib.util
 import json
 import shutil
 import subprocess
+from argparse import Namespace
 from collections import Counter
+from typing import NotRequired, TypedDict
 
-from .records import SKILL, catalog
+from .records import SKILL, Assessment, Check, Result, catalog
 
 SCOPES = ("original", "setup", "interaction", "journey", "control")
 QUICK = "bin/verify-agentworks list --json"
@@ -19,15 +21,44 @@ HUMAN = [
 ]
 
 
-def query(args):
+class Counts(TypedDict):
+    planned: int
+    selected: int
+    completed: int
+    passed: int
+    outstanding: int
+    states: dict[str, int]
+
+
+type Coverage = dict[str, Counts | dict[str, dict[str, int]]]
+
+
+class Report(TypedDict):
+    state: str
+    reason: str
+    authority: str
+    selection: dict[str, str]
+    coverage: Coverage
+    results: list[Result]
+    skill: str
+    next_action: str
+    pending_decisions: list[str]
+    remaining: NotRequired[list[str]]
+    run: NotRequired[str]
+    mode: NotRequired[str]
+    owner: NotRequired[int]
+    evidence: NotRequired[str]
+
+
+def query(args: Namespace) -> dict[str, str]:
     for key in ("check", "group", "feature", "suite", "search"):
         if getattr(args, key):
             return {key: getattr(args, key)}
     return {}
 
 
-def select(selection):
-    def matches(c):
+def select(selection: dict[str, str]) -> list[Check]:
+    def matches(c: Check) -> bool:
         if "search" in selection:
             return selection["search"].casefold() in json.dumps(c).casefold()
         if "check" in selection:
@@ -45,7 +76,7 @@ def select(selection):
     )
 
 
-def exact(selection):
+def exact(selection: dict[str, str]) -> list[Check]:
     if set(selection) != {"check"}:
         raise ValueError("Execution requires one exact --check ID.")
     checks = select(selection)
@@ -54,14 +85,14 @@ def exact(selection):
     return checks
 
 
-def diagnosis(c):
+def diagnosis(c: Check) -> Assessment:
     if c["mode"] == "live":
         return (
             "blocked",
             "Live checks are disabled",
             "Obtain separate authorization and a live verification plan.",
         )
-    missing = []
+    missing: list[str] = []
     needs = list(c.get("requires", []))
     if c["scope"] != "control":
         needs.extend(["git", "unshare"])
@@ -93,11 +124,11 @@ def diagnosis(c):
     )
 
 
-def coverage(rows):
-    def count(items, planned):
+def coverage(rows: list[Result]) -> Coverage:
+    def count(items: list[Result], planned: int) -> Counts:
         states = Counter(item["state"] for item in items)
         completed = states["passed"] + states["failed"]
-        return dict(
+        return Counts(
             planned=planned,
             selected=len(items),
             completed=completed,
@@ -107,7 +138,7 @@ def coverage(rows):
         )
 
     planned = Counter(c["scope"] for c in catalog().values())
-    totals = {
+    totals: Coverage = {
         scope: count([r for r in rows if r["scope"] == scope], n) for scope, n in planned.items()
     }
     totals["product"] = count(
@@ -121,17 +152,17 @@ def coverage(rows):
     return totals
 
 
-def index(args):
+def index(args: Namespace) -> Report:
     selection = query(args)
-    rows = []
+    rows: list[Result] = []
     for c in select(selection):
         state, reason, action = (
             ("listed", c["action"], "bin/verify-agentworks doctor --check " + c["id"])
             if args.command != "doctor"
             else diagnosis(c)
         )
-        rows.append(dict(c, state=state, reason=reason, next_action=action))
-    return dict(
+        rows.append({**c, "state": state, "reason": reason, "next_action": action})
+    return Report(
         state="diagnosis" if not args.command else args.command,
         skill=SKILL,
         selection=selection,

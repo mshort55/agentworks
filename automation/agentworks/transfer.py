@@ -1,10 +1,20 @@
 """Coordinate a one-use OpenShell service. Only the sandboxes handle Git data."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
+    from .gateway import Workspace
 import json
 import re
 import secrets
 import select
 import subprocess
+from collections.abc import Mapping
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -13,21 +23,21 @@ from . import gateway, git_transfer, hosted, openshell, ownership, sandbox, targ
 from .github import Repository
 
 
-def require(condition):
+def require(condition: object) -> None:
     if not condition:
         raise ValueError(
             "Unverified private transfer. Inspect retained work and service access before Retry."
         )
 
 
-def host(config, source):
+def host(config: Mapping[str, object], source: str) -> str:
     ownership.path(source)
     proof = targets.transfer(config)
     require(all(proof.get(k) is True for k in ("private_https", "secret_stdin", "safe_restart")))
     return f"{config['workspace']}--{source}--git.{proof['domain']}"
 
 
-def route(config, permission):
+def route(config: JsonObject, permission: JsonObject) -> JsonObject:
     endpoint = dict(
         host=host(config, permission["source"]),
         port=443,
@@ -61,7 +71,7 @@ def route(config, permission):
     )
 
 
-def phase(workspace, name):
+def phase(workspace: Workspace, name: str) -> str:
     actual = sandbox.get(workspace, name)
     claim = ownership.verify(workspace, name, actual)
     require(
@@ -71,7 +81,7 @@ def phase(workspace, name):
     return actual["phase"]
 
 
-def stop(workspace, name):
+def stop(workspace: Workspace, name: str) -> None:
     try:
         if phase(workspace, name) != "Stopped":
             openshell.run(*workspace.command, "stop", name)
@@ -82,7 +92,7 @@ def stop(workspace, name):
         ) from None
 
 
-def services(workspace, name):
+def services(workspace: Workspace, name: str) -> list[JsonObject]:
     raw = openshell.run(*workspace.command[:-1], "service", "list", name, "-o", "json")
     value = json.loads(raw, object_pairs_hook=openshell.unique)
     require(
@@ -93,7 +103,7 @@ def services(workspace, name):
     return value["services"]
 
 
-def record(workspace, name, old, new):
+def record(workspace: Workspace, name: str, old: JsonObject, new: JsonObject) -> None:
     repo = Repository(workspace.config["owner"])
     saved, sha = ownership.read(repo, workspace.config, name)
     require(saved.get("transfer") == old)
@@ -101,7 +111,7 @@ def record(workspace, name, old, new):
     repo.put(ownership.path(name), json.dumps(saved).encode(), sha)
 
 
-def cleanup(workspace, name):
+def cleanup(workspace: Workspace, name: str) -> None:
     """A stopped sandbox retains service definitions. Reconcile only our saved endpoint."""
     pending = ownership.lookup(workspace, name).get("transfer")
     entries = services(workspace, name)
@@ -114,7 +124,7 @@ def cleanup(workspace, name):
         record(workspace, name, pending, None)
 
 
-def resume(workspace, name):
+def resume(workspace: Workspace, name: str) -> None:
     host(workspace.config, name)
     cleanup(workspace, name)
     require(phase(workspace, name) == "Stopped")
@@ -122,12 +132,12 @@ def resume(workspace, name):
     require(phase(workspace, name) == "Ready")
 
 
-def worker(workspace, name, operation):
+def worker(workspace: Workspace, name: str, operation: str) -> list[str]:
     program = Path(git_transfer.__file__).read_text()
     return gateway.inside(workspace, name) + ["/usr/bin/python3", "-I", "-c", program, operation]
 
 
-def request(permission):
+def request(permission: JsonObject) -> JsonObject:
     return {
         key: permission[key]
         for key in (
@@ -144,7 +154,9 @@ def request(permission):
 
 
 @contextmanager
-def exporter(workspace, name, permission, token):
+def exporter(
+    workspace: Workspace, name: str, permission: JsonObject, token: str
+) -> Iterator[JsonObject]:
     command = worker(workspace, name, "export")
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -170,7 +182,7 @@ def exporter(workspace, name, permission, token):
                 proc.kill()
 
 
-def handoff(workspace, permission, publisher_name):
+def handoff(workspace: Workspace, permission: JsonObject, publisher_name: str) -> None:
     name = permission["source"]
     try:
         dest = ownership.lookup(workspace, publisher_name)
@@ -247,7 +259,7 @@ def handoff(workspace, permission, publisher_name):
         ) from None
 
 
-def push(workspace, permission, publisher_name):
+def push(workspace: Workspace, permission: JsonObject, publisher_name: str) -> str | None:
     """Read back the exact branch, including when Git lost a push acknowledgement."""
     try:
         require(phase(workspace, permission["source"]) == "Stopped")

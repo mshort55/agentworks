@@ -1,16 +1,22 @@
 """Fixture-only deployment with caller-selected dependencies and no hosted installation."""
 
+from __future__ import annotations
+
 import json
 import os
 import shutil
 import sys
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .records import ROOT
 
+if TYPE_CHECKING:
+    from tools.organization import Verified
 
-def inputs(org_root):
+
+def inputs(org_root: str | None) -> Verified | None:
     if not org_root:
         return None
     sys.path.insert(0, str(ROOT))
@@ -22,13 +28,13 @@ def inputs(org_root):
         sys.path.pop(0)
 
 
-def identity(verified):
+def identity(verified: Verified | None) -> str:
     if verified is None:
         return "synthetic"
     return sha256(json.dumps(verified.manifest, sort_keys=True).encode()).hexdigest()
 
 
-def prepare(repo, verified):
+def prepare(repo: Path, verified: Verified | None) -> None:
     """Only the clean isolated checkout receives dependency files."""
     sys.path.insert(0, str(repo))
     try:
@@ -40,7 +46,7 @@ def prepare(repo, verified):
         else:
             example = json.loads((repo / "organization.example.json").read_bytes())
             selected = organization.selection(example)
-            files = {}
+            files: dict[str, bytes] = {}
             for name in example["files"]:
                 target = selected.installed(name)
                 sample = f"---\nname: {target.split('/')[1]}\ndescription: Synthetic fixture\n---\n\nFixture for {name}\n"
@@ -78,7 +84,7 @@ def prepare(repo, verified):
         sys.path.pop(0)
 
 
-def install():
+def install() -> None:
     """Register only the fixture plugin in this worker's disposable client home."""
     sys.path.insert(0, str(ROOT))
     try:

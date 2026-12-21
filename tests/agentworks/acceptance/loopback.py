@@ -7,10 +7,26 @@ import socket
 import struct
 import subprocess
 import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NotRequired, TypedDict
 
 
-def enable_loopback():
+class Message(TypedDict):
+    type: str
+    output: NotRequired[str]
+    role: NotRequired[str]
+    content: list[dict[str, str]]
+
+
+class Request(TypedDict):
+    input: list[Message]
+
+
+type Reply = tuple[str, str | int]
+
+
+def enable_loopback() -> None:
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("Expected a private network namespace with loopback only")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -21,13 +37,15 @@ def enable_loopback():
             fcntl.ioctl(sock, 0x8914, struct.pack("16sH22x", b"lo", current | 1))
 
 
-def events(reply):
+def events(reply: Reply) -> Iterator[dict[str, object]]:
     kind, value = reply
     token = secrets.token_hex(8)
-    response = dict(id="resp_" + token, object="response", status="in_progress", output=[])
+    response: dict[str, object] = dict(
+        id="resp_" + token, object="response", status="in_progress", output=[]
+    )
     yield dict(type="response.created", response=response)
     if kind == "message":
-        item = dict(
+        item: dict[str, object] = dict(
             type="message",
             role="assistant",
             id="msg_" + token,
@@ -57,18 +75,24 @@ def events(reply):
     )
 
 
-def run(argv, responder, timeout=120, env=None, stdin=None):
+def run(
+    argv: Sequence[str],
+    responder: Callable[[Request], Reply],
+    timeout: float = 120,
+    env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     enable_loopback()
     if "exec" not in argv:
         raise ValueError("Expected a scripted Codex exec invocation")
     position = argv.index("exec") + 1
-    errors = []
+    errors: list[Exception] = []
 
     class Endpoint(BaseHTTPRequestHandler):
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - match the HTTP handler API
             pass
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             if self.path != "/v1/responses":
                 self.send_error(404)
                 return

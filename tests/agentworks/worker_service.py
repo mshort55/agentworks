@@ -1,12 +1,20 @@
 """Controlled OpenShell readback and scripted Codex events for offline workers."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from agentworks.contracts import JsonObject
 import json
 from hashlib import sha256
 
 from skill_inputs import role
 
 
-def registration(name="jira"):
+def registration(name: str = "jira") -> JsonObject:
     import tomllib
     from pathlib import Path
 
@@ -22,7 +30,7 @@ def registration(name="jira"):
     )
 
 
-def projects(*keys):
+def projects(*keys: str) -> JsonObject:
     content = [dict(type="text", text=json.dumps(dict(key=k, name="sensitive"))) for k in keys]
     return dict(
         type="item.completed",
@@ -37,7 +45,7 @@ def projects(*keys):
     )
 
 
-def log_worker(home, task, codex_home):
+def log_worker(home: Path, task: JsonObject, codex_home: Path) -> None:
     skills = codex_home / "skills"
     with (home / "workers").open("a") as log:
         names = sorted(p.parent.name for p in skills.glob("*/SKILL.md"))
@@ -70,7 +78,7 @@ def log_worker(home, task, codex_home):
         )
 
 
-def probe(task, failure=""):
+def probe(task: JsonObject, failure: str = "") -> JsonObject:
     import shlex
     import subprocess
 

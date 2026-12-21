@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from automation.agentworks import intake, release
 from tools import BUILD, ROOT, imports, organization
@@ -16,7 +17,7 @@ DELIVERY = ("agentworks-guided", "agentworks-automated")
 MANIFESTS = (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json")
 
 
-def copy_file(source, destination):
+def copy_file(source: Path, destination: Path) -> None:
     if source.is_symlink() or not source.is_file():
         raise ValueError("Required input missing or unsafe")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -24,7 +25,7 @@ def copy_file(source, destination):
     destination.chmod(0o700 if source.stat().st_mode & 0o111 else 0o600)
 
 
-def copy_skill(skills, name, destination):
+def copy_skill(skills: Path, name: str, destination: Path) -> None:
     source = skills / name
     if skills.is_symlink() or source.is_symlink() or not (source / "SKILL.md").is_file():
         raise ValueError(f"Missing or unsafe skill {name}")
@@ -35,7 +36,7 @@ def copy_skill(skills, name, destination):
             copy_file(path, destination / path.relative_to(skills))
 
 
-def verify_imports(skills):
+def verify_imports(skills: Path) -> None:
     """Validate staged upstream bytes, including the copies used by onboarding."""
     expected = json.loads((ROOT / "tools/imports/distribution.json").read_bytes())
     roots = {f"skills/{name}": skills / name for name in imports.SKILLS}
@@ -50,14 +51,14 @@ def verify_imports(skills):
         raise ValueError("Staged public imports differ from the reviewed distribution")
 
 
-def substitute(path, marker, replacement):
+def substitute(path: Path, marker: str, replacement: str) -> None:
     source = path.read_text()
     if source.count(marker) != 1:
         raise ValueError(f"Unexpected staging input {path.name}")
     path.write_text(source.replace(marker, replacement))
 
 
-def bind_roles(path, selected):
+def bind_roles(path: Path, selected: organization.Selection) -> None:
     """Resolve public capability names only in staged agentworks instructions."""
     names = selected.names
     text = path.read_text()
@@ -67,8 +68,15 @@ def bind_roles(path, selected):
 
 
 def stage_runtime(
-    root, destination, skills, *, selected=None, playground="", project="", jira_source=""
-):
+    root: Path,
+    destination: Path,
+    skills: Path,
+    *,
+    selected: organization.Selection | None = None,
+    playground: str = "",
+    project: str = "",
+    jira_source: str = "",
+) -> str:
     """Copy the runtime from the public tree and bind the verified local inputs."""
     if (playground or project) and not (
         re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", playground)
@@ -95,7 +103,7 @@ def stage_runtime(
     ):
         copy_file(root / path, destination / path)
     runtime = destination / "automation/agentworks"
-    worker = release.WORKER
+    worker: tuple[str, ...] = release.WORKER
     if selected:
         worker = (*imports.WORKER, *selected.worker_names)
         for name in ("delivery", "followup", "gateway", "integration", "review", "release"):
@@ -118,28 +126,30 @@ def stage_runtime(
     return digest
 
 
-def deployment():
+def deployment() -> dict[str, str]:
     path = Path.home() / ".config/agentworks/deployment.json"
     if path.is_symlink():
         raise ValueError("Use a private regular deployment settings file")
     if not path.exists():
         return {}
-    data = json.loads(path.read_bytes(), object_pairs_hook=organization._unique)
+    data: object = json.loads(path.read_bytes(), object_pairs_hook=organization.unique)
     if (
-        not isinstance(data, dict)
+        not organization.is_mapping(data)
         or set(data) - {"playground", "project", "jira_source"}
         or not all(isinstance(v, str) for v in data.values())
     ):
         raise ValueError("Check deployment.json settings")
-    return data
+    return cast(dict[str, str], data)
 
 
-def check_build_directory():
+def check_build_directory() -> None:
     if BUILD.is_symlink() or (BUILD.exists() and not BUILD.is_dir()):
         raise ValueError("Expected a local .build directory")
 
 
-def build(org_root="", *, saved=None):
+def build(
+    org_root: str | Path = "", *, saved: str | Path | None = None
+) -> organization.Verified | None:
     check_build_directory()
     BUILD.mkdir(mode=0o700, exist_ok=True)
     if BUILD.stat().st_uid != os.getuid() or BUILD.stat().st_mode & 0o022:
@@ -180,7 +190,7 @@ def build(org_root="", *, saved=None):
     return verified
 
 
-def clean():
+def clean() -> None:
     check_build_directory()
     organization.clean()
     for name in ("plugin", "cli"):

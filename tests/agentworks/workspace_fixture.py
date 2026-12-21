@@ -1,5 +1,11 @@
 """Simulated managed gateway, with separate administrator and worker registrations."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import os
 import sys
@@ -7,12 +13,12 @@ import time
 from pathlib import Path
 
 
-def reply(data):
+def reply(data: object) -> None:
     print(json.dumps(data))
     sys.exit()
 
 
-def handle(root, home, args, config, failure):
+def handle(root: Path, home: Path, args: list[str], config: JsonObject, failure: str) -> None:
     assert home != root and os.getenv("XDG_CONFIG_HOME") == str(home / ".config")
     assert "AGENTWORKS_WORKER_CLIENT_SECRET" not in os.environ
     if args[4:6] != ["provider", "create"]:
@@ -204,7 +210,7 @@ def handle(root, home, args, config, failure):
     )
 
 
-def clock(root):
+def clock(root: Path) -> float:
     path = root / "worker.env"
     if path.exists():
         return int(json.loads(path.read_text()).get("CLOCK", time.time()))

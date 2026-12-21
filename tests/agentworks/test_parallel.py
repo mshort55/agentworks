@@ -1,11 +1,12 @@
 """Exercise approved plans through the installed workflow and offline services."""
 
 import json
+from collections.abc import Mapping
 
-from test_delivery import DeliveryFixture
+from test_delivery import DeliveryFixture, Run
 
 
-def ticket(name, kind="Task", **fields):
+def ticket(name: str, kind: str = "Task", **fields: object) -> dict[str, object]:
     item = dict(
         id=name,
         type=kind,
@@ -23,23 +24,30 @@ def ticket(name, kind="Task", **fields):
     return dict(item, **fields)
 
 
-class Parallel(DeliveryFixture):
-    def start(self, *items):
+class ParallelFixture(DeliveryFixture):
+    def start(self, *items: Mapping[str, object]) -> Run:
         (self.home / "mode").write_text("")
         (self.home / "tickets.json").write_text(json.dumps(items))
         args = ["submit", "--file", "tickets.json", "--plan", "tickets.json", "--yes"]
-        for repo in sorted({item["target"] for item in items}):
+        targets: set[str] = set()
+        for item in items:
+            target = item["target"]
+            assert isinstance(target, str)
+            targets.add(target)
+        for repo in sorted(targets):
             args.extend(["--target", repo])
         return json.loads(self.cli("status", self.cli(*args).strip()))
 
-    def test_task_under_existing_epic_uses_full_delivery_path(self):
+
+class Parallel(ParallelFixture):
+    def test_task_under_existing_epic_uses_full_delivery_path(self) -> None:
         run = self.start(ticket("config", epic="ENG-1"))
         self.assertEqual("checks", run["stage"], run.get("error"))
         self.assertEqual("ENG-1", run["issue"]["parent"])
         self.assertEqual("feature/config", run["draft"]["branch"])
         self.assertEqual(run["implementation"]["tested"], run["review"]["reviewed"])
 
-    def test_independent_changes_have_distinct_reviews_and_status(self):
+    def test_independent_changes_have_distinct_reviews_and_status(self) -> None:
         run = self.start(ticket("config", "Story"), ticket("options", "Story"))
         self.assertEqual("delivery", run["stage"], run.get("blocker"))
         self.assertEqual(["checks", "checks"], [r["stage"] for r in run["issues"].values()])
@@ -47,10 +55,10 @@ class Parallel(DeliveryFixture):
         self.assertEqual(2, len(self.events("Spec")))
         self.assertEqual(2, len(self.events("Standards")))
 
-    def test_parallel_work_retests_stale_heads_before_releasing_dependent_once(self):
+    def test_parallel_work_retests_stale_heads_before_releasing_dependent_once(self) -> None:
         story = ticket("config", "Story", epic="ENG-1")
 
-        def child(name, *needs):
+        def child(name: str, *needs: str) -> dict[str, object]:
             return dict(
                 story,
                 type="Sub-task",
@@ -89,7 +97,7 @@ class Parallel(DeliveryFixture):
         self.assertEqual(1, len(self.events("Spec")))
         self.assertEqual(["ENG-11", "ENG-12"], self.events("blocks")[0]["keys"])
 
-    def test_upstream_key_after_resume_links_waiting_consumer(self):
+    def test_upstream_key_after_resume_links_waiting_consumer(self) -> None:
         (self.home / "project").touch()
         run = self.start(ticket("library"), ticket("client", depends_on=["merge:library"]))
         self.assertFalse(self.events("links"))
@@ -102,7 +110,7 @@ class Parallel(DeliveryFixture):
         self.cli("check-pr", current["library"]["draft"]["pr"])
         self.assertEqual(["library", "client"], [e["item"] for e in self.events("implement")])
 
-    def test_dependency_watch_never_executes_in_a_replacement_sandbox(self):
+    def test_dependency_watch_never_executes_in_a_replacement_sandbox(self) -> None:
         run = self.start(ticket("library"), ticket("client", depends_on=["merge:library"]))
         client = run["issues"]["client"]
         name = client["sandbox"]
@@ -122,7 +130,7 @@ class Parallel(DeliveryFixture):
         self.cli("check-pr", run["issues"]["library"]["draft"]["pr"])
         self.assertTrue(any("exec" in call and name in call for call in self.requests()[before:]))
 
-    def test_verified_merge_releases_once_while_package_needs_manual_resume(self):
+    def test_verified_merge_releases_once_while_package_needs_manual_resume(self) -> None:
         run = self.start(
             ticket("library"),
             ticket("client", depends_on=["merge:library"]),
@@ -142,11 +150,11 @@ class Parallel(DeliveryFixture):
         self.assertEqual("a" * 40, after["client"]["gates"]["library"]["merge"])
         self.assertFalse(self.events("release"))
 
-    def resume(self, run, target):
+    def resume(self, run: Run, target: str) -> Run:
         self.cli("resume", run["link"], "--issue", target)
         return json.loads(self.cli("status", run["run"]))["issues"][target]
 
-    def test_unmerged_replacement_keeps_installable_release_condition(self):
+    def test_unmerged_replacement_keeps_installable_release_condition(self) -> None:
         run = self.start(ticket("library"), ticket("client", depends_on=["release:library"]))
         pr = run["issues"]["library"]["draft"]["pr"]
         (self.home / "closed").touch()
@@ -171,7 +179,7 @@ class Parallel(DeliveryFixture):
         self.resume(run, "client")
         self.assertEqual(2, len(self.events("implement")))
 
-    def two_repos(self):
+    def two_repos(self) -> Run:
         import shutil
         import subprocess
 
@@ -192,7 +200,7 @@ class Parallel(DeliveryFixture):
             ),
         )
 
-    def test_other_repository_keeps_its_base_push_target_and_commands(self):
+    def test_other_repository_keeps_its_base_push_target_and_commands(self) -> None:
         run = self.two_repos()
         primary = run["issues"]["site"]
         self.assertEqual("checks", primary["stage"], primary.get("error"))
@@ -206,7 +214,7 @@ class Parallel(DeliveryFixture):
         ).items():
             self.assertEqual(value, primary["draft"][k])
 
-    def test_malformed_grouping_or_cycle_blocks_all_jira_creation(self):
+    def test_malformed_grouping_or_cycle_blocks_all_jira_creation(self) -> None:
         one, two = ticket("one", depends_on=["merge:two"]), ticket("two", depends_on=["merge:one"])
         for other in (
             two,
@@ -217,7 +225,7 @@ class Parallel(DeliveryFixture):
             self.assertEqual("failed", run["status"])
         self.assertFalse(self.events("jira"))
 
-    def test_conflict_uses_fresh_resolver_and_tests_both_changes(self):
+    def test_conflict_uses_fresh_resolver_and_tests_both_changes(self) -> None:
         story = ticket("commands", "Story")
         children = [
             dict(story, id=name, type="Sub-task", parent="commands") for name in ("alpha", "beta")
@@ -233,7 +241,7 @@ class Parallel(DeliveryFixture):
         )
         self.assertEqual(b"alpha\nbeta\n", data)
 
-    def test_child_retry_checks_the_retained_checkout_before_git_or_jira(self):
+    def test_child_retry_checks_the_retained_checkout_before_git_or_jira(self) -> None:
         story = ticket("commands", "Story")
         (self.home / "missing-checks").touch()
         run = self.start(story, dict(story, id="alpha", type="Sub-task", parent="commands"))
@@ -250,7 +258,7 @@ class Parallel(DeliveryFixture):
         self.assertFalse(any("exec" in call for call in commands))
         self.assertTrue(any("get" in call and name in call for call in commands))
 
-    def test_missing_evidence_holds_only_the_affected_work(self):
+    def test_missing_evidence_holds_only_the_affected_work(self) -> None:
         story = ticket("commands", "Story")
         children = [
             dict(story, id=name, type="Sub-task", parent="commands") for name in ("alpha", "beta")
@@ -264,13 +272,13 @@ class Parallel(DeliveryFixture):
         self.assertEqual("checks", run["issues"]["independent"]["stage"])
         self.assertEqual(["independent"], [e["item"] for e in self.events("draft")])
 
-    def test_reject_direct_base_push_before_any_jira_work(self):
+    def test_reject_direct_base_push_before_any_jira_work(self) -> None:
         story = ticket("unsafe", "Story", branch="main", push_target="team/app")
         run = self.start(story, dict(story, id="part", type="Sub-task", parent="unsafe"))
         self.assertEqual("failed", run["status"])
         self.assertFalse(self.events("jira"))
 
-    def test_two_children_cannot_share_a_jira_key(self):
+    def test_two_children_cannot_share_a_jira_key(self) -> None:
         (self.home / "duplicate-key").touch()
         story = ticket("flow", "Story")
         run = self.start(
@@ -285,14 +293,14 @@ class Parallel(DeliveryFixture):
         self.assertFalse(self.events("links"))
         self.assertFalse(self.events("draft"))
 
-    def test_repeat_interruption_pauses_only_links_operation(self):
+    def test_repeat_interruption_pauses_only_links_operation(self) -> None:
         (self.home / "interrupt-links").touch()
         run = self.start(ticket("first"), ticket("client", depends_on=["merge:first"]))
         self.assertEqual("failed", run["issues"]["client"]["status"])
         self.assertEqual("checks", run["issues"]["first"]["stage"])
         self.assertEqual(2, len(self.events("links")))
 
-    def test_child_transition_failure_keeps_recovery_on_that_child(self):
+    def test_child_transition_failure_keeps_recovery_on_that_child(self) -> None:
         (self.home / "wrong-transition").touch()
         story = ticket("flow", "Story")
         run = self.start(story, dict(story, id="first", type="Sub-task", parent="flow"))
@@ -300,14 +308,14 @@ class Parallel(DeliveryFixture):
         self.assertEqual("failed", primary["children"]["first"]["status"])
         self.assertFalse(self.events("draft"))
 
-    def test_bug_children_cannot_bypass_regression_evidence(self):
+    def test_bug_children_cannot_bypass_regression_evidence(self) -> None:
         story = ticket("flow", "Bug")
         run = self.start(story, dict(story, id="first", type="Sub-task", parent="flow"))
         primary = run["issues"]["flow"]
         self.assertEqual("failed", primary["status"])
         self.assertFalse(self.events("draft"))
 
-    def test_wait_routes_to_verified_issue_and_continues_other_work(self):
+    def test_wait_routes_to_verified_issue_and_continues_other_work(self) -> None:
         (self.home / "decision").touch()
         run = self.start(
             ticket("decision"), ticket("consumer", depends_on=["merge:decision"]), ticket("other")
@@ -317,7 +325,7 @@ class Parallel(DeliveryFixture):
         self.assertEqual("checks", run["issues"]["other"]["stage"])
         self.assertEqual("prerequisite", run["issues"]["consumer"]["stage"])
 
-    def test_overlapping_watches_release_the_consumer_only_once(self):
+    def test_overlapping_watches_release_the_consumer_only_once(self) -> None:
         import subprocess
 
         run = self.start(ticket("origin"), ticket("consumer", depends_on=["merge:origin"]))
@@ -345,7 +353,7 @@ class Parallel(DeliveryFixture):
             ["origin", "consumer"], [event["item"] for event in self.events("implement")]
         )
 
-    def test_combined_bug_requires_verified_before_and_after(self):
+    def test_combined_bug_requires_verified_before_and_after(self) -> None:
         (self.home / "verified-bug").touch()
         bug = ticket("pages", "Bug")
         run = self.start(bug, dict(bug, id="count", type="Sub-task", parent="pages"))
@@ -355,7 +363,7 @@ class Parallel(DeliveryFixture):
         self.assertEqual("2", primary["implementation"]["after"])
         self.assertEqual("python3 pages.py 11 10", primary["implementation"]["regression"])
 
-    def test_cross_primary_duplicate_jira_key_cannot_create_a_second_draft(self):
+    def test_cross_primary_duplicate_jira_key_cannot_create_a_second_draft(self) -> None:
         (self.home / "duplicate-key").touch()
         a, b = ticket("left", "Story"), ticket("right", "Story")
         run = self.start(
@@ -372,7 +380,7 @@ class Parallel(DeliveryFixture):
         self.assertCountEqual(["complete", "failed"], statuses)
         self.assertEqual(1, len(self.events("draft")))
 
-    def test_same_pr_number_keeps_watches_review_and_recovered_handoffs_separate(self):
+    def test_same_pr_number_keeps_watches_review_and_recovered_handoffs_separate(self) -> None:
         (self.home / "same-number").touch()
         signals = self.home / "signals"
         import time

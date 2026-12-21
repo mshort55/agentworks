@@ -1,5 +1,13 @@
 """Actions result protocol. Only a current task may advance a run."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+from .contracts import is_object, is_rows
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import json
 import math
 import re
@@ -7,36 +15,38 @@ import subprocess
 from datetime import UTC, datetime
 
 
-def timestamp():
+def timestamp() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def required(obj, *fields):
-    if not isinstance(obj, dict) or not all(
+def required(obj: object, *fields: str) -> None:
+    if not is_object(obj) or not all(
         isinstance(obj.get(field), str) and obj[field].strip() for field in fields
     ):
         raise ValueError("Missing evidence: " + ", ".join(fields))
 
 
-def only(obj, *fields):
+def only(obj: object, *fields: str) -> None:
     """Reject extra data before any worker response is saved, including in history."""
-    if not isinstance(obj, dict) or obj.keys() - set(fields):
+    if not is_object(obj) or obj.keys() - set(fields):
         raise ValueError("Unexpected worker result fields")
 
 
-def strings(values):
-    return isinstance(values, list) and all(isinstance(v, str) and v.strip() for v in values)
+def strings(values: object) -> bool:
+    return isinstance(values, list) and all(
+        isinstance(v, str) and v.strip() for v in cast(list[object], values)
+    )
 
 
-def repository(name):
+def repository(name: str) -> bool | None:
     return re.fullmatch(r"[\w-]+/[\w.-]+", name, re.ASCII) and name.split("/")[1] not in (".", "..")
 
 
-def plan(record, evidence):
+def plan(record: JsonObject, evidence: JsonObject) -> list[JsonObject]:
     if record.get("previous"):
         for field in ("impact", "questions"):
             values = evidence.get(field, {})
-            if not isinstance(values, dict) or not all(
+            if not is_object(values) or not all(
                 isinstance(v, str) and v.strip() for v in values.values()
             ):
                 raise ValueError("Invalid change evidence")
@@ -45,7 +55,7 @@ def plan(record, evidence):
         only(evidence, "items", "examined")
     items = evidence.get("items")
     if (
-        not isinstance(items, list)
+        not is_rows(items)
         or not items
         or not strings(evidence.get("examined"))
         or sorted(evidence["examined"]) != sorted(record["files"])
@@ -157,10 +167,13 @@ def plan(record, evidence):
     return items
 
 
-def validate_graph(items):
+def validate_graph(items: list[JsonObject]) -> None:
     from graphlib import TopologicalSorter
 
-    by_id, branches, groups, keys = {}, set(), set(), set()
+    by_id: dict[str, JsonObject] = {}
+    branches: set[tuple[str, str | None]] = set()
+    groups: set[tuple[str, str]] = set()
+    keys: set[str] = set()
     for item in items:
         required(item, "id")
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", item["id"]) or item["id"] in by_id:
@@ -181,7 +194,7 @@ def validate_graph(items):
             raise ValueError("Unexpected parent, duplicate PR or branch")
         branches.add(ref)
         groups.add(group)
-    graph = TopologicalSorter()
+    graph: TopologicalSorter[str] = TopologicalSorter()
     for item in items:
         parent = by_id.get(item.get("parent"))
         if "parent" in item and (
@@ -220,12 +233,12 @@ def validate_graph(items):
     graph.prepare()
 
 
-def confirmed(evidence, *fields):
+def confirmed(evidence: JsonObject, *fields: str) -> None:
     if any(evidence.get(k) is not True for k in fields):
         raise ValueError("Missing confirmation: " + ", ".join(fields))
 
 
-def issue(record, evidence):
+def issue(record: JsonObject, evidence: JsonObject) -> JsonObject:
     creation = ()
     if "reference" in record:
         creation = (
@@ -303,20 +316,20 @@ def issue(record, evidence):
     return evidence
 
 
-def tested(record, evidence):
+def tested(record: JsonObject, evidence: JsonObject) -> None:
     required(evidence, "key", "start", "tested")
     checks = evidence.get("checks")
     if (
         evidence["key"] != record["issue"]["key"]
         or any(not re.fullmatch("[0-9a-f]{40}", evidence[k]) for k in ("start", "tested"))
-        or not isinstance(checks, dict)
+        or not is_object(checks)
         or not checks
         or any(not name.strip() or state != "passed" for name, state in checks.items())
     ):
         raise ValueError("Missing current passing evidence")
 
 
-def implemented(record, evidence):
+def implemented(record: JsonObject, evidence: JsonObject) -> JsonObject:
     only(
         evidence,
         "key",
@@ -366,7 +379,7 @@ def implemented(record, evidence):
     return evidence
 
 
-def verified(record, evidence):
+def verified(record: JsonObject, evidence: JsonObject) -> JsonObject:
     only(
         evidence,
         "key",
@@ -384,7 +397,7 @@ def verified(record, evidence):
         "rewrite",
     )
     failures = evidence.get("failures", [])
-    if not isinstance(failures, list):
+    if not is_rows(failures):
         raise ValueError("Invalid failure history")
     for failure in failures:
         only(failure, "head", "check")
@@ -432,7 +445,7 @@ def verified(record, evidence):
     return evidence
 
 
-def draft(record, evidence):
+def draft(record: JsonObject, evidence: JsonObject) -> JsonObject:
     only(
         evidence,
         "key",
@@ -458,7 +471,7 @@ def draft(record, evidence):
         or evidence["destination"] not in record["targets"]
         or not re.fullmatch(re.escape(prefix) + "[1-9][0-9]*", evidence["pr"])
         or evidence.get("jira_link_verified") is not True
-        or not isinstance(checks, dict)
+        or not is_object(checks)
         or not checks
         or any(not name.strip() or state != "passed" for name, state in checks.items())
     ):
@@ -479,7 +492,7 @@ def draft(record, evidence):
     return evidence
 
 
-def current(record, raw):
+def current(record: JsonObject, raw: str | bytes) -> JsonObject:
     result = json.loads(raw)
     only(result, "run", "revision", "execution", "stage", "outcome", "evidence")
     required(result, "run", "revision", "execution", "stage", "outcome")
@@ -488,12 +501,12 @@ def current(record, raw):
     ):
         raise ValueError("Stale or replayed result")
     evidence = result.get("evidence")
-    if not isinstance(evidence, dict):
+    if not is_object(evidence):
         raise ValueError("Expected evidence object")
     return result
 
 
-def accept(record, raw):
+def accept(record: JsonObject, raw: str | bytes) -> None:
     result = current(record, raw)
     evidence = result["evidence"]
     if result["outcome"] in ("wait", "denied"):

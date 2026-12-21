@@ -1,18 +1,15 @@
 """Exercise worker lifecycle through installed Actions and controlled OpenShell."""
 
 import json
-import unittest
+import subprocess
 
 import test_hosted
 
 
-class Sandbox(unittest.TestCase):
-    setUp = test_hosted.Hosted.setUp
-    setup = test_hosted.Hosted.setup
-    codex = test_hosted.Hosted.codex
+class Sandbox(test_hosted.HostedFixture):
     project = "ENG"
 
-    def history(self):
+    def history(self) -> list[list[str]]:
         return [
             row[5:]
             for row in map(json.loads, (self.home / "history").read_text().splitlines())
@@ -20,7 +17,7 @@ class Sandbox(unittest.TestCase):
             and row[1:5] == ["--gateway", "agentworks", "--workspace", "agentworks"]
         ]
 
-    def test_probe_checks_creation_policy_and_attachments_before_execution(self):
+    def test_probe_checks_creation_policy_and_attachments_before_execution(self) -> None:
         result = self.setup()
         history = self.history()
         (create,) = [row for row in history if row[:2] == ["sandbox", "create"]]
@@ -41,7 +38,7 @@ class Sandbox(unittest.TestCase):
         self.assertTrue(any(row[:4] == ["sandbox", "provider", "list", name] for row in checks))
         self.assertFalse((self.home / name).exists())
 
-    def test_hosted_probe_checks_transfer_integrity_and_exec_status(self):
+    def test_hosted_probe_checks_transfer_integrity_and_exec_status(self) -> None:
         self.setup()
         commands = self.history()
         (upload,) = [row for row in commands if row[:2] == ["sandbox", "upload"]]
@@ -51,7 +48,7 @@ class Sandbox(unittest.TestCase):
         self.assertNotIn("--no-git-ignore", upload)
         self.assertNotIn("sensitive", json.dumps(commands))
 
-    def test_invalid_exec_transport_stops_before_transferring_inputs(self):
+    def test_invalid_exec_transport_stops_before_transferring_inputs(self) -> None:
         for fault in (
             "wrong-directory",
             "stdin-dropped",
@@ -66,7 +63,7 @@ class Sandbox(unittest.TestCase):
                 self.assertFalse(any(row[:2] == ["sandbox", "upload"] for row in self.history()))
                 self.assertFalse(list(self.home.glob("aw-*")))
 
-    def test_filtered_or_changed_transfer_never_reaches_codex(self):
+    def test_filtered_or_changed_transfer_never_reaches_codex(self) -> None:
         for fault in ("ignored-upload", "damaged-upload", "damaged-download"):
             with self.subTest(fault=fault):
                 (self.home / "fault").write_text(fault)
@@ -75,7 +72,7 @@ class Sandbox(unittest.TestCase):
                 self.assertFalse(any("codex" in row for row in self.history()))
                 self.assertFalse(list(self.home.glob("aw-*")))
 
-    def test_worker_refreshes_an_expired_cache_before_using_the_sandbox(self):
+    def test_worker_refreshes_an_expired_cache_before_using_the_sandbox(self) -> None:
         (self.home / "fault").write_text("cache-expired")
         result = self.setup()
         calls = self.history()
@@ -85,7 +82,7 @@ class Sandbox(unittest.TestCase):
         self.assertEqual("observed", result["state"])
         self.assertNotIn("sensitive", json.dumps(calls))
 
-    def test_preexisting_sandbox_stops_before_create_and_survives_cleanup(self):
+    def test_preexisting_sandbox_stops_before_create_and_survives_cleanup(self) -> None:
         (self.home / "fault").write_text("collision")
         result = self.setup(success=False)
         name = result["proof"]["sandbox"]
@@ -99,7 +96,7 @@ class Sandbox(unittest.TestCase):
             )
         )
 
-    def test_lost_replies_recover_once_and_timeout_retires_only_owned_worker(self):
+    def test_lost_replies_recover_once_and_timeout_retires_only_owned_worker(self) -> None:
         (self.home / "fault").write_text("provisioning-timeout")
         result = self.setup(success=False)
         name = result["proof"]["sandbox"]
@@ -115,9 +112,8 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(1, sum(row[:2] == ["sandbox", action] for row in commands))
         self.assertFalse(list(self.home.glob("aw-*")))
 
-    def test_isolated_attach_detach_and_independent_authorization(self):
+    def test_isolated_attach_detach_and_independent_authorization(self) -> None:
         """A disposable canary. Never perform these mutations in a real setup."""
-        import subprocess
 
         home = self.home / "canary"
         home.mkdir()
@@ -151,7 +147,7 @@ class Sandbox(unittest.TestCase):
         policy = home / "policy.yaml"
         policy.write_text('{"version":1,"network_policies":{}}')
 
-        def sandbox(*args):
+        def sandbox(*args: str) -> subprocess.CompletedProcess[str]:
             p = subprocess.run(
                 [cli, "--gateway", "agentworks", "--workspace", "agentworks", "sandbox", *args],
                 env=env,
@@ -162,9 +158,9 @@ class Sandbox(unittest.TestCase):
             self.assertNotIn("sensitive", p.stdout + p.stderr)
             return p
 
-        self.canary = []
+        self.canary: list[list[str | int]] = []
 
-        def observe(expected, status, output):
+        def observe(expected: str, status: int, output: str) -> None:
             execute = ("exec", name, "--workdir", "/sandbox", "--no-login-shell", "--no-tty", "--")
             check = sandbox(
                 *execute,
@@ -220,7 +216,7 @@ class Sandbox(unittest.TestCase):
         observe("absent", 77, "NetworkPolicyDenied")
         sandbox("delete", name).check_returncode()
 
-    def test_gateway_changes_abort_before_input_transfer(self):
+    def test_gateway_changes_abort_before_input_transfer(self) -> None:
         for failure in (
             "extra-provider",
             "duplicate-provider",

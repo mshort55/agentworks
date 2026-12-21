@@ -7,15 +7,30 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import TypedDict
 
 from tools import staging
 from tools.install import plugin, release
+from tools.organization import Manifest
+
+
+class Receipt(TypedDict):
+    files: dict[str, release.Inventory]
+    organization: Manifest | bool | None
+    checkout: str | None
+    version: int
+    inputs: release.Inputs
+    pins: dict[str, str] | None
+    block: str
+    codex: str
+    created: bool
 
 
 class Installation:
-    def __init__(self, dev):
+    def __init__(self, dev: bool) -> None:
         home = Path.home()
         self.root = home / ".local/share/agentworks" / ("dev" if dev else "stable")
         self.current = self.root / "current"
@@ -32,7 +47,7 @@ class Installation:
             raise ValueError("Expected an independent agentworks installation directory.")
 
     @contextmanager
-    def lock(self):
+    def lock(self) -> Generator[None]:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -45,13 +60,13 @@ class Installation:
         finally:
             os.close(fd)
 
-    def links(self, delivery):
+    def links(self, delivery: bool) -> dict[Path, Path]:
         links = {self.cache: self.current / "cache"}
         if delivery:
             links[self.command] = self.current / release.COMMAND
         return links
 
-    def receipt(self, path):
+    def receipt(self, path: Path) -> Receipt:
         if (
             path.parent != self.root
             or not re.fullmatch(r"release-[a-z0-9_]+", path.name)
@@ -77,14 +92,14 @@ class Installation:
                 )
         return record
 
-    def active(self):
+    def active(self) -> tuple[Path, Receipt] | tuple[None, None]:
         if not self.current.is_symlink():
             if self.current.exists():
                 raise ValueError("Refusing to replace an unmanaged installation.")
             return None, None
         path = self.current.readlink()
         record = self.receipt(path)
-        for link, target in self.links(record["organization"]).items():
+        for link, target in self.links(bool(record["organization"])).items():
             if not link.is_symlink() or link.readlink() != target:
                 raise ValueError(
                     "Managed installation links changed. Check them before continuing."
@@ -92,7 +107,7 @@ class Installation:
         plugin.settings(self.codex, record["block"])
         return path, record
 
-    def begin(self, old, new, before, after):
+    def begin(self, old: Path | None, new: Path, before: bytes, after: bytes) -> None:
         # Only retain digests of user settings. The release receipt owns the block.
         transaction = dict(
             old=str(old) if old else None,
@@ -105,7 +120,7 @@ class Installation:
             path.write_text(json.dumps(transaction))
             os.replace(path, self.pending)
 
-    def recover(self):
+    def recover(self) -> None:
         """Resolve an interrupted activation while holding the installation lock."""
         if self.pending.is_symlink():
             raise ValueError("Unexpected activation record.")
@@ -124,8 +139,8 @@ class Installation:
             # Before the switch the previous installation is still authoritative.
             if new.exists():
                 record = self.receipt(new)
-                existing = self.links(prior["organization"]) if prior else {}
-                owned = self.links(record["organization"])
+                existing = self.links(bool(prior["organization"])) if prior else {}
+                owned = self.links(bool(record["organization"]))
                 additions = {p: t for p, t in owned.items() if p not in existing}
                 for path, target in additions.items():
                     if (path.is_symlink() or path.exists()) and (
@@ -152,12 +167,12 @@ class Installation:
         self.pending.unlink()
 
 
-def saved(dev=False):
+def saved(dev: bool = False) -> Path | None:
     _, record = Installation(dev).active()
     return Path(record["checkout"]) if record and record["checkout"] else None
 
 
-def _write(path, expected, content):
+def _write(path: Path, expected: bytes, content: bytes | None) -> None:
     if path.is_symlink() or (path.read_bytes() if path.exists() else b"") != expected:
         raise ValueError("Codex settings changed while installing. Retry after checking the file.")
     if expected == content:
@@ -172,7 +187,7 @@ def _write(path, expected, content):
         os.replace(config, path)
 
 
-def install(org_root="", dev=False):
+def install(org_root: str = "", dev: bool = False) -> str:
     """Verify first, then commit a matched plugin and CLI with one pointer change."""
     if not shutil.which("codex"):
         raise ValueError("Install Codex with local plugin support before continuing.")
@@ -185,7 +200,7 @@ def install(org_root="", dev=False):
                 "Restore verified organization inputs. The existing installation is unchanged."
             )
         inputs = release.inputs(verified)
-        expected = set(staging.PLANNING)
+        expected: set[str] = set(staging.PLANNING)
         if verified:
             expected.update((*verified.selection.names.values(), *staging.DELIVERY))
         capability = (
@@ -209,7 +224,7 @@ def install(org_root="", dev=False):
                 block = record["block"]
             before, after = plugin.settings(site.codex, record["block"] if record else "", block)
             created = record["created"] if record else not site.config.exists()
-            receipt = dict(
+            receipt = Receipt(
                 version=1,
                 inputs=inputs,
                 files={**inputs["files"], "cache": release.inventory(new / "cache")},
@@ -221,8 +236,8 @@ def install(org_root="", dev=False):
                 created=created,
             )
             (new / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
-            prior = site.links(record["organization"]) if record else {}
-            additions = {p: t for p, t in site.links(verified).items() if p not in prior}
+            prior = site.links(bool(record["organization"])) if record else {}
+            additions = {p: t for p, t in site.links(bool(verified)).items() if p not in prior}
             for path in additions:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if path.exists() or path.is_symlink():
@@ -246,19 +261,19 @@ def install(org_root="", dev=False):
         return f"Installed and verified. {capability}."
 
 
-def uninstall(dev=False):
+def uninstall(dev: bool = False) -> str:
     """Remove owned registration and copies only. Preserve local and hosted records."""
     site = Installation(dev)
     if not site.root.exists():
         return "No managed installation."
     with site.lock(), ExitStack() as rollback:
         old, record = site.active()
-        if not old:
+        if not old or record is None:
             return "No managed installation."
         before, after = plugin.settings(site.codex, record["block"])
         _write(site.config, before, None if record["created"] and not after else after)
         rollback.callback(_write, site.config, after, before)
-        for link, target in site.links(record["organization"]).items():
+        for link, target in site.links(bool(record["organization"])).items():
             link.unlink()
             rollback.callback(link.symlink_to, target)
         site.current.unlink()

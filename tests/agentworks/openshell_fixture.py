@@ -2,9 +2,10 @@
 
 import json
 from hashlib import sha256
+from pathlib import Path
 
 
-def register(home, env, alias):
+def register(home: Path, env: dict[str, str], alias: str) -> None:
     env.update(
         AGENTWORKS_CLI_SHA256=sha256((home / "openshell").read_bytes()).hexdigest(),
         AGENTWORKS_CLI_IMAGE_DIGEST="sha256:" + "b" * 64,

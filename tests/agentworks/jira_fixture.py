@@ -6,21 +6,23 @@ import os
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import TestCase
 
 
-def start(test, root):
-    history = []
+def start(test: TestCase, root: Path) -> list[str]:
+    history: list[str] = []
 
     class Jira(BaseHTTPRequestHandler):
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - match the HTTP handler API
             pass
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             expected = base64.b64encode(b"test@example.test:controlled").decode()
             assert self.headers.get("Authorization") == "Basic " + expected
             key = self.path.split("?")[0].split("/")[-1]
             history.append(key)
-            result = dict(
+            result: object = dict(
                 serverInfo=dict(versionNumbers=[9, 1, 0], deploymentType="Server"),
                 myself=dict(displayName="Other"),
                 field=[],
@@ -53,12 +55,12 @@ export PYTHON_DOTENV_DISABLED=1 JIRA_VERIFY_SSL=true
     return history
 
 
-def scripted():
+def scripted() -> None:
     """Minimal stdio service for machines without the local Jira Python toolchain."""
     import sys
     import urllib.request
 
-    def get(endpoint):
+    def get(endpoint: str) -> object:
         req = urllib.request.Request(os.environ["JIRA_SERVER_URL"] + "/" + endpoint)
         credentials = os.environ["JIRA_EMAIL"] + ":" + os.environ["JIRA_ACCESS_TOKEN"]
         req.add_header("Authorization", "Basic " + base64.b64encode(credentials.encode()).decode())
@@ -70,10 +72,11 @@ def scripted():
         message = json.loads(line)
         if "id" not in message:
             continue
+        result: dict[str, object]
         if message["method"] == "initialize":
             result = dict(
                 protocolVersion=message["params"]["protocolVersion"],
-                capabilities=dict(tools={}),
+                capabilities={"tools": {}},
                 serverInfo=dict(name="controlled", version="1"),
             )
         elif message["method"] == "tools/list":

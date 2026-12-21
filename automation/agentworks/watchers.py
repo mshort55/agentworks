@@ -1,19 +1,31 @@
 """Only the private repository is read while looking for eligible watches."""
 
-import json
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
+    from .github import Repository
 import re
 
 from .github import api
 
 
-def eligible(record):
+def eligible(record: JsonObject) -> bool:
     return record.get("stage") in ("checks", "check-cleanup") and record["status"] in (
         "queued",
         "running",
     )
 
 
-def runs(repo, *, include_validations=False):
+def runs(
+    repo: Repository, *, include_validations: bool = False
+) -> Iterator[tuple[str, JsonObject]]:
     tree = api(repo.root + "/git/trees/" + repo.branch + "?recursive=1")
     if tree.get("truncated"):
         raise ValueError("Incomplete private watch list")
@@ -22,16 +34,16 @@ def runs(repo, *, include_validations=False):
         if re.fullmatch(r"runs/[0-9a-f]{64}\.json", path) or (
             include_validations and re.fullmatch(r"validations/[0-9a-f]{64}\.json", path)
         ):
-            yield path, json.loads(repo.read(path)[0])
+            yield path, load_record(repo.read(path)[0])
 
 
-def watches(repo):
+def watches(repo: Repository) -> Iterator[tuple[str, JsonObject]]:
     for path, record in runs(repo):
         for watch in targets(record):
             yield path, watch
 
 
-def targets(record):
+def targets(record: JsonObject) -> Iterator[JsonObject]:
     if eligible(record):
         yield record
     if "issues" not in record or record["stage"] != "delivery":
@@ -57,7 +69,7 @@ def targets(record):
     yield from active.values()
 
 
-def schedule(repo):
+def schedule(repo: Repository) -> None:
     """Recheck after a change, including a concurrent first or last watch."""
     from . import readiness
 

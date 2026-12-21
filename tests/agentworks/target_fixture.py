@@ -1,5 +1,13 @@
 """Owner-maintained GitHub environment variables and independent branch settings."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from agentworks.contracts import JsonObject
 import time
 from urllib.parse import unquote
 
@@ -7,7 +15,7 @@ PLAYGROUND = "dev/agentworks-playground"
 IDS = {"team/app": 120, "dev/app": 121, "team/site": 122, PLAYGROUND: 123}
 
 
-def missing(home, target):
+def missing(home: Path, target: str) -> str | None:
     path = home / "target-fault"
     if path.exists():
         name, failure = path.read_text().split()
@@ -15,7 +23,7 @@ def missing(home, target):
             return failure
 
 
-def evidence(home, state, fault):
+def evidence(home: Path, state: JsonObject, fault: str) -> JsonObject:
     config = state["config"]
     signer = home / "require-signer"
     if (home / "revoke-approval").exists():
@@ -80,7 +88,7 @@ def evidence(home, state, fault):
     )
 
 
-def metadata(home, path, fault):
+def metadata(home: Path, path: str, fault: str) -> JsonObject | list[list[JsonObject]] | None:
     target = "/".join(path.split("/")[1:3])
     if target not in IDS:
         return

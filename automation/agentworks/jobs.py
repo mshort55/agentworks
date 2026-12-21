@@ -1,5 +1,15 @@
 """Check job provenance and the managed release before worker access."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, NotRequired, TypedDict
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .contracts import JsonObject
 import json
 import os
 import re
@@ -14,7 +24,7 @@ from .hosted import require
 from .provision import WORKFLOWS
 
 
-def access(repo, config, pin):
+def access(repo: Repository, config: JsonObject, pin: str) -> None:
     """Use read-only metadata access only where the repository token lacks visibility."""
     from .installation import permissions
 
@@ -43,7 +53,7 @@ def access(repo, config, pin):
     app_review(repo, config, pin)
 
 
-def app_review(repo, config, pin):
+def app_review(repo: Repository, config: JsonObject, pin: str) -> None:
     from .openshell import unique
 
     # GitHub does not provide an exhaustive owner installation list to github.token.
@@ -54,7 +64,7 @@ def app_review(repo, config, pin):
         raise hosted.Blocked("apps") from None
     now = time.time()
     require(
-        isinstance(review, dict)
+        is_object(review)
         and set(review) == {"owner", "repository", "release", "reviewed", "expires", "writers"}
         and review["owner"] == config["owner_id"]
         and review["repository"] == config["repository_id"]
@@ -66,7 +76,9 @@ def app_review(repo, config, pin):
     )
 
 
-def active_job(repo, config, commit, run, retry, event):
+def active_job(
+    repo: Repository, config: JsonObject, commit: str, run: str, retry: str, event: str
+) -> None:
     name = "coordinate"
     if event == "workflow_run":
         name = "record-interruption" if os.getenv("RECOVERY_FAILED") == "true" else "recover"
@@ -104,7 +116,7 @@ def active_job(repo, config, commit, run, retry, event):
     )
 
 
-def verify(repo, info, config, commit):
+def verify(repo: Repository, info: JsonObject, config: JsonObject, commit: str) -> JsonObject:
     env = os.environ
     event = env["GITHUB_EVENT_NAME"]
     run, retry = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
@@ -152,12 +164,21 @@ def verify(repo, info, config, commit):
 
 
 # One installed process per job. Portfolio threads share its limited registration.
-_active = None
+
+
+class ActiveJob(TypedDict):
+    config: JsonObject
+    binding: JsonObject
+    stack: ExitStack
+    registration: NotRequired[tuple[list[str], dict[str, str], float]]
+
+
+_active: ActiveJob | None = None
 _lock = Lock()
 
 
 @contextmanager
-def authorized(config, binding):
+def authorized(config: JsonObject, binding: JsonObject) -> Iterator[None]:
     global _active
     require(_active is None, "workflow")
     with ExitStack() as stack:
@@ -165,15 +186,16 @@ def authorized(config, binding):
             binding = dict(
                 binding, managed=release.manifest(release.bundle(config, installed=True))
             )
-        _active = dict(config=config, binding=binding, stack=stack)
+        _active = ActiveJob(config=config, binding=binding, stack=stack)
         try:
             yield
         finally:
             _active = None
 
 
-def revalidate(*, writing=False):
-    require(_active, "workflow")
+def revalidate(*, writing: bool = False) -> None:
+    if _active is None:
+        raise hosted.Blocked("workflow")
     config, binding = _active["config"], _active["binding"]
     repo = Repository(config["owner"])
     info = repo.verify()
@@ -206,9 +228,11 @@ def revalidate(*, writing=False):
     require(inventory(repo, expected) == expected, "installation")
 
 
-def registration(config):
+def registration(config: JsonObject) -> tuple[list[str], dict[str, str], float]:
     with _lock:
-        require(_active and config == _active["config"], "workflow")
+        if _active is None:
+            raise hosted.Blocked("workflow")
+        require(config == _active["config"], "workflow")
         if "registration" not in _active:
             revalidate()
             session = hosted.registration(config, {})
@@ -216,7 +240,7 @@ def registration(config):
         return _active["registration"]
 
 
-def manual_merge(destination, record):
+def manual_merge(destination: str, record: JsonObject) -> bool:
     from . import targets
 
     try:
@@ -226,23 +250,26 @@ def manual_merge(destination, record):
         return False
 
 
-def restored_environment():
+def restored_environment() -> dict[str, str]:
     """Pass job credentials only to a verified restored coordinator."""
     return dict(os.environ, **TOKENS, AGENTWORKS_WORKER_CLIENT_SECRET=hosted.WORKER_SECRET or "")
 
 
-def restoration(repo, record):
-    require(_active and _active["binding"].get("run") == record["run"], "workflow")
+def restoration(repo: Repository, record: JsonObject) -> JsonObject:
+    if _active is None:
+        raise hosted.Blocked("workflow")
+    require(_active["binding"].get("run") == record["run"], "workflow")
     permitted = repo.protected("AGENTWORKS_RESTORE_SHA256").split()
     if not re.fullmatch("[a-f0-9]{64}", record["release"]) or record["release"] not in permitted:
         raise ValueError("Approve the original pinned runtime before Retry.")
     return dict(_active["binding"], runtime=record["release"])
 
 
-def current():
-    require(_active and "registration" in _active, "workflow")
+def current() -> JsonObject:
+    if _active is None or "registration" not in _active:
+        raise hosted.Blocked("workflow")
     return _active["config"]
 
 
-def restoring(pin):
-    return _active and _active["binding"].get("runtime") == pin
+def restoring(pin: str) -> bool | None:
+    return _active is not None and _active["binding"].get("runtime") == pin

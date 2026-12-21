@@ -1,5 +1,13 @@
 """Drive one submission from concurrent child work through an installed release."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
+    from ..records import Assessment, Check, Observation, read_object
 import json
 import secrets
 import shutil
@@ -12,15 +20,15 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 
-from ..records import now, read, write
+from ..records import now, read, read_object, write
 from .fixtures import archive
 
 
-def run():
+def run() -> JsonObject:
     from test_parallel import Parallel, ticket
 
     f = Parallel()
-    proof = dict(
+    proof: JsonObject = dict(
         steps=[],
         signals=[],
         simulated=[
@@ -37,20 +45,20 @@ def run():
     )
     f.setUp()
     home = f.home
-    signals = {}
+    signals: JsonObject = {}
     current = None
 
-    def required(condition, reason):
+    def required(condition: object, reason: str) -> None:
         if not condition:
             proof["reason"] = reason
             raise ValueError(reason)
 
-    def state():
+    def state() -> JsonObject:
         nonlocal current
         current = json.loads(f.cli("status", identity))
         return current["issues"]
 
-    def save():
+    def save() -> None:
         proof["steps"].append(
             dict(
                 step=len(proof["steps"]) + 1,
@@ -62,28 +70,28 @@ def run():
             )
         )
 
-    def signal(key, **settings):
+    def signal(key: str, **settings: object) -> None:
         f.env["CLOCK"] = str(int(f.env["CLOCK"]) + 60)
         signals[key] = dict(settings, at=int(f.env["CLOCK"]))
         proof["signals"].append(dict(key=key, **signals[key]))
         write(home / "signals", signals)
 
-    def check(name, **settings):
+    def check(name: str, **settings: object) -> JsonObject:
         node = current["issues"][name]
         signal(node["issue"]["key"], **settings)
         number = node["draft"]["pr"].split("/")[-1]
         proof["signals"][-1].update(
-            event=len(f.log()), head=read(home / f"draft{number}.json")["head"]
+            event=len(f.log()), head=read_object(home / f"draft{number}.json")["head"]
         )
         f.cli("check-pr", node["draft"]["pr"])
         return state()[name]
 
-    def handoff(name):
+    def handoff(name: str) -> JsonObject:
         node = check(name, promoted="SUCCESS", rabbit="Review completed")
         required("handoff" in node, "Handoff missing for " + name)
         return node["handoff"]
 
-    def git(*args):
+    def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=f.product, env=f.env, text=True).strip()
 
     try:
@@ -246,14 +254,14 @@ def run():
             proof["requests"] = [
                 read(path)
                 for path in f.checkout.glob("requests/*.json")
-                if read(path)["operation"] in ("submit", "revise")
+                if read_object(path)["operation"] in ("submit", "revise")
             ]
         finally:
             f.doCleanups()
     return proof
 
 
-def plans_match(requests, previous, current):
+def plans_match(requests: list[JsonObject], previous: JsonObject, current: JsonObject) -> bool:
     if Counter(r["operation"] for r in requests) != {"submit": 1, "revise": 1}:
         return False
     for request in requests:
@@ -284,7 +292,7 @@ def plans_match(requests, previous, current):
     )
 
 
-def verified_pushes(data, pushes):
+def verified_pushes(data: JsonObject, pushes: list[JsonObject]) -> bool:
     # A stopped checkout may be reused for Git transfer. Each approved writer is fresh.
     names = set()
     for push in pushes:
@@ -315,7 +323,8 @@ def verified_pushes(data, pushes):
     return not data["writers"]
 
 
-def review(check, data):
+def review(check: Check, data: Observation) -> Assessment:
+    data = cast(JsonObject, data)
     retry = "bin/verify-agentworks run --check journey.dependent-release"
     if "failure" in data:
         return "failed", "First failed step " + str(data["failure"]), retry
@@ -366,7 +375,7 @@ def review(check, data):
     if counts != data["counts"] or any(counts[name] != n for name, n in required.items()):
         return "failed", "Unexpected service effects or replay.", retry
 
-    def observed(name):
+    def observed(name: str) -> list[JsonObject]:
         return [event for event in events if event["operation"] == name]
 
     from .proof import worker_pins

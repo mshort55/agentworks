@@ -1,5 +1,14 @@
 """Read-only policy and destination checks shared by the laptop and installed jobs."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .intake import Selection
 import base64
 import json
 import re
@@ -13,7 +22,7 @@ from .intake import PLAYGROUND, PLAYGROUND_PROJECT, jira_project
 from .openshell import unique
 
 
-def evidence(config, release):
+def evidence(config: JsonObject, release: str) -> JsonObject:
     raw = Repository(config["owner"]).protected("AGENTWORKS_TARGETS")
     value = json.loads(raw, object_pairs_hook=unique)
     if (
@@ -31,7 +40,7 @@ def evidence(config, release):
     return value
 
 
-def transfer(config):
+def transfer(config: JsonObject) -> JsonObject:
     """Check the private network and isolation evidence for the installed Worker."""
     from . import release
 
@@ -42,7 +51,7 @@ def transfer(config):
         raise ValueError("Verify private transfer evidence") from None
 
 
-def transfer_proof(record):
+def transfer_proof(record: JsonObject) -> JsonObject:
     try:
         proof = record["transfer"]
         if (
@@ -62,7 +71,7 @@ def transfer_proof(record):
     )
 
 
-def ed25519(signer):
+def ed25519(signer: str) -> bool:
     if not isinstance(signer, str) or not re.fullmatch("ssh-ed25519 [a-zA-Z0-9+/]{68}", signer):
         return False
     return base64.b64decode(signer.split()[1], validate=True).startswith(
@@ -70,8 +79,10 @@ def ed25519(signer):
     )
 
 
-def inspect(config, release, digest, target, playground=None):
-    def require(condition, remedy):
+def inspect(
+    config: JsonObject, release: str, digest: str, target: str, playground: JsonObject | None = None
+) -> JsonObject:
+    def require(condition: object, remedy: str) -> None:
         if not condition:
             raise ValueError(f"{target} — {remedy}.")
 
@@ -135,7 +146,7 @@ def inspect(config, release, digest, target, playground=None):
     project, site = value.get("project"), value.get("site")
     security = value.get("security")
     require(
-        isinstance(security, dict)
+        is_object(security)
         and isinstance(security.get("id"), str)
         and re.fullmatch("[1-9][0-9]*", security["id"])
         and isinstance(security.get("name"), str)
@@ -197,14 +208,14 @@ def inspect(config, release, digest, target, playground=None):
     )
 
 
-def approve(config, release, digest, selection):
+def approve(config: JsonObject, release: str, digest: str, selection: Selection) -> JsonObject:
     return {
         target: inspect(config, release, digest, target, selection.get("playground"))
         for target in selection["targets"]
     }
 
 
-def recheck(config, record, target=None):
+def recheck(config: JsonObject, record: JsonObject, target: str | None = None) -> None:
     for name in [target] if target else record["targets"]:
         current = inspect(
             config,
@@ -219,7 +230,7 @@ def recheck(config, record, target=None):
             )
 
 
-def validate_plan(record, item):
+def validate_plan(record: JsonObject, item: JsonObject) -> None:
     if scope := record.get("playground"):
         branch = f"change/{scope['run']}/{scope['scenario']}"
         if (

@@ -1,5 +1,11 @@
 """Controlled OpenShell CLI for setup, delivery and recovery jobs."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 import json
 import os
 import re
@@ -15,12 +21,14 @@ import worker_fixture
 from provider_fixture import TOKENS
 
 
-def reply(value):
+def reply(value: object) -> None:
     print(json.dumps(value))
     raise SystemExit()
 
 
-def handle(root, args, config, failure, *, delivery):
+def handle(
+    root: Path, args: list[str], config: JsonObject, failure: str, *, delivery: bool
+) -> None:
     # Sandbox children have provider placeholders, never an orchestrator registration.
     if not (Path.home() / "registration").exists():
         raise SystemExit("PermissionDenied")

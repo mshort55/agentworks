@@ -8,10 +8,14 @@ from tools.staging import ROOT, stage_runtime
 
 
 class Routing(unittest.TestCase):
-    def test_playground(self):
+    def test_playground(self) -> None:
         target = "dev/agentworks-playground"
-        plan = {"files": {"p": "YQ=="}, "plans": ["p"], "targets": [target]}
-        scope = {"run": "first", "scenario": "automated-api", "base": "acceptance/first"}
+        plan: intake.Selection = {"files": {"p": "YQ=="}, "plans": ["p"], "targets": [target]}
+        scope: intake.Playground = {
+            "run": "first",
+            "scenario": "automated-api",
+            "base": "acceptance/first",
+        }
         with self.assertRaises(ValueError):
             intake.identifier(dict(plan, playground=scope))
         with (
@@ -29,7 +33,7 @@ class Routing(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     intake.identifier(dict(plan, targets=names))
 
-    def test_worker_integrity(self):
+    def test_worker_integrity(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             inputs = Path(temp) / "inputs"
             cli = Path(temp) / "cli"

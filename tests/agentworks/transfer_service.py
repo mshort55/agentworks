@@ -1,5 +1,23 @@
 """Offline OpenShell service routing and Git receive-pack. Keep Git operations real."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import BinaryIO, TypedDict, Unpack
+
+    class GitOptions(TypedDict):
+        env: dict[str, str]
+        check: bool
+        input: bytes
+        stdout: int | BinaryIO
+        stderr: int
+        timeout: int
+
+    from collections.abc import Callable
+
+    from agentworks.contracts import JsonObject
 import http.client
 import json
 import subprocess
@@ -8,12 +26,12 @@ import time
 from pathlib import Path
 
 
-def event(home, operation, **data):
+def event(home: Path, operation: str, **data: object) -> None:
     with (home / "events.jsonl").open("a") as events:
         print(json.dumps(dict(operation=operation, **data)), file=events)
 
 
-def handle(root, cmd, config, box):
+def handle(root: Path, cmd: list[str], config: JsonObject, box: Path) -> None:
     services = box / "services"
     if cmd[:2] in (["sandbox", "stop"], ["sandbox", "start"]):
         meta = json.loads((box / "metadata").read_bytes())
@@ -57,7 +75,7 @@ def handle(root, cmd, config, box):
         raise SystemExit()
 
 
-def run(box, cmd, env):
+def run(box: Path, cmd: list[str], env: dict[str, str]) -> None:
     if cmd[:3] != ["/usr/bin/python3", "-I", "-c"]:
         return
     if not cmd[3].startswith("# agentworks Git transfer\n"):
@@ -75,11 +93,11 @@ def run(box, cmd, env):
     raise SystemExit(code)
 
 
-def git(path, *args):
+def git(path: Path, *args: str) -> str:
     return subprocess.check_output(["/usr/bin/git", *args], cwd=path, text=True).strip()
 
 
-def destination(home, assignment):
+def destination(home: Path, assignment: JsonObject) -> str:
     item = assignment["item"]
     if not (home / "tickets.json").is_file():
         return ""
@@ -91,7 +109,7 @@ def destination(home, assignment):
     return str(1 + [row["id"] for row in tickets].index(item["id"]))
 
 
-def paused(home, box, assignment):
+def paused(home: Path, box: Path, assignment: JsonObject) -> None:
     if (
         (home / "pause-draft").exists()
         and assignment["item"]["id"] == "library"
@@ -112,7 +130,7 @@ def paused(home, box, assignment):
         event(home, "stale-push")
 
 
-def concurrent_edit(home, mode, fork, draft, branch):
+def concurrent_edit(home: Path, mode: str, fork: Path, draft: Path, branch: str) -> None:
     import pagination as bug
 
     peer = home / "developer"
@@ -143,7 +161,7 @@ def concurrent_edit(home, mode, fork, draft, branch):
     event(home, "developer", head=current["head"])
 
 
-def authorize(box, url, update):
+def authorize(box: Path, url: str, update: str) -> None:
     if not box.exists() or json.loads((box / "metadata").read_bytes())["phase"] != "Ready":
         raise PermissionError("Publisher unavailable")
     p = json.loads((box / "assignment.json").read_bytes())["permission"]
@@ -155,7 +173,12 @@ def authorize(box, url, update):
         raise PermissionError("Denied push")
 
 
-def remote(box, command, kwargs, real):
+def remote(
+    box: Path,
+    command: list[str],
+    kwargs: JsonObject,
+    real: Callable[..., subprocess.CompletedProcess[bytes]],
+) -> subprocess.CompletedProcess[bytes]:
     """Map only this assignment's exact Git HTTPS route to its disposable bare remote."""
     home = box.parent
     assignment = json.loads((box / "assignment.json").read_bytes())
@@ -253,18 +276,20 @@ def remote(box, command, kwargs, real):
     return result
 
 
-def worker():
+def worker() -> None:
     # Only the HTTPS and Git transports are replaced inside the CLI double.
     box, home = Path.cwd(), Path.cwd().parent
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    real = subprocess.run
+    real: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run
 
-    def send(command, **kwargs):
+    def send(
+        command: list[str], **kwargs: Unpack[GitOptions]
+    ) -> subprocess.CompletedProcess[bytes]:
         if kwargs.get("env", {}).get("GIT_ALLOW_PROTOCOL") == "https":
             return remote(box, command, kwargs, real)
         return real(command, **kwargs)
 
-    def connect(host, timeout):
+    def connect(host: str, timeout: float) -> http.client.HTTPConnection:
         p = json.loads((box / "assignment.json").read_bytes())["permission"]
         policy = json.loads((box / "policy").read_bytes())["network_policies"]["transfer"]
         (endpoint,) = policy["endpoints"]

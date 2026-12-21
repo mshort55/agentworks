@@ -6,10 +6,27 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NotRequired, TypedDict
+
+
+class Permission(TypedDict):
+    kind: str
+    operation: str
+    owner: str
+    target: str
+    push_target: str
+    key: str
+    branch: str
+    base: str
+    tested: str
+    pr: str | None
+    jira_site: str
+    disclosure: str
+    threads: NotRequired[dict[str, dict[str, str]]]
 
 
 class GithubWorker(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.box = Path(temp.name) / "publisher"
@@ -18,7 +35,7 @@ class GithubWorker(unittest.TestCase):
         self.code = (
             Path(__file__).resolve().parents[2] / "automation/agentworks/github_gate.py"
         ).read_text()
-        self.p = dict(
+        self.p = Permission(
             kind="publisher",
             operation="draft",
             owner="dev",
@@ -35,7 +52,7 @@ class GithubWorker(unittest.TestCase):
         self.body = "Credit\n\nhttps://jira.invalid/browse/ENG-42"
         (self.box / "providers").write_text('["github-write"]')
 
-    def tool(self, **args):
+    def tool(self, **args: str) -> dict[str, object]:
         from github_service import program
 
         (self.box / "assignment.json").write_text(json.dumps(dict(permission=self.p)))
@@ -51,7 +68,7 @@ class GithubWorker(unittest.TestCase):
         )
         return json.loads(output)
 
-    def test_only_the_assigned_draft_can_be_created_and_retried(self):
+    def test_only_the_assigned_draft_can_be_created_and_retried(self) -> None:
         draft = dict(action="draft", title="Handle missing pages", body=self.body)
         for attempt in [
             dict(draft, base="unrelated"),
@@ -68,7 +85,7 @@ class GithubWorker(unittest.TestCase):
         self.assertEqual(result, self.tool(**draft)["result"])
         self.assertIn("error", self.tool(action="close"))
 
-    def test_retry_cannot_post_a_second_reply_on_the_same_head(self):
+    def test_retry_cannot_post_a_second_reply_on_the_same_head(self) -> None:
         self.tool(action="draft", title="Handle missing pages", body=self.body)
         url = json.loads(self.draft.read_bytes())["pr"]
         self.p.update(
@@ -87,7 +104,7 @@ class GithubWorker(unittest.TestCase):
         self.assertIn("error", self.tool(**dict(reply, body=reply["body"] + " again")))
         self.assertEqual({"thread1": reply["body"]}, json.loads(self.draft.read_bytes())["replies"])
 
-    def test_top_level_correction_requires_a_distinct_reply_linking_each_finding(self):
+    def test_top_level_correction_requires_a_distinct_reply_linking_each_finding(self) -> None:
         from github_service import program
 
         self.tool(action="draft", title="Handle missing pages", body=self.body)
@@ -103,7 +120,7 @@ class GithubWorker(unittest.TestCase):
         self.assertIn("result", self.tool(action="reply", body=body + first, thread="comment51"))
         self.assertIn("result", self.tool(action="reply", body=body + second, thread="review52"))
 
-        def verified(a, b):
+        def verified(a: str, b: str) -> bool:
             proof = dict(
                 head=self.p["tested"],
                 replies=dict(

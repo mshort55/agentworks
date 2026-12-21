@@ -1,5 +1,13 @@
 """Authorize one scoped operation against the current private run and installed job."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 import json
 import re
 import subprocess
@@ -28,7 +36,7 @@ FOLLOW_UP = {
 }
 
 
-def authorize(task, permission, *, recheck=True):
+def authorize(task: JsonObject, permission: JsonObject, *, recheck: bool = True) -> None:
     from . import review, targets
     from .github import Repository
 
@@ -122,7 +130,7 @@ JIRA = {
 }
 
 
-def lookup(task, config, *, check_issue=False):
+def lookup(task: JsonObject, config: JsonObject, *, check_issue: bool = False) -> JsonObject:
     from . import gateway, ownership
 
     workspace = gateway.connect(config)
@@ -158,7 +166,7 @@ def lookup(task, config, *, check_issue=False):
         gateway.remove(workspace, sandbox)
 
 
-def assignment(task):
+def assignment(task: JsonObject) -> JsonObject:
     config, item = jobs.current(), task["item"]
     key = task.get("issue", {}).get("key") or task.get("saved_key") or item.get("key")
     scope = dict(
@@ -221,7 +229,9 @@ def assignment(task):
     )
 
 
-def verify_jira(run, config, permission, evidence=None):
+def verify_jira(
+    run: list[str], config: JsonObject, permission: JsonObject, evidence: JsonObject | None = None
+) -> JsonObject:
     data = dict(email=config["jira_email"], site=config["jira_site"], permission=permission)
     if evidence is not None:
         data["evidence"] = evidence
@@ -244,7 +254,7 @@ def verify_jira(run, config, permission, evidence=None):
         )
 
 
-def jira(task):
+def jira(task: JsonObject) -> JsonObject:
     operation = task["stage"]
     context = assignment(task)
     tools = JIRA[operation].copy()
@@ -256,7 +266,7 @@ def jira(task):
 
     disclosure = DISCLOSURE + "\n\n"
     question = task.get("question")
-    if isinstance(question, dict):
+    if is_object(question):
         question = question["reason"]
     if operation == "question" and not question:
         question = "Please confirm the required dependency for " + context["key"]
@@ -304,7 +314,7 @@ def jira(task):
     )
 
 
-def publication(task, source):
+def publication(task: JsonObject, source: str) -> JsonObject:
     stage = task["stage"]
     draft = task.get("draft", {})
     proof = (
@@ -356,7 +366,7 @@ def publication(task, source):
     )
 
 
-def reply(task, publication):
+def reply(task: JsonObject, publication: JsonObject) -> JsonObject:
     return dict(
         publication,
         kind="reply",
@@ -367,13 +377,13 @@ def reply(task, publication):
     )
 
 
-def reconcile(run, permission, *, saved=None):
+def reconcile(run: list[str], permission: JsonObject, *, saved: JsonObject | None = None) -> str:
     """Read all matching refs and PRs from gh, including closed PRs."""
     import json
     import subprocess
     from urllib.parse import quote
 
-    def pages(endpoint):
+    def pages(endpoint: str) -> list[JsonObject]:
         raw = subprocess.check_output(
             run + ["gh", "api", endpoint, "--paginate", "--slurp"], stderr=subprocess.PIPE
         )

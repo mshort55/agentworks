@@ -1,5 +1,15 @@
 """Bind developer requests to one run, applicable snapshot and waiting operation."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .contracts import load_record
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .gateway import Workspace
+    from .github import Repository
 import json
 import re
 import subprocess
@@ -11,9 +21,9 @@ from . import gateway, notifications, ownership, release, results, review
 from .intake import identifier
 
 
-def snapshot(repo, record):
+def snapshot(repo: Repository, record: JsonObject) -> dict[str, str]:
     name = record.get("snapshot", record["run"])
-    request = json.loads(repo.read(f"requests/{name}.json?ref={record['revision']}")[0])
+    request = load_record(repo.read(f"requests/{name}.json?ref={record['revision']}")[0])
     digest = identifier(request["selection"])
     expected = request.get("run") or digest
     if (
@@ -26,7 +36,7 @@ def snapshot(repo, record):
     return request["selection"]["files"]
 
 
-def locate(root, target):
+def locate(root: JsonObject, target: str) -> tuple[JsonObject, str | None, str | None]:
     if "issues" not in root or (root["stage"] == "validate" and target is None):
         if target and target not in (
             root.get("item", {}).get("id"),
@@ -43,12 +53,12 @@ def locate(root, target):
     raise ValueError("Name one issue with --issue ID")
 
 
-def dispatch(repo, config, request, commit):
+def dispatch(repo: Repository, config: JsonObject, request: JsonObject, commit: str) -> None:
     run = request["run"]
     if not re.fullmatch("[0-9a-f]{64}", run):
         raise ValueError("Invalid run")
     path = f"runs/{run}.json"
-    root = json.loads(repo.read(path)[0])
+    root = load_record(repo.read(path)[0])
     replay = request["operation"] == "revise" and root["revision"] == commit
     if request["revision"] != root["revision"] and not replay:
         if request["operation"] == "revise":
@@ -94,7 +104,7 @@ with jobs.authorized(config, binding):
         from . import actions
 
         data, token = repo.read(path)
-        node = json.loads(data)
+        node = load_record(data)
         if (
             node["stage"] != "validate"
             or node["status"] != "running"
@@ -123,7 +133,9 @@ with jobs.authorized(config, binding):
     notifications.sync(repo, path)
 
 
-def recover(repo, config, request, root, path):
+def recover(
+    repo: Repository, config: JsonObject, request: JsonObject, root: JsonObject, path: str
+) -> bool | None:
     from . import actions, portfolio
 
     target = request.get("target")
@@ -132,7 +144,7 @@ def recover(repo, config, request, root, path):
     if child:
         current = portfolio.IssueRepository(current, path, child)
     data, token = current.read(path)
-    node = json.loads(data)
+    node = load_record(data)
     retry = request["operation"] == "retry"
     if node["status"] != ("failed" if retry else "waiting") or node.get("execution") != request.get(
         "execution"
@@ -213,7 +225,7 @@ def recover(repo, config, request, root, path):
         actions.advance(repo, path, config, files)
 
 
-def restore_draft(workspace, node):
+def restore_draft(workspace: Workspace, node: JsonObject) -> None:
     """A lost checkout can only be recovered from the exact tested remote ref."""
     from . import delivery
 
@@ -258,7 +270,9 @@ def restore_draft(workspace, node):
         gateway.remove(workspace, sandbox)
 
 
-def recheck(config, request, node, files):
+def recheck(
+    config: JsonObject, request: JsonObject, node: JsonObject, files: dict[str, str]
+) -> str:
     discussion = node["blocker"]["discussion"]
     if discussion == node["url"]:
         results.required(request, "answer")
@@ -291,7 +305,7 @@ def recheck(config, request, node, files):
             return evidence["answer"]
 
 
-def published(node, pr, owner):
+def published(node: JsonObject, pr: str, owner: str) -> bool:
     return (
         node.get("github") == owner
         and node.get("draft", {}).get("pr") == pr
@@ -304,7 +318,7 @@ def published(node, pr, owner):
     )
 
 
-def review_request(repo, pr, full):
+def review_request(repo: Repository, pr: str, full: bool) -> JsonObject | None:
     from . import watchers
 
     for _, root in watchers.runs(repo):
@@ -313,7 +327,7 @@ def review_request(repo, pr, full):
                 continue
             draft = node["draft"]
             key = draft["destination"].lower() + "/" + pr.split("/")[-1]
-            active = json.loads(repo.read("writers/" + key + ".json")[0] or "{}")
+            active = load_record(repo.read("writers/" + key + ".json")[0] or "{}")
             if active.get("active") or node["stage"] != "handoff":
                 print(active.get("stage", node["stage"]), active.get("url", node["url"]))
                 return
@@ -329,7 +343,9 @@ def review_request(repo, pr, full):
     raise ValueError("No factory publication found. Use local code-review.")
 
 
-def manual(repo, config, request, root, path):
+def manual(
+    repo: Repository, config: JsonObject, request: JsonObject, root: JsonObject, path: str
+) -> None:
     import time
 
     from . import checks, portfolio, watchers
@@ -337,7 +353,7 @@ def manual(repo, config, request, root, path):
     _, primary, child = locate(root, request["target"])
     current = portfolio.IssueRepository(repo, path, primary) if primary else repo
     raw, token = current.read(path)
-    node = json.loads(raw)
+    node = load_record(raw)
     if child or not published(node, request["pr"], repo.owner):
         raise ValueError("Use local code-review")
     if node["stage"] != "handoff" or node["execution"] != request["execution"]:
@@ -369,7 +385,7 @@ def manual(repo, config, request, root, path):
         notifications.sync(repo, path)
         review.advance(current, path, config, files, claimed=True)
         data, token = current.read(path)
-        node = json.loads(data)
+        node = load_record(data)
         if node["stage"] != "checks":
             return
         node["checks"] = dict(

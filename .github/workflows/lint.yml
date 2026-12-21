@@ -19,6 +19,7 @@ jobs:
         with:
           version: "0.13.10"
           python-version: "3.12"
-      - run: uv run --locked invoke lint
+      - name: Lint, format and type check first-party Python
+        run: uv run --locked invoke lint
       - name: Verify imported skills stay excluded
         run: uv run --locked invoke test --case tests.test_imports.Imports.test_lint_scope
