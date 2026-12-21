@@ -1,0 +1,7 @@
+/.scratch/
+/.build/
+/fleet-dependencies.json
+/.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
