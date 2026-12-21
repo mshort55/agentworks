@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import http.client
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import subprocess
     from typing import BinaryIO, TypedDict, Unpack
 
     class GitOptions(TypedDict):
@@ -89,11 +88,15 @@ def run(box: Path, cmd: list[str], env: dict[str, str]) -> None:
             os.execve(sys.executable, [sys.executable, "-I", "-c", *cmd[3:]], env)
         raise SystemExit(1)
     assert json.loads((box / "metadata").read_bytes())["phase"] == "Ready"
+    import subprocess
+
     code = subprocess.run([sys.executable, "-I", __file__, *cmd[3:]], cwd=box, env=env).returncode
     raise SystemExit(code)
 
 
 def git(path: Path, *args: str) -> str:
+    import subprocess
+
     return subprocess.check_output(["/usr/bin/git", *args], cwd=path, text=True).strip()
 
 
@@ -184,6 +187,8 @@ def remote(
     assignment = json.loads((box / "assignment.json").read_bytes())
     p = assignment["permission"]
     assert p["kind"] == "publisher"
+    import subprocess
+
     url = "https://github.com/" + p["push_target"] + ".git"
     assert url in command and kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "https"
     assert "github-write" in json.loads((box / "providers").read_bytes())
@@ -277,6 +282,9 @@ def remote(
 
 
 def worker() -> None:
+    import http.client
+    import subprocess
+
     # Only the HTTPS and Git transports are replaced inside the CLI double.
     box, home = Path.cwd(), Path.cwd().parent
     sys.path.insert(0, str(Path(__file__).resolve().parent))

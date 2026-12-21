@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -S
 """Offline command doubles shared by the laptop and disposable Actions runner."""
 
 from __future__ import annotations
@@ -7,7 +7,6 @@ import base64
 import hashlib
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,6 +42,8 @@ def error(status: int) -> Never:
 
 def github() -> None:
     if args[:2] == ["repo", "clone"]:
+        import subprocess
+
         if args[2] == "dev/app":
             assert args[3:] == ["product", "--", "--single-branch", "--branch", "fix/pages"]
             if not (HOME / "fork").exists():
@@ -72,6 +73,8 @@ def github() -> None:
         subprocess.run(["git", "clone", "-q", str(HOME / source), "product"], check=True)
         sys.exit()
     if args[:2] == ["pr", "checkout"]:
+        import subprocess
+
         import pagination as bug
 
         if (HOME / "tickets.json").exists():

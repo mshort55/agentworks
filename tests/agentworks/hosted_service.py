@@ -1,24 +1,13 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -S
 """Controlled GitHub, Actions, OpenShell and model responses."""
 
 from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-import runner as actions_runner
-import worker_service
-
-if TYPE_CHECKING:
-    from acceptance.loopback import Reply, Request
-
 
 root = Path(sys.argv[0]).absolute().parent
 home = Path.home()
@@ -77,6 +66,12 @@ if name == "openshell":
 
 
 def dispatch(checkout: Path, key: str) -> str:
+    import shutil
+    import subprocess
+    import tempfile
+
+    import runner as actions_runner
+
     marker = root / "delivery-job"
     marker.unlink(missing_ok=True)
     if key != "schedule" and json.loads((checkout / key).read_bytes())["operation"] in (
@@ -363,6 +358,8 @@ if name == "gh":
     if (root / "delivery").exists() and ("/actions/runs/" in path or "/contents/requests/" in path):
         import service as service
     if "/actions/runs/" in path and path.endswith("/jobs"):
+        import runner as actions_runner
+
         reply(actions_runner.running(json.loads((root / "run").read_bytes()), failure))
     if "/actions/runs/" in path:
         reply(json.loads((root / "run").read_bytes()))
@@ -392,6 +389,8 @@ if name == "gh":
     import service as service
 
 if name == "docker":
+    import shutil
+
     import registry_fixture
 
     registry_fixture.handle(root, name, args, failure)
@@ -409,6 +408,10 @@ if name == "openshell":
     sandbox_fixture.handle(root, args, config, failure, delivery=False)
 
 if name == "codex":
+    import subprocess
+
+    import worker_service
+
     if args == ["mcp", "get", "jira", "--json"]:
         assert "JIRA_ACCESS_TOKEN" not in os.environ
         assert os.environ["JIRA_API_TOKEN"].startswith("openshell:resolve:env:")
@@ -425,7 +428,7 @@ if name == "codex":
     worker_service.log_worker(root, task, Path(os.environ["CODEX_HOME"]))
     assert task["commands"] == ["gh api user --jq .login", "gh api repos/team/app --jq .full_name"]
     if (root / "native").exists():
-        from acceptance.loopback import run
+        from acceptance.loopback import Reply, Request, run
 
         settings = home / ".codex/config.toml"
         settings.write_text(settings.read_text().replace("/opt/jira", str(root / "jira")))

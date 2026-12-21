@@ -6,15 +6,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import uuid
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import transfer_service
-import worker_fixture
 from provider_fixture import TOKENS
 
 if TYPE_CHECKING:
@@ -61,6 +58,8 @@ def handle(
     assert re.fullmatch(r"aw-[a-f0-9]{16}", name)
     box = root / name
     if cmd[:2] == ["sandbox", "create"]:
+        import uuid
+
         assert "--no-auto-providers" in cmd and "--no-create-retry" in cmd
         assert "--detach" in cmd and "--no-tty" in cmd
         assert cmd[cmd.index("--from") + 1] == config["image"]
@@ -241,6 +240,10 @@ def handle(
             target.write_bytes(b"damaged")
         raise SystemExit()
     if cmd[:2] == ["sandbox", "exec"]:
+        import subprocess
+
+        import worker_fixture
+
         assert cmd[3:7] == ["--workdir", "/sandbox", "--no-login-shell", "--no-tty"]
         remote = cmd[cmd.index("--") + 1 :]
         if remote == ["pwd", "-P"]:
