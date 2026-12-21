@@ -1,6 +1,7 @@
 """Manage independent local installations. Never run hosted setup."""
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,7 @@ class Installation:
         home = Path.home()
         self.root = home / ".local/share/agentworks" / ("dev" if dev else "stable")
         self.current = self.root / "current"
+        self.pending = self.root / "activating.json"
         self.command = (self.root if dev else home / ".local") / "bin/agentworks"
         self.codex = (
             self.root / "codex"
@@ -35,6 +37,10 @@ class Installation:
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.fstat(fd).st_uid != os.getuid() or os.fstat(fd).st_mode & 0o022:
+                raise ValueError("Use a private installation directory owned by this user.")
+            os.fchmod(fd, 0o700)
+            self.recover()
             yield
         finally:
             os.close(fd)
@@ -45,12 +51,7 @@ class Installation:
             links[self.command] = self.current / release.COMMAND
         return links
 
-    def active(self):
-        if not self.current.is_symlink():
-            if self.current.exists():
-                raise ValueError("Refusing to replace an unmanaged installation.")
-            return None, None
-        path = self.current.readlink()
+    def receipt(self, path):
         if (
             path.parent != self.root
             or not re.fullmatch(r"release-[a-z0-9_]+", path.name)
@@ -71,6 +72,15 @@ class Installation:
                 raise ValueError(
                     "Managed installation files changed. Preserve local changes first."
                 )
+        return record
+
+    def active(self):
+        if not self.current.is_symlink():
+            if self.current.exists():
+                raise ValueError("Refusing to replace an unmanaged installation.")
+            return None, None
+        path = self.current.readlink()
+        record = self.receipt(path)
         for link, target in self.links(record["fleet"]).items():
             if not link.is_symlink() or link.readlink() != target:
                 raise ValueError(
@@ -78,6 +88,65 @@ class Installation:
                 )
         plugin.settings(self.codex, record["block"])
         return path, record
+
+    def begin(self, old, new, before, after):
+        # Only retain digests of user settings. The release receipt owns the block.
+        transaction = dict(
+            old=str(old) if old else None,
+            new=str(new),
+            before=hashlib.sha256(before).hexdigest(),
+            after=hashlib.sha256(after).hexdigest(),
+        )
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            path = Path(tmp) / "activation"
+            path.write_text(json.dumps(transaction))
+            os.replace(path, self.pending)
+
+    def recover(self):
+        """Resolve an interrupted activation while holding the installation lock."""
+        if self.pending.is_symlink():
+            raise ValueError("Unexpected activation record.")
+        if not self.pending.exists():
+            return
+        tx = json.loads(self.pending.read_bytes())
+        old = Path(tx["old"]) if tx["old"] else None
+        new = Path(tx["new"])
+        current, prior = self.active()
+        if current == new and old != new:
+            # The atomic switch committed. Retire only the verified prior copy.
+            if old and old.exists():
+                self.receipt(old)
+                shutil.rmtree(old)
+        elif current == old and old != new:
+            # Before the switch the previous installation is still authoritative.
+            if new.exists():
+                record = self.receipt(new)
+                existing = self.links(prior["fleet"]) if prior else {}
+                owned = self.links(record["fleet"])
+                additions = {p: t for p, t in owned.items() if p not in existing}
+                for path, target in additions.items():
+                    if (path.is_symlink() or path.exists()) and (
+                        not path.is_symlink() or path.readlink() != target
+                    ):
+                        raise ValueError("Unexpected link during interrupted installation.")
+                if not prior:
+                    if self.config.is_symlink():
+                        raise ValueError("Unexpected Codex settings link.")
+                    raw = self.config.read_bytes() if self.config.exists() else b""
+                    if hashlib.sha256(raw).hexdigest() != tx["before"]:
+                        before, rest = plugin.settings(self.codex, record["block"])
+                        if (
+                            hashlib.sha256(before).hexdigest() != tx["after"]
+                            or hashlib.sha256(rest).hexdigest() != tx["before"]
+                        ):
+                            raise ValueError("Settings changed during interrupted installation.")
+                        _write(self.config, before, None if record["created"] else rest)
+                for path in additions:
+                    path.unlink(missing_ok=True)
+                shutil.rmtree(new)
+        else:
+            raise ValueError("Unexpected active release during recovery.")
+        self.pending.unlink()
 
 
 def saved(dev=False):
@@ -152,12 +221,14 @@ def install(fleet_root="", dev=False):
             )
             (new / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
             prior = site.links(record["fleet"]) if record else {}
-            for path, target in site.links(verified).items():
-                if path in prior:
-                    continue
+            additions = {p: t for p, t in site.links(verified).items() if p not in prior}
+            for path in additions:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if path.exists() or path.is_symlink():
                     raise ValueError("Refusing to overwrite an unmanaged command or plugin.")
+            site.begin(old, new, before, after)
+            rollback.callback(site.pending.unlink)
+            for path, target in additions.items():
                 path.symlink_to(target)
                 rollback.callback(path.unlink)
             if before != after:
@@ -170,8 +241,7 @@ def install(fleet_root="", dev=False):
                 rollback.callback(site.current.unlink)
             site.active()
             rollback.pop_all()
-        if old:
-            shutil.rmtree(old)
+        site.recover()
         return f"Installed and verified. {capability}."
 
 

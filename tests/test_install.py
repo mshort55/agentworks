@@ -17,7 +17,10 @@ from tools.build import ROOT
 
 class Install(unittest.TestCase):
     def setUp(self):
-        if not os.environ.get("AGENTIC_SDLC_ROOT") or not (ROOT / fleet.MANIFEST).is_file():
+        synthetic = self._testMethodName == "test_interrupted_activation"
+        if not synthetic and (
+            not os.environ.get("AGENTIC_SDLC_ROOT") or not (ROOT / fleet.MANIFEST).is_file()
+        ):
             self.skipTest("Supply an authorized local checkout and the private reviewed manifest.")
         self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -28,7 +31,7 @@ class Install(unittest.TestCase):
             HOME=str(self.home),
             CODEX_HOME=str(self.codex),
             PATH=os.environ["PATH"],
-            AGENTIC_SDLC_ROOT=os.environ["AGENTIC_SDLC_ROOT"],
+            AGENTIC_SDLC_ROOT=os.environ.get("AGENTIC_SDLC_ROOT", ""),
             GIT_CONFIG_NOSYSTEM="1",
         )
         self.store = self.home / ".local/share/agentworks"
@@ -73,9 +76,10 @@ class Install(unittest.TestCase):
                 ["git", "check-ignore", "--quiet", item], cwd=self.repo, env=self.env, check=True
             )
         self.manifest = self.repo / fleet.MANIFEST
-        shutil.copyfile(ROOT / fleet.MANIFEST, self.manifest)
+        if not synthetic:
+            shutil.copyfile(ROOT / fleet.MANIFEST, self.manifest)
 
-    def action(self, code, *, failure=None):
+    def action(self, code, *, failure=None, interrupted=False):
         process = subprocess.run(
             [
                 sys.executable,
@@ -89,12 +93,99 @@ class Install(unittest.TestCase):
             capture_output=True,
             timeout=90,
         )
-        if failure:
+        if interrupted:
+            self.assertEqual(process.returncode, 72)
+        elif failure:
             self.assertNotEqual(process.returncode, 0)
             self.assertTrue(failure in process.stderr)
         elif process.returncode:
             self.fail(process.stderr.splitlines()[-1][:150])
         return process.stdout
+
+    def test_guided_cache(self):
+        self.action("install.install()")
+        (guided,) = self.codex.glob(
+            "plugins/cache/agentworks/agentworks/*/skills/agentworks-guided"
+        )
+        for name, arg in (("publish.py", "preview"), ("resume.py", "bad-url")):
+            # A rejected preview still imports adjacent modules. No network or Git commands.
+            result = subprocess.run(
+                [sys.executable, guided / name, arg],
+                input="{}",
+                env=self.env,
+                text=True,
+                capture_output=True,
+                cwd=self.home,
+                timeout=10,
+            )
+            if name == "publish.py":
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("branch", result.stderr)
+            else:
+                self.assertEqual(json.loads(result.stdout)["next"], "clarify")
+        self.assertFalse((guided / "__pycache__").exists())
+        self.assertIn("Already installed", self.action("print(install.install())"))
+        self.action("install.uninstall()")
+        self.assertFalse(self.command.is_symlink())
+        self.assertEqual(self.config.read_bytes(), self.personal)
+
+    def test_interrupted_activation(self):
+        source = self.home / "synthetic"
+        source.mkdir()
+        self.env["AGENTIC_SDLC_ROOT"] = str(source)
+        for name in fleet.REQUIRED_PATHS:
+            path = source / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text(f"---\nname: {path.parent.name}\ndescription: Synthetic\n---\nFixture")
+        for command in (
+            ["init", "-q", "--template="],
+            ["add", "skills"],
+            [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "Synthetic",
+            ],
+        ):
+            subprocess.run(["git", *command], cwd=source, env=self.env, check=True)
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=source, env=self.env, text=True
+        ).strip()
+        interrupt = (
+            "import os; os.umask(0o022); "
+            "install.release.switch = lambda *args: os._exit(72); install.install()"
+        )
+        self.action(interrupt, interrupted=True)
+        self.assertIn("24 skills", self.action("print(install.install())"))
+        first = self.current.resolve()
+        self.assertTrue(fleet.pin(sha, source, root=self.repo, confirm=lambda _: True))
+        build = self.repo / ".build"
+        build.chmod(0o755)
+        self.action(interrupt, interrupted=True)
+        self.assertEqual(first, self.current.resolve())
+        self.assertTrue(self.command.is_symlink())
+        self.assertFalse(self.command.exists())
+        for directory in (build, build / "plugin", build / "cli", build / "fleet"):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        for name in fleet.REQUIRED_PATHS:
+            self.assertEqual((build / "plugin" / name).stat().st_mode & 0o777, 0o600)
+        # A user replacement must survive a recovery attempt.
+        target = self.command.readlink()
+        self.command.unlink()
+        self.command.symlink_to(self.settings)
+        self.action("install.install()", failure="Unexpected link")
+        self.assertTrue(self.command.samefile(self.settings))
+        self.command.unlink()
+        self.command.symlink_to(target)
+        self.assertIn("31 skills", self.action("print(install.install())"))
+        self.assertTrue(self.command.exists())
+        self.assertEqual(len(list(self.current.parent.glob("release-*"))), 1)
+        self.action("install.uninstall()")
+        self.assertFalse(self.command.is_symlink())
+        self.assertEqual(self.config.read_bytes(), self.personal)
 
     def test_lifecycle(self):
         fixtures = Path(os.environ.get("AGENTWORKS_TEST_FIXTURES", ROOT / "tests/agentworks"))

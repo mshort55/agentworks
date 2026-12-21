@@ -23,6 +23,8 @@ CASES = frozenset(
         "tests.test_delivery_boundaries.Boundaries.test_denied_transfer",
         "tests.test_routing.Routing.test_playground",
         "tests.test_routing.Routing.test_worker_integrity",
+        "tests.test_install.Install.test_guided_cache",
+        "tests.test_install.Install.test_interrupted_activation",
         "tests.test_install.Install.test_lifecycle",
         "tests.test_install.Install.test_coexistence",
     }
