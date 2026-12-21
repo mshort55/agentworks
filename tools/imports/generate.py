@@ -7,7 +7,16 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import CALLS, ENGINEERING, PRODUCTIVITY, REVISION, SKILLS, TEMPLATES, WORKER
+from . import (
+    CALLS,
+    ENGINEERING,
+    PRODUCTIVITY,
+    REVISION,
+    SETUP_REFERENCES,
+    SKILLS,
+    TEMPLATES,
+    WORKER,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTICE = Path(__file__).with_name("HumanLayer-LICENSE")
@@ -76,6 +85,32 @@ def validate(files):
         raise ValueError("Incomplete skill or template inputs")
 
 
+def route_calls(name, text):
+    """Qualify named calls in this distribution without changing standalone installations."""
+    if name in SETUP_REFERENCES:
+        setup = "`$agentworks:agentworks-setup`"
+        if name == "code-review":
+            setup += " locally (a Worker must report the gap and stop)"
+        text = text.replace("`/setup-matt-pocock-skills`", setup)
+    if name in CALLS:
+        text = text.replace(
+            'the Skill tool twice, for "grilling" and "domain-modeling"',
+            "`$agentworks:grilling` and `$agentworks:domain-modeling`",
+        )
+        for target in CALLS[name]:
+            call = f"`$agentworks:{target}`"
+            if name == "tdd":
+                call += " (in an isolated Worker, use only the pinned `codebase-design` skill)"
+            for quote in ('"', "`"):
+                text = text.replace(f"the Skill tool with {quote}{target}{quote}", call)
+        text = text.replace("`/codebase-design`", "`$agentworks:codebase-design`")
+        text = text.replace(
+            "call the Skill tool for whichever skills the `## Notes` block names",
+            "resolve named methods from this plugin and confirm any ambiguous source",
+        )
+    return text
+
+
 def adapt(files):
     """Keep the comparison source intact and return distribution changes."""
     notice = NOTICE.read_bytes()
@@ -83,6 +118,9 @@ def adapt(files):
         raise ValueError("HumanLayer notice missing or changed")
     result = files.copy()
     result["skills/pr/LICENSE"] += b"\n" + notice
+    for name in CALLS.keys() | set(SETUP_REFERENCES):
+        path = f"skills/{name}/SKILL.md"
+        result[path] = route_calls(name, files[path].decode()).encode()
     return result
 
 

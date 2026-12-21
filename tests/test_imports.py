@@ -1,13 +1,14 @@
 """A controlled import fixture. No upstream checkout or service access required."""
 
 import hashlib
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.imports import SKILLS, WORKER
+from tools.imports import CALLS, SETUP_REFERENCES, SKILLS, WORKER
 from tools.imports.generate import NOTICE, ROOT, generate, validate
 
 
@@ -29,9 +30,28 @@ class Imports(unittest.TestCase):
             files["skills/pr/LICENSE"], files["skills/tdd/LICENSE"] + b"\n" + NOTICE.read_bytes()
         )
         fixture = files | {"skills/pr/LICENSE": b"Example license\n"}
+        for caller in SETUP_REFERENCES:
+            path = f"skills/{caller}/SKILL.md"
+            fixture[path] = (
+                b"---\nname: " + caller.encode() + b"\n---\nUse `/setup-matt-pocock-skills`."
+            )
+        fixture["skills/tdd/SKILL.md"] = (
+            b'---\nname: tdd\n---\nCall the Skill tool with "codebase-design".'
+        )
         with patch("tools.imports.generate.read_upstream", return_value=fixture):
             first = generate(None)
             self.assertEqual(first, generate(None))
+            for caller in SETUP_REFERENCES:
+                path = f"skills/{caller}/SKILL.md"
+                self.assertIn(b"`$agentworks:agentworks-setup`", first[path])
+                self.assertNotIn(b"/setup-matt-pocock-skills", files[path])
+                self.assertIn(b"/setup-matt-pocock-skills", fixture[path])
+            self.assertIn(b"`$agentworks:codebase-design`", first["skills/tdd/SKILL.md"])
+            self.assertIn(b"pinned `codebase-design`", first["skills/tdd/SKILL.md"])
+            for caller, targets in CALLS.items():
+                text = files[f"skills/{caller}/SKILL.md"].decode()
+                qualified = set(re.findall(r"\$agentworks:([a-z-]+)", text))
+                self.assertTrue(set(targets) <= qualified, caller)
             self.assertEqual(
                 generate(None, pristine=True)["skills/pr/LICENSE"], b"Example license\n"
             )

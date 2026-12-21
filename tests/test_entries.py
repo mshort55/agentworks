@@ -1,6 +1,7 @@
 """Exercise only the local skill helpers, with supplied facts and no credentials."""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -98,3 +99,43 @@ class Entries(unittest.TestCase):
                 response(helper, repo, intent="automated", verified=True, cli=True, hosted=True),
             )
             self.assertEqual(list(repo.iterdir()), [])
+
+    def test_routing(self):
+        # Read the handoff instructions without executing any CLI operations.
+        skills = ROOT / "skills"
+        guided = (skills / "agentworks-guided/SKILL.md").read_text()
+        automated = (skills / "agentworks-automated/SKILL.md").read_text()
+        for entry in (guided, automated):
+            self.assertIn("disable-model-invocation: true", entry)
+            for dependency in ("agentworks-setup", "ask-agentworks", "retro"):
+                self.assertIn(f"`$agentworks:{dependency}`", entry)
+            self.assertIn("verified private inputs", entry)
+        self.assertLess(
+            guided.index("explicit work approval"), guided.index("explicit publication approval")
+        )
+        self.assertIn("Push-only stops after the verified push", guided)
+        self.assertIn("Inspection is read-only", guided)
+        self.assertIn("`$agentworks:tdd`", guided)
+        self.assertIn("`$agentworks:code-review`", guided)
+        commands = re.findall(r"`agentworks ([a-z-]+) ([^`]+)`", automated)
+        self.assertCountEqual(
+            [name for name, _ in commands],
+            [
+                "setup",
+                "validate",
+                "submit",
+                "revise",
+                "status",
+                "resume",
+                "check-pr",
+                "retry",
+                "review-pr",
+            ],
+        )
+        examples = dict(commands)
+        self.assertIn("--plan", examples["setup"])
+        self.assertEqual(examples["status"], "RUN_LINK")
+        self.assertIn("--revision SHA", examples["revise"])
+        self.assertIn("fresh delivery approval", automated)
+        self.assertIn("Never resume work on inspection", automated)
+        self.assertIn("Do not contact Jira or dispatch jobs yourself", automated)

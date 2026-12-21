@@ -1,0 +1,5 @@
+interface:
+  display_name: "agentworks Automated"
+  short_description: "Operate an approved delivery through the installed CLI"
+policy:
+  allow_implicit_invocation: false

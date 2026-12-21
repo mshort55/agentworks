@@ -37,6 +37,10 @@ The diagnosis shell template has a separate controlled input check.
 `CALLS` records the seven named callers, including TDD’s conditional call
 to codebase-design. Keep all named callees present for each supported set.
 `SETUP_REFERENCES` identifies five callers pointing at the omitted setup
-workflow. The initial comparison preserves upstream instructions. Redirect
-these references to the product onboarding skill during entry point integration
-and record invocation changes separately from the initial import.
+workflow. The distribution redirects these
+references to `$agentworks:agentworks-setup`. The Worker reports missing guidance
+to the developer instead of starting onboarding. The generator qualifies calls
+inside the plugin so personal copies remain independent. TDD in the isolated
+Worker uses its pinned codebase-design skill. Of the six Worker imports, these
+routing changes affect only code-review and TDD. The additional PR notice
+remains part of the distribution.
