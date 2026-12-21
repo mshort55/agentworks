@@ -87,6 +87,7 @@ class Assignment(TypedDict):
 
 
 type Observation = Mapping[str, object]
+type FixtureKey = tuple[str, bool, str, tuple[str, ...], frozenset[tuple[str, str]]]
 type Assessment = tuple[str, str, str]
 
 
@@ -101,7 +102,7 @@ class Shared(TypedDict, total=False):
     checkpoint: Callable[[Observation], None]
     cleanup: Callable[[], None]
     sample: Observation
-    fixtures: dict[tuple[str, bool, str, tuple[str, ...]], Observation]
+    fixtures: dict[FixtureKey, Observation]
 
 
 class Driver(Protocol):

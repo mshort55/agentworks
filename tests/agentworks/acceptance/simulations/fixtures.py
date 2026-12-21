@@ -372,7 +372,8 @@ def observe(name: str, setup: bool = False) -> JsonObject:
                     for path in (home / "checkout").glob(pattern):
                         data["saved"][str(path.relative_to(home))] = read(path)
         finally:
-            case.doCleanups()
+            if not case.doCleanups():
+                data.setdefault("failure", dict(kind="CleanupError", source="doCleanups"))
     # Synthetic sentinels used by negative cases never belong in exported evidence.
     encoded = json.dumps(data, default=str).replace(str(ROOT), "$CHECKOUT")
     if "scan" in data:
@@ -394,9 +395,10 @@ def gather(check: Check, shared: Shared) -> JsonObject:
     digest = inventory_digest(selection["worker"], selection["files"])
     observed: list[JsonObject] = []
     cache = shared.get("fixtures")
+    roles = frozenset(selection["roles"].items())
     setup = check["scope"] == "setup"
     for fixture in check.get("fixtures", []):
-        key = (fixture, setup, digest, tuple(check.get("requires", [])))
+        key = (fixture, setup, digest, tuple(check.get("requires", [])), roles)
         started = time.monotonic()
         previous = cache.get(key) if cache is not None else None
         if previous is None:
@@ -413,6 +415,8 @@ def gather(check: Check, shared: Shared) -> JsonObject:
                 seconds=round(time.monotonic() - started, 4),
             )
         )
+        if cache is not None and "failure" in variant:
+            break
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",

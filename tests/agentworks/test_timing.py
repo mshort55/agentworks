@@ -52,7 +52,7 @@ class Timing(unittest.TestCase):
         with (
             patch.dict(sys.modules, {"skill_inputs": skill_inputs}),
             patch.object(
-                skill_inputs, "expected", return_value={"worker": [], "files": {}}
+                skill_inputs, "expected", return_value={"worker": [], "files": {}, "roles": {}}
             ) as pins,
             patch.object(fixtures, "observe", return_value={"calls": []}) as observe,
         ):
@@ -66,14 +66,30 @@ class Timing(unittest.TestCase):
             fixtures.gather(two, {})
             fixtures.gather({**two, "scope": "setup"}, shared)
             fixtures.gather({**two, "requires": ["git", "codex"]}, shared)
-            pins.return_value = {"worker": ["new"], "files": {}}
+            pins.return_value["worker"] = ["new"]
             fixtures.gather(two, shared)
-            self.assertEqual(5, observe.call_count)
+            pins.return_value["roles"] = {"review": "other"}
+            fixtures.gather(two, shared)
+            self.assertEqual(6, observe.call_count)
             observe.return_value = {"failure": {"kind": "AssertionError"}}
             fresh: Shared = {"fixtures": {}}
+            pair: Check = {**two, "fixtures": ["first", "second"]}
             for _ in range(2):
-                self.assertFalse(fixtures.gather(two, fresh)["variants"][0]["reused"])
-            self.assertEqual(7, observe.call_count)
+                (failed,) = fixtures.gather(pair, fresh)["variants"]
+                self.assertFalse(failed["reused"])
+            self.assertEqual(8, observe.call_count)
+            self.assertEqual(2, len(fixtures.gather(pair, {})["variants"]))
+
+        class Dirty(unittest.TestCase):
+            record = None
+            reply = None
+
+            def test_case(self) -> None:
+                self.addCleanup(self.fail)
+
+        with patch.object(fixtures, "import_module", return_value=Mock(Dirty=Dirty)):
+            data = fixtures.observe("example.Dirty.test_case")
+            self.assertEqual("CleanupError", data["failure"]["kind"])
 
     def test_narrow_selections(self) -> None:
         row = catalog()["jira.duplicate-pause"]
