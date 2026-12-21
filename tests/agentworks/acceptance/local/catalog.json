@@ -1,0 +1,510 @@
+[
+  {
+    "id": "imports.pinned-selection",
+    "scope": "original",
+    "position": 1,
+    "group": "imports",
+    "step": 1,
+    "features": [
+      "local",
+      "imports"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect imports.pinned-selection in an isolated checkout and compare the installed inputs.",
+    "expected": "The 22 public imports match the reviewed selection.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "catalog.regenerate",
+    "scope": "original",
+    "position": 3,
+    "group": "catalog",
+    "step": 3,
+    "features": [
+      "local",
+      "catalog"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect catalog.regenerate in an isolated checkout and compare the installed inputs.",
+    "expected": "Regeneration from pinned local public objects produces identical files.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "catalog.attribution",
+    "scope": "original",
+    "position": 4,
+    "group": "catalog",
+    "step": 4,
+    "features": [
+      "local",
+      "catalog"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect catalog.attribution in an isolated checkout and compare the installed inputs.",
+    "expected": "Every import retains its license and third-party notices.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "catalog.diagnosis",
+    "scope": "original",
+    "position": 5,
+    "group": "catalog",
+    "step": 5,
+    "features": [
+      "local",
+      "catalog"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect catalog.diagnosis in an isolated checkout and compare the installed inputs.",
+    "expected": "An incomplete dependency graph blocks generation before installation.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "installation.pin-through-review",
+    "scope": "original",
+    "position": 6,
+    "group": "installation",
+    "step": 1,
+    "features": [
+      "local",
+      "installation"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect installation.pin-through-review in an isolated checkout and compare the installed inputs.",
+    "expected": "A release retains its Worker inputs through review.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "installation.managed-upgrade",
+    "scope": "original",
+    "position": 7,
+    "group": "installation",
+    "step": 2,
+    "features": [
+      "local",
+      "installation"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect installation.managed-upgrade in an isolated checkout and compare the installed inputs.",
+    "expected": "A failed upgrade preserves the previous plugin, CLI and settings.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "installation.developer-set",
+    "scope": "original",
+    "position": 9,
+    "group": "installation",
+    "step": 1,
+    "features": [
+      "local",
+      "installation"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect installation.developer-set in an isolated checkout and compare the installed inputs.",
+    "expected": "A dedicated plugin contains 31 skills with delivery enabled.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": [
+      "codex"
+    ]
+  },
+  {
+    "id": "installation.developer-refresh",
+    "scope": "original",
+    "position": 10,
+    "group": "installation",
+    "step": 2,
+    "features": [
+      "local",
+      "installation"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect installation.developer-refresh in an isolated checkout and compare the installed inputs.",
+    "expected": "A repeat installation preserves a verified, unchanged release.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "assembly.worker-roles",
+    "scope": "original",
+    "position": 11,
+    "group": "assembly",
+    "step": 3,
+    "features": [
+      "local",
+      "assembly"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect assembly.worker-roles in an isolated checkout and compare the installed inputs.",
+    "expected": "The ten Worker skills include every required nested skill.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "assembly.worker-author",
+    "scope": "original",
+    "position": 12,
+    "group": "assembly",
+    "step": 4,
+    "features": [
+      "local",
+      "assembly"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect assembly.worker-author in an isolated checkout and compare the installed inputs.",
+    "expected": "Every Worker skill and supporting file matches the selected release.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "knowledge.examples",
+    "scope": "original",
+    "position": 13,
+    "group": "knowledge",
+    "step": 1,
+    "features": [
+      "local",
+      "knowledge"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect knowledge.examples in an isolated checkout and compare the installed inputs.",
+    "expected": "An authorized caller uses the intended private guidance without publishing it.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "knowledge.named-callers",
+    "scope": "original",
+    "position": 14,
+    "group": "knowledge",
+    "step": 2,
+    "features": [
+      "local",
+      "knowledge"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect knowledge.named-callers in an isolated checkout and compare the installed inputs.",
+    "expected": "Both delivery tracks resolve their named dependencies.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "knowledge.template-release",
+    "scope": "original",
+    "position": 16,
+    "group": "knowledge",
+    "step": 4,
+    "features": [
+      "local",
+      "knowledge"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect knowledge.template-release in an isolated checkout and compare the installed inputs.",
+    "expected": "The verified release supplies the approved private templates.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "advice.availability",
+    "scope": "original",
+    "position": 18,
+    "group": "advice",
+    "step": 1,
+    "features": [
+      "local",
+      "advice"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect advice.availability in an isolated checkout and compare the installed inputs.",
+    "expected": "Advice reports missing prerequisites without changing client configuration.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "advice.tracks",
+    "scope": "original",
+    "position": 19,
+    "group": "advice",
+    "step": 2,
+    "features": [
+      "local",
+      "advice"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect advice.tracks in an isolated checkout and compare the installed inputs.",
+    "expected": "Advice explains approval and publication scope for both tracks.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "advice.standalone",
+    "scope": "original",
+    "position": 20,
+    "group": "advice",
+    "step": 3,
+    "features": [
+      "local",
+      "advice"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect advice.standalone in an isolated checkout and compare the installed inputs.",
+    "expected": "Advice does not start delivery or switch installations.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.team-guides",
+    "scope": "original",
+    "position": 43,
+    "group": "planning",
+    "step": 1,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.team-guides in an isolated checkout and compare the installed inputs.",
+    "expected": "Repository onboarding reuses existing team guides and preserves explicit choices.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.reuse",
+    "scope": "original",
+    "position": 44,
+    "group": "planning",
+    "step": 2,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.reuse in an isolated checkout and compare the installed inputs.",
+    "expected": "Repeated onboarding leaves an unchanged repository intact.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.ignored-drafts",
+    "scope": "original",
+    "position": 45,
+    "group": "planning",
+    "step": 3,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.ignored-drafts in an isolated checkout and compare the installed inputs.",
+    "expected": "New local drafts are ignored and tracked drafts remain tracked.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.shared-decisions",
+    "scope": "original",
+    "position": 46,
+    "group": "planning",
+    "step": 4,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.shared-decisions in an isolated checkout and compare the installed inputs.",
+    "expected": "Only approved guidance changes enter the shared repository.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.branch-guide",
+    "scope": "original",
+    "position": 47,
+    "group": "planning",
+    "step": 5,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.branch-guide in an isolated checkout and compare the installed inputs.",
+    "expected": "Delivery follows the current branch guidance without requiring a receipt.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  },
+  {
+    "id": "planning.coexistence",
+    "scope": "original",
+    "position": 48,
+    "group": "planning",
+    "step": 6,
+    "features": [
+      "local",
+      "planning"
+    ],
+    "mode": "local",
+    "guide": "local.md",
+    "interfaces": [
+      "agentworks plugin",
+      "local files"
+    ],
+    "action": "Inspect planning.coexistence in an isolated checkout and compare the installed inputs.",
+    "expected": "The chosen plugin instructions load in a fresh session with overlapping skills.",
+    "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
+    "forbidden": "No personal client changes or hosted effects.",
+    "proof": "Observed input inventory and specific evidence of the expected behavior.",
+    "requires": []
+  }
+]

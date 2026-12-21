@@ -1,0 +1,13 @@
+<!-- Adapted for agentworks. See NOTICE. -->
+<!doctype html>
+<title>Tasks</title>
+<h1>Tasks</h1>
+<select aria-label="Filter"><option>all</option><option>active</option></select>
+<pre></pre>
+<script type="module">
+  import {render} from "./ui.mjs"
+  const tasks = [{title:"Read", completed:true}, {title:"Write", completed:false}]
+  const filter = document.querySelector("select")
+  filter.onchange = () => document.querySelector("pre").textContent = render(tasks, filter.value)
+  filter.onchange()
+</script>

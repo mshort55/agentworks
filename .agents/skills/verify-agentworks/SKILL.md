@@ -21,3 +21,13 @@ observation cannot establish live acceptance. Keep proof in a private directory
 outside the checkout with `--evidence PATH`. No external activity is allowed.
 
 See [blind verification](features/qualification.md).
+
+Synthetic dependencies are the default. For a private check, use an approved
+manifest in this checkout and supply `--fleet-root PATH` explicitly on both
+run and resume. Keep all records private. The verifier binds the selected
+inputs to the run and uses an isolated Linux network namespace with loopback.
+A changed manifest cannot resume an earlier run.
+
+Read the [local checks](features/local.md), [command comparisons](features/commands.md),
+[simulations](features/simulations.md) or [Playground limits](features/playground.md)
+for the relevant evidence boundary.

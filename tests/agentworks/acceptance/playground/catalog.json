@@ -1,0 +1,210 @@
+[
+  {
+    "id": "playground.first-use",
+    "scope": "original",
+    "position": 64,
+    "group": "playground",
+    "step": 1,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "Guided starts before hosted setup with approved local copies.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.draft-locations",
+    "scope": "original",
+    "position": 65,
+    "group": "playground",
+    "step": 2,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "Each approved change produces one draft at the intended destination.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.plugin-continuity",
+    "scope": "original",
+    "position": 66,
+    "group": "playground",
+    "step": 1,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "The independent plugin remains usable across both tracks and the Worker stays isolated.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.setup",
+    "scope": "original",
+    "position": 67,
+    "group": "playground",
+    "step": 1,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "A private developer-owned installation references the reviewed workflows and Worker release.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.notification",
+    "scope": "original",
+    "position": 68,
+    "group": "playground",
+    "step": 2,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "A requested notification is received and its issue is reconciled.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.access",
+    "scope": "original",
+    "position": 69,
+    "group": "playground",
+    "step": 3,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "Verified identities, permissions, denials, signing, expiry and two-way isolation hold.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.approved-files",
+    "scope": "original",
+    "position": 70,
+    "group": "playground",
+    "step": 1,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "Both submissions preserve the approved files and Jira records.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "playground.inspection",
+    "scope": "original",
+    "position": 71,
+    "group": "playground",
+    "step": 2,
+    "features": [
+      "playground"
+    ],
+    "mode": "live",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "The developer inspects all four results with the local agent closed and merges one Guided change.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": []
+  },
+  {
+    "id": "interaction.repeat-run",
+    "scope": "interaction",
+    "step": 1,
+    "group": "playground",
+    "features": [
+      "playground"
+    ],
+    "mode": "simulation",
+    "guide": "playground.md",
+    "start": "Verified owner, base, candidate and assignment.",
+    "interfaces": [
+      "Guided",
+      "Automated",
+      "Playground"
+    ],
+    "action": "Reconcile the independently approved assignment against retained evidence.",
+    "expected": "Two independently authorized deliveries have distinct assignments, issues and drafts. Retries preserve both.",
+    "forbidden": "No live authority is supplied by the verifier.",
+    "proof": "Assignment, effects and independent observation tied to the same candidate.",
+    "requires": [
+      "codex"
+    ]
+  }
+]
