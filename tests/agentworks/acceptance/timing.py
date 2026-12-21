@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from importlib import import_module
 from pathlib import Path
 from time import monotonic
@@ -91,7 +92,7 @@ def measure() -> None:
         parser.error(str(exc))
     if (not cases and not selected) or len(set(args.check)) != len(selected):
         parser.error("Name exact delivery cases or distinct simulation IDs.")
-    shared: Shared = {}
+    shared: Shared = {"fixtures": {}}
     start = monotonic()
     for case in cases:
         before = monotonic()
@@ -100,15 +101,28 @@ def measure() -> None:
         emit(before, case=case.id(), state="passed" if ok else "failed")
         if not ok:
             raise SystemExit(1)
+    pending = Counter(name for row in selected for name in row.get("fixtures", []))
     reused = 0
     for check in selected:
         before = monotonic()
         data = driver.run(check, shared)
+        # Discard large snapshots after the last selected consumer.
+        pending.subtract(check.get("fixtures", []))
+        shared["fixtures"] = {
+            key: value for key, value in shared["fixtures"].items() if pending[key[0]]
+        }
         state, reason, _ = driver.review(check, data)
         variants = data["variants"]
         hits = sum(v["reused"] for v in variants)
         reused += hits
-        emit(before, check=check["id"], state=state, executed=len(variants) - hits, reused=hits)
+        emit(
+            before,
+            check=check["id"],
+            state=state,
+            executed=len(variants) - hits,
+            reused=hits,
+            fixtures=[{k: v[k] for k in ("fixture", "seconds", "reused")} for v in variants],
+        )
         if state not in ("passed", "partial"):
             raise SystemExit(reason)
     info = ready_installation.cache_info()

@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -S
+#!/usr/bin/env python3
 """Offline command doubles shared by the laptop and disposable Actions runner."""
 
 from __future__ import annotations

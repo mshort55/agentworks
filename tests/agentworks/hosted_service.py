@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -S
+#!/usr/bin/env python3
 """Controlled GitHub, Actions, OpenShell and model responses."""
 
 from __future__ import annotations

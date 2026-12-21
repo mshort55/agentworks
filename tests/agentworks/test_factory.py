@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 
-
 # Registry and permissions evidence expire after one hour. Refresh the
 # template halfway through that window, even in long-lived test workers.
 STARTED = monotonic()
@@ -51,7 +50,13 @@ class Commands(unittest.TestCase):
 
     def advance_clock(self, seconds: int) -> None:
         (self.home / "advance").write_text(str(seconds))
-        subprocess.run(["gh", "dispatch", "schedule"], env=self.env, cwd=self.home, check=True)
+        subprocess.run(
+            ["gh", "dispatch", "schedule"],
+            env=self.env,
+            cwd=self.home,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
     def cli(self, *args: str, success: bool = True) -> str:
         p = subprocess.run(

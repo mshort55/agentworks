@@ -48,7 +48,7 @@ class Timing(unittest.TestCase):
     def test_compatible_observations(self) -> None:
         checks = catalog()
         one, two = checks["jira.duplicate-pause"], checks["jira.duplicate-brief"]
-        shared: Shared = {}
+        shared: Shared = {"fixtures": {}}
         with (
             patch.dict(sys.modules, {"skill_inputs": skill_inputs}),
             patch.object(
@@ -70,7 +70,7 @@ class Timing(unittest.TestCase):
             fixtures.gather(two, shared)
             self.assertEqual(5, observe.call_count)
             observe.return_value = {"failure": {"kind": "AssertionError"}}
-            fresh: Shared = {}
+            fresh: Shared = {"fixtures": {}}
             for _ in range(2):
                 self.assertFalse(fixtures.gather(two, fresh)["variants"][0]["reused"])
             self.assertEqual(7, observe.call_count)
