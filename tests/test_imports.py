@@ -1,0 +1,68 @@
+"""A controlled import fixture. No upstream checkout or service access required."""
+
+import hashlib
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.imports import SKILLS, WORKER
+from tools.imports.generate import NOTICE, ROOT, generate, validate
+
+
+class Imports(unittest.TestCase):
+    def test_regeneration(self):
+        # Use the installed public layout as a fixture, with a synthetic PR notice.
+        roots = [ROOT / "skills" / name for name in SKILLS] + [ROOT / "tools/imports/templates"]
+        files = {
+            str(path.relative_to(ROOT)): path.read_bytes()
+            for root in roots
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+        self.assertEqual((22, 6), (len(set(SKILLS)), len(set(WORKER))))
+        self.assertTrue(set(WORKER) <= set(SKILLS))
+        self.assertIn(b"Dex Horthy", files["skills/pr/CREDITS.md"])
+        self.assertIn(b"Dex Horthy", files["skills/pr/SKILL.md"])
+        self.assertEqual(
+            files["skills/pr/LICENSE"], files["skills/tdd/LICENSE"] + b"\n" + NOTICE.read_bytes()
+        )
+        fixture = files | {"skills/pr/LICENSE": b"Example license\n"}
+        with patch("tools.imports.generate.read_upstream", return_value=fixture):
+            first = generate(None)
+            self.assertEqual(first, generate(None))
+            self.assertEqual(
+                generate(None, pristine=True)["skills/pr/LICENSE"], b"Example license\n"
+            )
+            self.assertEqual(
+                first["skills/pr/LICENSE"], b"Example license\n\n" + NOTICE.read_bytes()
+            )
+            del fixture["skills/codebase-design/SKILL.md"]
+            with self.assertRaisesRegex(ValueError, "codebase-design"):
+                generate(None)
+        with (
+            patch("tools.imports.generate.WORKER", ("tdd",)),
+            self.assertRaisesRegex(ValueError, "dependency"),
+        ):
+            validate(files)
+
+        helper = files["skills/diagnosing-bugs/scripts/hitl-loop.template.sh"]
+        self.assertEqual(
+            hashlib.sha256(helper).hexdigest(),
+            "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503",
+        )
+        with tempfile.TemporaryDirectory() as home:
+            with self.assertRaisesRegex(ValueError, "upstream objects"):
+                generate(Path(home) / "absent")
+            run = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", helper.decode()],
+                cwd=home,
+                env={"HOME": home},
+                input="\ny\nsynthetic error\n",
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            self.assertIn("ERRORED=y\nERROR_MSG=synthetic error", run.stdout)
