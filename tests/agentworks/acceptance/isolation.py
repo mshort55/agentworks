@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import staging
 from .records import ROOT
 
 
@@ -23,7 +24,7 @@ def reclaim(root, assignment):
             shutil.rmtree(work)
 
 
-def launch(root, assignment, path, lock, candidate):
+def launch(root, assignment, path, lock, candidate, verified):
     folder = workspace(root, assignment)
     folder.mkdir(mode=0o700)
     (folder / ".owner").write_text(str(root))
@@ -32,7 +33,9 @@ def launch(root, assignment, path, lock, candidate):
     repo = folder / "repo"
     # Resolve the same commit for every group even if HEAD or the working tree moves.
     index = dict(
-        os.environ,
+        HOME=str(folder / "home"),
+        PATH="/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM="1",
         GIT_INDEX_FILE=str(folder / "index"),
         GIT_NO_LAZY_FETCH="1",
         GIT_NO_REPLACE_OBJECTS="1",
@@ -41,6 +44,7 @@ def launch(root, assignment, path, lock, candidate):
     for command in (["read-tree", candidate], ["checkout-index", "--all", f"--prefix={repo}/"]):
         if subprocess.run(["git", *command], cwd=ROOT, env=index, capture_output=True).returncode:
             return 1
+    staging.prepare(repo, verified)
     codex = shutil.which("codex")
     if codex:
         (folder / "bin/codex").symlink_to(Path(codex).resolve())

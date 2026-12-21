@@ -76,8 +76,13 @@ def main():
     parser.add_argument("--verdicts")
     parser.add_argument("--assignment")
     parser.add_argument("--evidence")
+    parser.add_argument("--fleet-root")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.fleet_root is not None and (
+        not args.fleet_root or args.command not in ("run", "resume")
+    ):
+        parser.error("Use --fleet-root PATH only for an isolated execution.")
     if args.check:
         if len(args.check) != 1 or not args.check[0]:
             parser.error("Supply exactly one nonempty check ID.")

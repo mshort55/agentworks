@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import isolation
+from . import isolation, staging
 from .controls import fixtures
 from .records import ROOT, SKILL, assess, catalog, now, read, write
 from .selection import AUTHORITY, HUMAN, coverage, diagnosis, exact, query
@@ -23,7 +23,7 @@ def candidate():
     return revision
 
 
-def create(args, base):
+def create(args, base, verified):
     selection = query(args)
     checks = exact(selection)
     revision = candidate()
@@ -37,6 +37,7 @@ def create(args, base):
         selection=selection,
         created=now(),
         candidate=revision,
+        inputs=staging.identity(verified),
         checks=checks,
         owner=os.getuid(),
         authority=AUTHORITY,
@@ -58,7 +59,7 @@ def history(root, group):
     )
 
 
-def perform(root, run, group, checks, lock):
+def perform(root, run, group, checks, lock, verified):
     attempt = max((int(p.name) for p in history(root, group)), default=0) + 1
     path = root / group / str(attempt)
     task = dict(
@@ -86,7 +87,9 @@ def perform(root, run, group, checks, lock):
     if runnable:
         write(path / "work.json", dict(task, checks=runnable))
         try:
-            code = isolation.launch(root, group, path / "work.json", lock, run["candidate"])
+            code = isolation.launch(
+                root, group, path / "work.json", lock, run["candidate"], verified
+            )
             for check in runnable:
                 key = check["id"]
                 artifact = path / (key + ".json")
@@ -205,7 +208,8 @@ def session(args):
     if args.command == "run":
         if args.run or args.assignment:
             raise ValueError("A new run takes a selection only.")
-        root = create(args, base)
+        verified = staging.inputs(args.fleet_root)
+        root = create(args, base, verified)
     elif not args.run or not re.fullmatch("[0-9a-f]{24}", args.run):
         raise ValueError("Supply the saved run ID.")
     else:
@@ -222,6 +226,10 @@ def session(args):
             or run["checks"] != exact(query(args))
         ):
             raise ValueError("Run must match the one requested check and the current catalog.")
+        if args.command == "resume":
+            verified = staging.inputs(args.fleet_root)
+        if run.get("inputs") != staging.identity(verified):
+            raise ValueError("Use the same input selection to resume.")
         if run["candidate"] != candidate():
             raise ValueError("Candidate changed. Retain the evidence and start a new run.")
     groups = {}
@@ -252,7 +260,7 @@ def session(args):
                 (row,) = report(root, run, group)["results"]
                 if row["state"] not in ("missing", "blocked", "unrun") or row["scope"] == "control":
                     raise ValueError("Only interrupted or blocked product checks can resume.")
-            perform(root, run, group, checks, lock)
+            perform(root, run, group, checks, lock, verified)
         combined = report(root, run, None)
         write(root / "report.json", combined)
         from .cli import readable

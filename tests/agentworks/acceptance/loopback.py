@@ -35,6 +35,7 @@ def events(reply):
         )
     else:
         name, arguments = {
+            "mcp": (f"mcp__jira__{value}", {}),
             "command": ("exec_command", {"cmd": value, "login": False}),
             "poll": ("write_stdin", {"session_id": value, "chars": "", "yield_time_ms": 5000}),
         }[kind]
@@ -56,10 +57,11 @@ def events(reply):
     )
 
 
-def run(argv, responder, timeout=120, env=None):
+def run(argv, responder, timeout=120, env=None, stdin=None):
     enable_loopback()
-    if argv[1] != "exec":
+    if "exec" not in argv:
         raise ValueError("Expected a scripted Codex exec invocation")
+    position = argv.index("exec") + 1
     errors = []
 
     class Endpoint(BaseHTTPRequestHandler):
@@ -107,7 +109,8 @@ def run(argv, responder, timeout=120, env=None):
                 "model_providers.fixture.stream_max_retries=0",
             ]
             result = subprocess.run(
-                [*argv[:2], *config, *argv[2:]],
+                [*argv[:position], *config, *argv[position:]],
+                input=stdin,
                 env=env,
                 capture_output=True,
                 text=True,
