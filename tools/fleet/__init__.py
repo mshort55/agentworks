@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -245,3 +246,50 @@ def pin(revision, fleet_root="", *, saved=None, root=ROOT, confirm=_confirm):
             raise FleetError("The manifest changed during review. Preview it again.")
         os.replace(tmp, root / MANIFEST)
     return True
+
+
+def _stage(root):
+    build = _private_path(root, ".build")
+    stage = build / "fleet"
+    if (
+        (build.exists() and not build.is_dir())
+        or stage.is_symlink()
+        or (stage.exists() and not stage.is_dir())
+    ):
+        raise FleetError("Expected local directories for .build and .build/fleet.")
+    return stage
+
+
+def assemble(fleet_root="", *, saved=None, root=ROOT):
+    """Replace disposable staging using only the verified objects from this call.
+
+    Callers must use the returned inputs. Never consume an older stage after an error.
+    """
+    verified = load(fleet_root, saved=saved, root=root)
+    stage = _stage(root)
+    stage.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=stage.parent) as sandbox:
+        incoming, previous = Path(sandbox) / "incoming", Path(sandbox) / "previous"
+        incoming.mkdir(mode=0o700)
+        for name, content in verified.files.items():
+            path = incoming / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            if path.read_bytes() != content:
+                raise FleetError("Could not verify staged Fleet skills.")
+        if stage.exists():
+            stage.rename(previous)
+        try:
+            incoming.rename(stage)
+        except OSError:
+            if previous.exists():
+                previous.rename(stage)
+            raise
+    return verified
+
+
+def clean(*, root=ROOT):
+    """Remove only generated Fleet skills. Keep the pin and installed copies."""
+    stage = _stage(root)
+    if stage.exists():
+        shutil.rmtree(stage)
