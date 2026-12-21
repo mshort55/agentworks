@@ -1,0 +1,5 @@
+interface:
+  display_name: "agentworks repository setup"
+  short_description: "Review team guidance and preview local edits"
+policy:
+  allow_implicit_invocation: false

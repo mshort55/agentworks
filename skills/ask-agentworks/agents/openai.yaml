@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ask agentworks"
+  short_description: "Choose a next step without starting work"
