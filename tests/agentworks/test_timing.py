@@ -110,7 +110,8 @@ class Timing(unittest.TestCase):
                 (failed,) = fixtures.gather(pair, fresh)["variants"]
                 self.assertFalse(failed["reused"])
             self.assertEqual(8, observe.call_count)
-            self.assertEqual(2, len(fixtures.gather(pair, {})["variants"]))
+            self.assertEqual(1, len(fixtures.gather(pair, {})["variants"]))
+            self.assertEqual(9, observe.call_count)
 
         class Dirty(unittest.TestCase):
             record = None

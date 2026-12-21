@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ class Selection(unittest.TestCase):
     def test_exact_check(self) -> None:
         row = dict(id="tiny.one", scope="original", group="tiny", step=1, mode="local")
         invoked: list[Check] = []
+        self.addCleanup(os.umask, os.umask(0o022))
 
         def spy(args: Namespace) -> dict[str, object]:
             invoked.extend(selection.exact(selection.query(args)))
@@ -49,6 +51,7 @@ class Selection(unittest.TestCase):
                     self.assertRaises(SystemExit),
                 ):
                     cli.main()
+            self.assertEqual(0o022, os.umask(0o022))
             self.assertEqual([], invoked)
             with patch.object(
                 sys,
@@ -56,6 +59,7 @@ class Selection(unittest.TestCase):
                 ["verify", "run", "--check", "tiny.one", "--org-root", "dummy", "--json"],
             ):
                 cli.main()
+            self.assertEqual(0o022, os.umask(0o022))
             self.assertEqual([row], invoked)
 
         with (
@@ -92,7 +96,7 @@ class Selection(unittest.TestCase):
         from . import skill_inputs
         from .acceptance import worker
         from .acceptance.records import read_object
-        from .acceptance.simulations import driver, fixtures, proof
+        from .acceptance.simulations import driver, fixtures
 
         ids = ["integration.child-order", "jira.child-fields", "integration.child-status"]
         rows = selection.exact({"check": ids})
@@ -123,7 +127,7 @@ class Selection(unittest.TestCase):
             patch.object(
                 fixtures, "observe", return_value={"fixture": rows[0].get("fixtures", [])[0]}
             ) as run,
-            patch.object(proof, "original", side_effect=verdict),
+            patch("tests.agentworks.acceptance.simulations.proof.original", side_effect=verdict),
         ):
             argv = ["verify", "run", "--evidence", folder, "--json"]
             for key in ids:
@@ -158,8 +162,15 @@ class Selection(unittest.TestCase):
                 worker.execute(work)
             run.assert_called_once()
 
-            candidate.return_value = "b" * 40
+            (work.parent / "outcomes.json").unlink()
             argv = ["verify", "status", report["run"], "--evidence", folder, "--json"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.main()
+            interrupted = json.loads(out.getvalue())["results"][0]
+            self.assertEqual("missing", interrupted["state"])
+            self.assertIn("new run", interrupted["next_action"])
+
+            candidate.return_value = "b" * 40
             with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
                 cli.main()
             saved = json.loads(out.getvalue())

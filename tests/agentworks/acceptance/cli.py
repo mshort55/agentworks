@@ -64,7 +64,14 @@ def readable(data: Report) -> str:
 
 
 def main() -> None:
-    os.umask(0o077)
+    previous = os.umask(0o077)
+    try:
+        dispatch()
+    finally:
+        os.umask(previous)
+
+
+def dispatch() -> None:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument(
         "command",

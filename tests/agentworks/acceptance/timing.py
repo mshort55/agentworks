@@ -53,8 +53,8 @@ def select(names: list[str], ids: list[str]) -> list[Check]:
     if not all(name in DELIVERY for name in names):
         raise ValueError("Expected a registered delivery method.")
     checks = selection.exact({"check": ids}) if ids else []
-    for check in checks:
-        selection.simulation(check, staged=False)
+    if len(checks) == 1:  # exact() already restricts batches to delivery simulations.
+        selection.simulation(checks[0], staged=False)
     return checks
 
 

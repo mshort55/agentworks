@@ -175,7 +175,9 @@ def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
                     attempt=int(path.name),
                     state="missing",
                     reason="Incomplete attempt",
-                    next_action="Check ownership and resume this isolated assignment.",
+                    next_action="Check ownership and start a new run for interrupted checks."
+                    if len(run["checks"]) > 1
+                    else "Check ownership and resume this isolated assignment.",
                 )
             )
     latest = (

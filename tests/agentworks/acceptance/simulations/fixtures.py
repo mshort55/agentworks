@@ -426,12 +426,12 @@ def gather(check: Check, shared: Shared) -> JsonObject:
                 seconds=round(time.monotonic() - started, 4),
             )
         )
-        if cache is not None:
-            if "failure" in variant:
+        if "failure" in variant:
+            if cache is not None:
                 cache.clear()
-                break
-            if pending is not None and not pending[fixture]:
-                cache.pop(key, None)
+            break
+        if cache is not None and pending is not None and not pending[fixture]:
+            cache.pop(key, None)
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",
