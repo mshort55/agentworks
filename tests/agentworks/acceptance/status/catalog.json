@@ -1,0 +1,29 @@
+[
+  {
+    "id": "commands.status-parity",
+    "scope": "original",
+    "position": 78,
+    "group": "terminal-and-skill-parity",
+    "step": 2,
+    "features": [
+      "commands",
+      "automated",
+      "simulations"
+    ],
+    "mode": "simulation",
+    "guide": "commands.md",
+    "start": "A controlled delivery has a waiting client issue and a watched library PR pending checks.",
+    "interfaces": [
+      "agentworks CLI",
+      "agentworks-automated"
+    ],
+    "action": "Compare status in the terminal without a client and through the installed Automated skill. Also lose the terminal submission receipt and retry through the skill.",
+    "expected": "After a lost receipt, the installed skill recovers one delivery. Both status reads agree and leave all service records unchanged.",
+    "forbidden": "No workflow start, Resume, schedule change, GitHub or Jira write during either status call.",
+    "proof": "Command records, service histories, skill identity and workflow start counts.",
+    "requires": [
+      "git",
+      "codex"
+    ]
+  }
+]
