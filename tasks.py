@@ -5,45 +5,60 @@ import sys
 from invoke import Exit, task
 
 from tools import build as outputs
-from tools import selection
+from tools import install as installer
+from tools import selection, staging
+from tools.fleet import pin
+
+
+def local(action, *args, **kwargs):
+    try:
+        return action(*args, **kwargs)
+    except ValueError as error:
+        raise Exit(str(error)) from error
+    except OSError as error:
+        raise Exit("Check file permissions and required local tools.") from error
 
 
 @task
 def package(ctx):
     """Write the allowlisted public source archive from HEAD."""
-    print(outputs.package())
+    print(local(outputs.package))
 
 
 @task
 def build(ctx, fleet_root=""):
-    """Build the public source archive. Dependency assembly is pending."""
-    if fleet_root:
-        raise Exit("Private dependency assembly is unavailable in this checkout.")
-    package(ctx)
+    """Stage the plugin and any verified delivery inputs under .build."""
+    verified = local(staging.build, fleet_root, saved=local(installer.saved))
+    if verified:
+        print("Staged the developer plugin and CLI with verified delivery dependencies.")
 
 
 @task
 def install(ctx, fleet_root="", dev=False):
-    """Reserved for installation and upgrades."""
-    raise Exit("The plugin and CLI installer is pending. No changes made.")
+    """Install or upgrade the plugin and CLI. Use --dev for an isolated home."""
+    print(local(installer.install, fleet_root=fleet_root, dev=dev))
 
 
 @task
 def uninstall(ctx, dev=False):
-    """Reserved for removal of managed installations."""
-    raise Exit("The managed installer is pending. No changes made.")
+    """Remove only the selected local agentworks installation."""
+    print(local(installer.uninstall, dev=dev))
 
 
-@task
+@task(positional=[])
 def pin_fleet(ctx, revision="", fleet_root=""):
-    """Reserved for previewing and confirming a local dependency revision."""
-    raise Exit("Dependency pinning is pending. No changes made.")
+    """Preview a reviewed local revision before replacing the private manifest."""
+    if local(pin, revision, fleet_root, saved=local(installer.saved)):
+        print("Saved the reviewed private dependency file.")
+    else:
+        print("No changes made.")
 
 
 @task
 def clean(ctx):
-    """Remove generated public output."""
-    outputs.clean()
+    """Remove disposable stages and the source archive, preserving local settings."""
+    local(staging.clean)
+    local(outputs.clean)
 
 
 @task(positional=[])

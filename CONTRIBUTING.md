@@ -1,52 +1,80 @@
-# Developing agentworks
+# Install and develop agentworks
 
-Use Python 3.12 or newer and uv. Run `uv sync --locked` and
-`uv run inv --list` from the checkout root. Invoke and Ruff are development
-dependencies. Keep them out of the installed CLI and hosted execution.
-Read the [migration testing rules](AGENTS.md#verification-during-migration)
-before running any check.
+Use a local Git checkout, Python 3.12 or newer, uv and Codex with local plugin
+support. Run `uv sync --locked` and `uv run inv --list` from the checkout root.
+Read the [verification rules](AGENTS.md#verification-during-migration) before
+running any checks. The CLI and hosted runtime use no Invoke tasks.
 
-## Available tasks
+## Choose an installation
+
+For independent planning, start with no private manifest and run
+`uv run inv install`. This installs the 22 public skills, repository setup
+and advice. Guided, Automated and the terminal command need additional inputs.
+A missing dependency cannot downgrade a working delivery installation.
+
+For delivery, obtain the reviewed `fleet-dependencies.json` privately and
+put it at the checkout root after verifying that
+`git check-ignore fleet-dependencies.json` matches the repository rule.
+Keep it out of version control. The tracked example contains dummy values.
+A maintainer can prepare the file with
+`uv run inv pin-fleet --revision COMMIT --fleet-root PATH`. Review the
+full commit and each change before confirming replacement.
+
+Run `uv run inv install --fleet-root PATH` with an authorized local Fleet
+checkout. The installer looks for the explicit path, `AGENTIC_SDLC_ROOT`,
+a saved path and a sibling `../agentic-sdlc`, in order. The selected
+checkout must contain the reviewed Git objects. Its active branch is
+irrelevant. Installation verifies all 18 private files, the 31-skill plugin
+and the ten-skill Worker. No checkout is cloned or switched.
+
+Keep `~/.local/bin` on PATH. Start a fresh Codex session and call
+`$agentworks:ask-agentworks` for read-only advice. In the source repository,
+use `$agentworks:agentworks-setup` to preview missing team guidance.
+`$agentworks:agentworks-guided` separates approval for work, push and
+draft publication. `$agentworks:agentworks-automated` uses the installed
+`agentworks` CLI. Keep personal and Fleet skills installed independently.
+Use qualified names such as `$agentworks:tdd` to select this plugin.
+
+Rerun the same install command to upgrade. Use `uv run inv uninstall`
+to remove managed local copies and registration. Use `--dev` on both
+commands for a separate installation. Follow the printed CODEX_HOME and
+PATH instructions in a dedicated shell. Installation and removal leave
+hosted resources, source guidance and recovery records alone.
+
+## Configure Automated separately
+
+Before enabling Automated, obtain permission to store the Worker in the
+developer's private Actions repository history and transfer it to managed
+OpenShell workers. Confirm access to the target and Jira separately.
+A local installation provides no such authority.
+
+Supply private build settings in `~/.config/agentworks/deployment.json`
+before installation. Use `jira_source` for the reviewed Jira MCP Git URL
+in the form `https://github.com/OWNER/REPO.git#FULL_COMMIT` with a 40-digit
+hexadecimal commit. Hosted setup requires this input. For a separately
+authorized Playground supply `playground` as `OWNER/REPO` and `project`
+as its Jira project key together. Omit both for ordinary work. Never
+include credentials. Reinstall after changing these values.
+
+With authorized access, `agentworks setup --plan` inspects prerequisites
+without provisioning. The default gateway and workspace are both
+`agentworks`. Override them independently with `--gateway` and `--workspace`.
+Setup and hosted upgrades require an explicit `agentworks setup` request.
+Read the [Automated workflow](skills/agentworks-automated/SKILL.md) before
+any transfer, validation or submission.
+
+## Build and verify
 
 | Command after `uv run inv` | Effect |
 | --- | --- |
-| `package` | Write `.build/agentworks-source.zip` from the current commit. |
-| `build` | Currently creates the public archive only. |
-| `clean` | Remove the generated archive, leaving other files alone. |
-| `lint` | Check Python style and formatting without running tests. |
-| `test --case tests.test_selection.Selection.test_exact_only` | Check exact method selection with a synthetic dispatch spy. |
+| `build [--fleet-root PATH]` | Stage local copies under `.build/`. |
+| `package` | Produce the public source archive from the current commit. |
+| `clean` | Remove disposable stages and the archive. Keep the pin and installation. |
+| `lint` | Check Python style and formatting without executing tests. |
+| `test --case tests.test_selection.Selection.test_exact_only` | Exercise exact selection with a synthetic dispatch spy. |
 
-The coordinator maintains task registration, project metadata, root guidance,
-ignore rules and the explicit file list in `tools/build.py`. Review each addition
-to the list for permission and attribution. Packaging reads regular Git blobs
-from one revision, so local edits are absent. Use `tests.fixtures.plant_markers`
-only in a disposable checkout to check package boundaries.
-
-## Planned integration points
-
-The following interfaces reserve work for the dependency and installation
-changes. Pinning, installation and removal currently stop without making changes.
-
-- Public import maintainers own `tools/imports/`, the pinned public sources,
-  notices and regeneration. Skill authors own the product entries in `skills/`.
-- Dependency maintainers own `tools/fleet/`. Resolve `--fleet-root`, then
-  `AGENTIC_SDLC_ROOT`, a saved path and a sibling checkout, in that order.
-  Ask if unresolved. Read the exact local Git objects described by the ignored
-  `fleet-dependencies.json` in this worktree. Only
-  `pin-fleet --revision COMMIT [--fleet-root PATH]` may replace it after
-  preview and confirmation. Keep dummy values in the tracked example.
-- `build [--fleet-root PATH]` will stage verified developer skills under
-  `.build/plugin/skills/` and the CLI with its runtime and Worker inputs
-  under `.build/cli/`. Missing private inputs must block delivery. Report
-  available planning separately. Keep public packaging independent of staging.
-- Installer maintainers own `tools/install/`. `install [--fleet-root PATH] [--dev]`
-  will verify staged copies before activating the plugin and CLI together.
-  The stable installation, settings, receipts and recovery state must survive
-  cleanup. Isolate development installs. `uninstall [--dev]` will remove only
-  managed assets for the selected installation.
-- Runtime maintainers own `bin/agentworks` and `automation/`. Verification
-  maintainers own `bin/verify-agentworks`, `tests/agentworks/` and CI.
-  Coordinate shared interfaces before modifying another owner's files.
-
-Keep proposed changes small enough to inspect independently. Include provenance,
-the targeted evidence and outstanding gaps in the review handoff.
+See the [architecture](docs/ARCHITECTURE.md) for boundaries and ownership.
+List a verification check with `bin/verify-agentworks list --check ID --json`.
+Review its fixtures before assigning a run. Read the
+[verifier guide](.agents/skills/verify-agentworks/SKILL.md) for isolation
+and evidence requirements. Keep the review handoff explicit about untested behavior.
