@@ -30,11 +30,11 @@ def identifier(selection):
         if (not re.fullmatch(r"[\w-]+/[\w.-]+", target, re.ASCII)
                 or target.split("/")[1] in (".", "..")):
             raise ValueError("Use --target OWNER/REPOSITORY")
-    if PLAYGROUND in [target.lower() for target in targets] or "playground" in selection:
+    if PLAYGROUND.lower() in [target.lower() for target in targets] or "playground" in selection:
         scope = selection.get("playground", {})
-        if (targets != [PLAYGROUND] or not isinstance(scope, dict)
+        if (not PLAYGROUND or not jira_project(PLAYGROUND_PROJECT) or targets != [PLAYGROUND] or not isinstance(scope, dict)
                 or set(scope) != {"run", "scenario", "base"}
-                or not re.fullmatch("[a-zA-Z0-9_-]{1,100}", scope["run"] or "")
+                or not isinstance(scope["run"], str) or not re.fullmatch("[a-zA-Z0-9_-]{1,100}", scope["run"])
                 or scope["scenario"] not in ("automated-api", "automated-ui")
                 or scope["base"] != "acceptance/" + scope["run"]
                 or subprocess.run(["git", "check-ref-format", "refs/heads/" + scope["base"]],

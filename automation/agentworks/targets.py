@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from . import hosted, results
 from .github import Repository, api
-from .intake import jira_project, PLAYGROUND_PROJECT
+from .intake import jira_project, PLAYGROUND, PLAYGROUND_PROJECT
 from .openshell import unique
 
 
@@ -102,8 +102,12 @@ def inspect(config, release, digest, target, playground=None):
     require(jira_project(project) and site == config["jira_site"]
             and value.get("jira") == ["mcp", "issue", "transition", "comment", "link"],
             "verify Jira MCP project visibility and issue, transition, link and comment grants")
-    if playground:
-        require(base == playground["base"] and project == PLAYGROUND_PROJECT and push == target
+    if target.lower() == PLAYGROUND.lower() or playground is not None:
+        require(target == PLAYGROUND and bool(playground)
+                and (source.get("owner") or {}).get("login") == config["owner"]
+                and (source.get("owner") or {}).get("id") == config["owner_id"]
+                and target.split("/")[0] == config["owner"]
+                and base == playground["base"] and project == PLAYGROUND_PROJECT and push == target
                 and source.get("private") is True and value.get("authorized_assignment") is True,
                 "verify the private Playground reservation, base rules, scenario and Playground assignment")
     require(value.get("tools") == config["tools"], "qualify the required toolchain in the pinned image")
@@ -136,7 +140,7 @@ def validate_plan(record, item):
         branch = f"change/{scope['run']}/{scope['scenario']}"
         if ("key" in item or item.get("branch", branch) != branch or
                 not item["title"].startswith("[agentworks Playground] ")):
-            raise ValueError("Require a new marked Playground issue and the reserved Playground branch")
+            raise ValueError("Require a new marked issue and the reserved Playground branch")
         item["branch"] = branch
     destination = record["destinations"][item["target"]]
     if (any(item[k] != destination[k] for k in ("base", "push_target"))

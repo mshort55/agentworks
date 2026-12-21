@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from .intake import jira_project, PLAYGROUND_PROJECT
+from .intake import jira_project, PLAYGROUND, PLAYGROUND_PROJECT
 from . import hosted, jobs
 
 
@@ -115,7 +115,14 @@ def assignment(task):
                  key=key, reference=task.get("reference"), parent=task.get("parent_key", item.get("epic")))
     if not key and not scope["reference"]:
         raise ValueError("Missing issue identity")
-    if playground := task.get("playground"):
+    playground = task.get("playground")
+    if bool(playground) != (item["target"].lower() == PLAYGROUND.lower()):
+        raise ValueError("Playground assignment does not match the configured repository")
+    if playground:
+        if (item["target"] != PLAYGROUND or PLAYGROUND.split("/")[0] != config["owner"]
+                or item.get("base") != playground["base"]
+                or item.get("branch") != f"change/{playground['run']}/{playground['scenario']}"):
+            raise ValueError("Verify Playground ownership and the reserved branch")
         if not scope["reference"] or not re.fullmatch("agentworks-[0-9a-f]{32}", scope["reference"]):
             raise ValueError("Require the saved Playground creation reference")
         scope.update(playground=playground, prefix="[agentworks Playground] ", label="agentworks-playground")
