@@ -59,16 +59,10 @@ def clean(ctx: Context) -> None:
     local(staging.clean)
 
 
-@partial(task, positional=[])
-def test(ctx: Context, case: str = "") -> None:
-    """Select a single registered test method with --case."""
-    try:
-        name = selection.select(sys.argv[1:], case)
-    except ValueError as error:
-        raise Exit(str(error)) from error
-    if name is None:
-        print(selection.USAGE)
-    elif not selection.run_method(name):
+@partial(task, positional=[], iterable=["case"], auto_shortflags=False)
+def test(ctx: Context, case: list[str] | None = None) -> None:
+    """Repeat --case for each registered unit method or each staged delivery method."""
+    if not local(selection.run, sys.argv[1:], case or []):
         raise Exit("Test failed or did not complete.")
 
 

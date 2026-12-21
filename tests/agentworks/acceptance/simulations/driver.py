@@ -29,7 +29,12 @@ def review(check: Check, data: Observation) -> Assessment:
         return journey.review(check, data)
     retry = "bin/verify-agentworks run --check " + check["id"]
     cases = data["variants"]
-    if [v["fixture"] for v in cases] != check.get("fixtures", []):
+    expected = check.get("fixtures", [])
+    observed = [v["fixture"] for v in cases]
+    # A failed simulation can stop before later fixtures. Never credit a partial selection.
+    if observed != expected and not (
+        cases and "failure" in cases[-1] and observed == expected[: len(cases)]
+    ):
         return "missing", "Incomplete fixture selection.", retry
     for v in cases:
         if "failure" in v:

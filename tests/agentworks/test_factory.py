@@ -9,10 +9,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic
+from time import time
 from typing import TYPE_CHECKING
 
 import runner
@@ -23,24 +22,59 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Registry and permissions evidence expire after one hour. Refresh the
-# template halfway through that window, even in long-lived test workers.
-STARTED = monotonic()
+
+class Installations:
+    """Own one ready template for this worker and give each case a writable copy."""
+
+    def __init__(self) -> None:
+        self._template: Readiness | None = None
+        self._started = 0.0
+        self.builds = 0
+        self.hits = 0
+
+    def clear(self) -> None:
+        previous, self._template = self._template, None
+        if previous is not None and not previous.doCleanups():
+            raise RuntimeError("Could not clean up the installation template")
+
+    def _build(self) -> Readiness:
+        from test_readiness import Readiness
+
+        fixture = Readiness()
+        try:
+            fixture.setUp()
+            fixture.setup()
+            fixture.tick(400)
+            (fixture.home / "advance").unlink()
+            fixture.assertEqual("ready", fixture.setup("--plan")["capabilities"]["delivery"])
+        except BaseException:
+            fixture.doCleanups()
+            raise
+        return fixture
+
+    def copy_to(self, home: Path) -> dict[str, str]:
+        # Registry and permissions evidence use wall time and expire after one hour.
+        now = time()
+        template = self._template
+        if template is None or not 0 <= now - self._started < 1800:
+            self.clear()
+            template = self._build()
+            self._template = template
+            self._started = now
+            self.builds += 1
+            reused = False
+        else:
+            reused = True
+        shutil.copytree(template.home, home, symlinks=True, dirs_exist_ok=True)
+        if reused:
+            self.hits += 1
+        return {
+            key: value.replace(str(template.home), str(home)) for key, value in template.env.items()
+        }
 
 
-@lru_cache(maxsize=1)
-def ready_installation(generation: int) -> Readiness:
-    """Run both hosted probes once per generation. Callers only copy the result."""
-    from test_readiness import Readiness
-
-    fixture = Readiness()
-    atexit.register(fixture.doCleanups)
-    fixture.setUp()
-    fixture.setup()
-    fixture.tick(400)
-    (fixture.home / "advance").unlink()
-    fixture.assertEqual("ready", fixture.setup("--plan")["capabilities"]["delivery"])
-    return fixture
+installations = Installations()
+atexit.register(installations.clear)
 
 
 class Commands(unittest.TestCase):
@@ -93,12 +127,7 @@ class FactoryFixture(Commands):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.home = Path(home.name)
-        installed = ready_installation(int((monotonic() - STARTED) // 1800))
-        shutil.copytree(installed.home, self.home, symlinks=True, dirs_exist_ok=True)
-        self.env = {
-            key: value.replace(str(installed.home), home.name)
-            for key, value in installed.env.items()
-        }
+        self.env = installations.copy_to(self.home)
         (self.home / "delivery").touch()
         (self.home / "git").symlink_to(Path(__file__).with_name("service.py").resolve())
         self.setup = ["setup", "--github-user", "dev", "--target", "team/app"]

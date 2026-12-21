@@ -386,6 +386,14 @@ def observe(name: str, setup: bool = False) -> JsonObject:
     return json.loads(encoded)
 
 
+def batch(checks: list[Check]) -> Shared:
+    """Only one staged worker and one ordered set of checks may share these observations."""
+    return {
+        "fixtures": {},
+        "pending": Counter(name for check in checks for name in check.get("fixtures", [])),
+    }
+
+
 def gather(check: Check, shared: Shared) -> JsonObject:
     from skill_inputs import expected
 
@@ -395,15 +403,18 @@ def gather(check: Check, shared: Shared) -> JsonObject:
     digest = inventory_digest(selection["worker"], selection["files"])
     observed: list[JsonObject] = []
     cache = shared.get("fixtures")
+    pending = shared.get("pending")
     roles = frozenset(selection["roles"].items())
     setup = check["scope"] == "setup"
     for fixture in check.get("fixtures", []):
         key = (fixture, setup, digest, tuple(check.get("requires", [])), roles)
         started = time.monotonic()
         previous = cache.get(key) if cache is not None else None
+        if pending is not None:
+            pending[fixture] -= 1
         if previous is None:
-            variant = observe(fixture, setup=setup)
-            if cache is not None and "failure" not in variant:
+            variant = dict(observe(fixture, setup=setup), origin_check=check["id"])
+            if cache is not None and "failure" not in variant and (not pending or pending[fixture]):
                 cache[key] = deepcopy(variant)
         else:
             variant = dict(deepcopy(previous))
@@ -415,8 +426,12 @@ def gather(check: Check, shared: Shared) -> JsonObject:
                 seconds=round(time.monotonic() - started, 4),
             )
         )
-        if cache is not None and "failure" in variant:
-            break
+        if cache is not None:
+            if "failure" in variant:
+                cache.clear()
+                break
+            if pending is not None and not pending[fixture]:
+                cache.pop(key, None)
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",

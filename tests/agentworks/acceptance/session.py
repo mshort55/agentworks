@@ -28,7 +28,7 @@ from .records import (
     read,
     write,
 )
-from .selection import AUTHORITY, HUMAN, Counts, Report, coverage, diagnosis, exact, query
+from .selection import AUTHORITY, HUMAN, Counts, Query, Report, coverage, diagnosis, exact, query
 
 if TYPE_CHECKING:
     from tools.organization import Verified
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 class Run(TypedDict):
     version: int
     run: str
-    selection: dict[str, str]
+    selection: Query
     created: str
     candidate: str
     inputs: str
@@ -115,8 +115,9 @@ def perform(
     write(path / "assignment.json", task)
     outcomes: dict[str, SavedOutcome] = {}
     runnable: list[Check] = []
+    # Batches have the same Git-only prerequisites and share one network namespace.
+    state, reason, action = diagnosis(checks[0])
     for check in checks:
-        state, reason, action = diagnosis(check)
         key = check["id"]
         if state == "blocked":
             outcomes[key] = SavedOutcome(state=state, reason=reason, next_action=action)
@@ -132,7 +133,7 @@ def perform(
             )
             for check in runnable:
                 key = check["id"]
-                artifact = path / (key + ".json")
+                artifact = root / check["group"] / str(attempt) / (key + ".json")
                 if artifact.is_file():
                     state, reason, action = assess(root, root.name, check, attempt)
                     outcomes[key] = SavedOutcome(
@@ -146,11 +147,16 @@ def perform(
                     outcomes[key] = SavedOutcome(
                         state="blocked" if code else "unrun",
                         reason="Worker failed or earlier prerequisite stopped execution",
-                        next_action="Check isolation, then resume the assignment.",
+                        next_action="Start a new run for unrun checks."
+                        if len(checks) > 1
+                        else "Check isolation, then resume the assignment.",
                     )
+                    code = 0
         finally:
             isolation.reclaim(root, group)
-    write(path / "outcomes.json", dict(finished=now(), results=outcomes))
+    for name in {check["group"] for check in checks}:
+        results = {c["id"]: outcomes[c["id"]] for c in checks if c["group"] == name}
+        write(root / name / str(attempt) / "outcomes.json", dict(finished=now(), results=results))
 
 
 def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
@@ -253,6 +259,8 @@ def session(args: Namespace) -> Report:
         raise ValueError("Use review with --verdicts.")
     if args.command not in ("run", "resume") and query(args):
         raise ValueError("Use --assignment GROUP to narrow an existing run.")
+    if isinstance(args.check, list) and (args.command != "run" or args.org_root):
+        raise ValueError("A batch requires a new run with synthetic inputs.")
     verified = None
     if args.command == "run":
         if args.run or args.assignment:
@@ -274,7 +282,7 @@ def session(args: Namespace) -> Report:
             or run["selection"] != query(args)
             or run["checks"] != exact(query(args))
         ):
-            raise ValueError("Run must match the one requested check and the current catalog.")
+            raise ValueError("Run must match the requested IDs and the current catalog.")
         if args.command == "resume":
             verified = staging.inputs(args.org_root)
         if run.get("inputs") != staging.identity(verified):
@@ -304,7 +312,8 @@ def session(args: Namespace) -> Report:
             for group in groups:
                 isolation.reclaim(root, group)
         if args.command in ("run", "resume"):
-            group, checks = next(iter(groups.items()))
+            checks = run["checks"]
+            group = checks[0]["group"]
             if args.command == "resume":
                 (row,) = report(root, run, group)["results"]
                 if row["state"] not in ("missing", "blocked", "unrun") or row["scope"] == "control":

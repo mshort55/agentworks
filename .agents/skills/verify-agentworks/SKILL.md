@@ -1,21 +1,28 @@
 ---
 name: verify-agentworks
-description: Inspect the local agentworks verification catalog and review evidence for one explicitly authorized check.
+description: Inspect the local agentworks verification catalog and review evidence for explicitly authorized checks.
 ---
 
 # Verify agentworks
 
-Start with `bin/verify-agentworks list --check ID --json`. Require one exact match.
+Choose checks relevant to the change. For each ID, run
+`bin/verify-agentworks list --check ID --json` and require one exact match.
 Inspect every named fixture and nested command. Check the owner, reason, inputs
 and prior evidence before dispatch. Use only the current clean candidate.
 
 Run `bin/verify-agentworks run --check ID --json` once on authorization.
-Use `status RUN --json` to inspect supporting proof and `report RUN --json`
-to save the current readback. Only a missing, blocked or interrupted product
-observation can resume with `resume RUN --check ID`. A changed candidate
-requires new evidence. Never widen a failed selection.
+For compatible [simulations](features/simulations.md), repeat `--check ID`
+for each distinct selection in the order you want them run. Use separate
+runs when you need independent observations. Keep groups, features, and
+suites for browsing the catalog.
 
-The report describes the entire catalog. Inspect the selected result and its
+Use `status RUN --json` to inspect supporting proof and `report RUN --json`
+to save the current readback. Resume a single-check run with
+`resume RUN --check ID` only for a missing, blocked or interrupted product
+observation. A changed candidate requires new evidence. Never widen a failed
+selection.
+
+The report describes the entire catalog. Inspect each selected result and its
 attempts individually. A successful process exit, simulated result or partial
 observation cannot establish live acceptance. Keep proof in a private directory
 outside the checkout with `--evidence PATH`. No external activity is allowed.

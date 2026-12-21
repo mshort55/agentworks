@@ -83,9 +83,12 @@ def main() -> None:
     if args.org_root is not None and (not args.org_root or args.command not in ("run", "resume")):
         parser.error("Use --org-root PATH only for an isolated execution.")
     if args.check:
-        if len(args.check) != 1 or not args.check[0]:
-            parser.error("Supply exactly one nonempty check ID.")
-        args.check = args.check[0]
+        if not all(args.check):
+            parser.error("Supply nonempty check IDs.")
+        if len(args.check) == 1:
+            args.check = args.check[0]
+        elif args.command != "run" or args.org_root:
+            parser.error("Repeated --check requires a new run with synthetic inputs.")
     if args.command in ("run", "resume") and not args.check:
         parser.error("Only --check ID can start an isolated check.")
     try:

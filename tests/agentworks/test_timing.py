@@ -17,33 +17,65 @@ class Timing(unittest.TestCase):
         with (
             patch.object(sys, "path", [str(Path(__file__).parent), *sys.path]),
             patch.dict(sys.modules, {"test_readiness": Mock()}),
-            tempfile.TemporaryDirectory() as root,
         ):
             import test_factory
 
-            template = Path(root)
-            (template / "advance").touch()
-            (template / "saved").write_text("original")
-            ready = Mock(home=template, env={"HOME": root, "PATH": root + ":/usr/bin"})
-            ready.assertEqual = self.assertEqual
-            ready.setup.return_value = {"capabilities": {"delivery": "ready"}}
+            def template() -> Mock:
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                home = Path(folder.name)
+                (home / "advance").touch()
+                (home / "saved").write_text("original")
+                env = {"HOME": folder.name, "PATH": folder.name + ":/usr/bin"}
+                ready = Mock(home=home, env=env)
+                ready.assertEqual = self.assertEqual
+                ready.setup.return_value = {"capabilities": {"delivery": "ready"}}
+
+                def cleanup() -> bool:
+                    folder.cleanup()
+                    return True
+
+                ready.doCleanups.side_effect = cleanup
+                return ready
+
+            cache = test_factory.Installations()
+            self.addCleanup(cache.clear)
+            initial, failed, retry, reset = (template() for _ in range(4))
+            failed.setup.side_effect = RuntimeError("probe failed")
             with (
-                patch("test_readiness.Readiness", return_value=ready) as build,
+                patch("test_readiness.Readiness", side_effect=[initial, failed, retry, reset]),
                 patch.object(test_factory.runner, "serve"),
-                patch.object(test_factory.atexit, "register"),
+                patch.object(test_factory, "installations", cache),
+                patch.object(test_factory, "time", side_effect=[100, 1899, 1900, 1900, 100]),
             ):
-                self.addCleanup(test_factory.ready_installation.cache_clear)
                 first, second = test_factory.FactoryFixture(), test_factory.FactoryFixture()
                 for case in (first, second):
                     self.addCleanup(case.doCleanups)
                     case.setUp()
                     self.assertEqual(case.home, Path(case.env["HOME"]))
+                    self.assertEqual(f"{case.home}:/usr/bin", case.env["PATH"])
                     self.assertEqual("original", (case.home / "saved").read_text())
                     (case.home / "saved").write_text("changed")
+                    case.env["PATH"] = "changed"
                 self.assertNotEqual(first.home, second.home)
-                self.assertEqual("original", (template / "saved").read_text())
-                build.assert_called_once()
-                ready.tick.assert_called_once_with(400)
+                self.assertEqual("original", (initial.home / "saved").read_text())
+                initial.tick.assert_called_once_with(400)
+                self.assertEqual((1, 1), (cache.builds, cache.hits))
+
+                with tempfile.TemporaryDirectory() as target:
+                    with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                        cache.copy_to(Path(target))
+                    self.assertFalse(initial.home.exists())
+                    self.assertFalse(failed.home.exists())
+                    self.assertEqual("changed", (first.home / "saved").read_text())
+                    cache.copy_to(Path(target))
+                    cache.copy_to(Path(target))
+                    self.assertFalse(retry.home.exists())
+                    self.assertEqual((3, 1), (cache.builds, cache.hits))
+                    cache.clear()
+                    cache.clear()
+                    reset.doCleanups.assert_called_once()
+                    self.assertFalse(reset.home.exists())
 
     def test_compatible_observations(self) -> None:
         checks = catalog()
@@ -93,7 +125,7 @@ class Timing(unittest.TestCase):
 
     def test_narrow_selections(self) -> None:
         row = catalog()["jira.duplicate-pause"]
-        with patch.object(timing, "method") as load:
+        with patch.object(timing.selection, "method") as load:
             invalid: list[Check] = [
                 {**row, "mode": "live"},
                 {**row, "scope": "setup"},
@@ -103,8 +135,24 @@ class Timing(unittest.TestCase):
             ]
             for change in invalid:
                 with self.assertRaises(ValueError):
-                    timing.simulation(change)
+                    timing.selection.simulation(change)
             load.assert_not_called()
-        for name in ("test_delivery", "test_delivery.Delivery.*", "os.path.test_other"):
+        case = "test_factory.Factory.test_plan_required_before_any_request"
+        self.assertEqual([], timing.select([case, case], []))
+        ids = ["jira.duplicate-brief", "jira.duplicate-pause"]
+        self.assertEqual(ids, [check["id"] for check in timing.select([case], ids)])
+        with patch.object(timing.session, "candidate") as stage:
+            for name in (
+                "test_delivery",
+                "test_delivery.Delivery.*",
+                "os.path.test_other",
+                "test_delivery.Delivery.test_likely_duplicate_stops_before_any_assignment",
+            ):
+                with self.assertRaises(ValueError):
+                    timing.run([case, name], ids)
+            for invalid_id in ("", ids[0], "jira.*", "commands.all-nine"):
+                with self.assertRaises(ValueError):
+                    timing.run([case], [*ids, invalid_id])
             with self.assertRaises(ValueError):
-                timing.method(name)
+                timing.run([], [])
+            stage.assert_not_called()

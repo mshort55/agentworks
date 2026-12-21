@@ -4,6 +4,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import unittest
 from argparse import Namespace
 from collections import Counter
 from typing import NotRequired, TypedDict
@@ -30,6 +31,7 @@ class Counts(TypedDict):
     states: dict[str, int]
 
 
+type Query = dict[str, str | list[str]]
 type Coverage = dict[str, Counts | dict[str, dict[str, int]]]
 
 
@@ -37,7 +39,7 @@ class Report(TypedDict):
     state: str
     reason: str
     authority: str
-    selection: dict[str, str]
+    selection: Query
     coverage: Coverage
     results: list[Result]
     skill: str
@@ -50,21 +52,21 @@ class Report(TypedDict):
     evidence: NotRequired[str]
 
 
-def query(args: Namespace) -> dict[str, str]:
+def query(args: Namespace) -> Query:
     for key in ("check", "group", "feature", "suite", "search"):
         if getattr(args, key):
             return {key: getattr(args, key)}
     return {}
 
 
-def select(selection: dict[str, str]) -> list[Check]:
+def select(selection: Query) -> list[Check]:
     def matches(c: Check) -> bool:
         if "search" in selection:
-            return selection["search"].casefold() in json.dumps(c).casefold()
+            return str(selection["search"]).casefold() in json.dumps(c).casefold()
         if "check" in selection:
             return c["id"] == selection["check"]
         if "feature" in selection:
-            return selection["feature"] in c["features"]
+            return str(selection["feature"]) in c["features"]
         if "group" in selection:
             return c["group"] == selection["group"]
         return selection.get("suite") != "isolated" or c["mode"] != "live"
@@ -76,12 +78,79 @@ def select(selection: dict[str, str]) -> list[Check]:
     )
 
 
-def exact(selection: dict[str, str]) -> list[Check]:
+# Preflight catalog entries without importing any test code on the host.
+DELIVERY = {
+    "test_factory.Factory",
+    "test_delivery.Delivery",
+    "test_roles.Roles",
+    "test_checks.Checks",
+    "test_controls.SetupAlerts",
+    "test_controls.Recovery",
+    "test_controls.Decisions",
+    "test_controls.LaterReview",
+    "test_controls.Revisions",
+    "test_controls.AlertFailures",
+    "test_controls.DirectReview",
+    "test_controls.RevisionRecovery",
+    "test_controls.SupersededAlert",
+    "test_parallel.Parallel",
+    "test_upgrade.Upgrade",
+    "test_transfer.Transfer",
+}
+
+
+def delivery(name: str) -> tuple[str, str, str]:
+    module, cls, test = name.rsplit(".", 2)
+    if f"{module}.{cls}" not in DELIVERY or not test.startswith("test_") or not test.isidentifier():
+        raise ValueError("Expected an exact synthetic delivery method")
+    return module, cls, test
+
+
+def method(name: str) -> unittest.TestCase:
+    module, cls, test = delivery(name)
+    from test_factory import FactoryFixture
+
+    fixture = getattr(importlib.import_module(module), cls, None)
+    if not isinstance(fixture, type) or not issubclass(fixture, FactoryFixture):
+        raise ValueError("Only disposable delivery fixtures can share a worker")
+    if test not in vars(fixture) or not callable(vars(fixture)[test]):
+        raise ValueError("Unknown delivery method")
+    case = fixture(test)
+    if case.id() != name:
+        raise ValueError("Unexpected test identity")
+    return case
+
+
+def simulation(check: Check, *, staged: bool = True) -> Check:
+    fixtures = check.get("fixtures", [])
+    if (
+        check["area"] != "simulations"
+        or check["mode"] != "simulation"
+        or check["scope"] not in ("original", "interaction")
+        or check.get("requires") != ["git"]
+        or not fixtures
+    ):
+        raise ValueError("Expected a controlled, Git-only delivery simulation")
+    for name in fixtures:
+        if staged:
+            method(name)
+        else:
+            delivery(name)
+    return check
+
+
+def exact(selection: Query) -> list[Check]:
     if set(selection) != {"check"}:
-        raise ValueError("Execution requires one exact --check ID.")
-    checks = select(selection)
-    if len(checks) != 1 or checks[0]["id"] != selection["check"]:
-        raise ValueError("Check must name exactly one catalog entry.")
+        raise ValueError("Execution requires exact --check IDs.")
+    requested = selection["check"]
+    ids = [requested] if isinstance(requested, str) else requested
+    current = catalog()
+    if not ids or len(set(ids)) != len(ids) or any(key not in current for key in ids):
+        raise ValueError("Supply distinct, exact catalog IDs.")
+    checks = [current[key] for key in ids]
+    if len(checks) > 1:
+        for check in checks:
+            simulation(check, staged=False)
     return checks
 
 

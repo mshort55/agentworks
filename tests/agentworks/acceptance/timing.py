@@ -7,7 +7,8 @@ python3 -m tests.agentworks.acceptance.timing \
 
 Repeat --case or --check for each explicit selection. Regression methods always
 run before checks. Each process starts cold. This produces timings only. Use
-verify-agentworks for independent, durable single-check evidence.
+verify-agentworks for durable evidence. Invoke accepts the same delivery names
+with uv run --locked invoke test --case NAME [--case NAME ...].
 """
 
 from __future__ import annotations
@@ -18,58 +19,45 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections import Counter
-from importlib import import_module
 from pathlib import Path
 from time import monotonic
 
-from . import isolation, session
+from . import isolation, selection, session
 from .loopback import enable_loopback
-from .records import Check, Shared, catalog
-from .simulations import driver
+from .records import Check
+from .simulations import driver, fixtures
 
-MODULES = {
-    "test_factory",
-    "test_delivery",
-    "test_roles",
-    "test_checks",
-    "test_controls",
-    "test_parallel",
-    "test_upgrade",
-    "test_transfer",
-}
-
-
-def method(name: str) -> unittest.TestCase:
-    module, cls, test = name.rsplit(".", 2)
-    if module not in MODULES or not test.startswith("test_"):
-        raise ValueError("Expected an exact synthetic delivery method")
-    from test_factory import FactoryFixture
-
-    fixture = getattr(import_module(module), cls, None)
-    if not isinstance(fixture, type) or not issubclass(fixture, FactoryFixture):
-        raise ValueError("Only disposable delivery fixtures can share a timing session")
-    if test not in vars(fixture) or not callable(vars(fixture)[test]):
-        raise ValueError("Unknown delivery method")
-    case = fixture(test)
-    if case.id() != name:
-        raise ValueError("Unexpected test identity")
-    return case
+# To register a staged case, review its setup, nested commands and cleanup for
+# synthetic-only execution, then add its exact worker-local ID here. The class
+# must also be a disposable delivery fixture in selection.DELIVERY.
+DELIVERY = frozenset(
+    {
+        "test_factory.Factory.test_plan_required_before_any_request",
+        "test_delivery.Delivery.test_clean_review_waits_for_two_isolated_workers_on_the_published_commit",
+        "test_roles.Roles.test_scripts_cannot_borrow_coding_or_reviewer_authority",
+        "test_transfer.Transfer.test_publisher_receives_only_the_verified_commit_after_restart",
+        "test_checks.Checks.test_auto_merge_keeps_draft_and_ends_watch",
+    }
+)
 
 
-def simulation(check: Check) -> Check:
-    fixtures = check.get("fixtures", [])
-    if (
-        check["area"] != "simulations"
-        or check["mode"] != "simulation"
-        or check["scope"] not in ("original", "interaction")
-        or check.get("requires") != ["git"]
-        or not fixtures
-    ):
-        raise ValueError("Expected a controlled, Git-only delivery simulation")
-    for name in fixtures:
-        method(name)
-    return check
+def arguments() -> tuple[list[str], list[str]]:
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--check", action="append", default=[])
+    args = parser.parse_args()
+    return args.case, args.check
+
+
+def select(names: list[str], ids: list[str]) -> list[Check]:
+    if not names and not ids:
+        raise ValueError("Select at least one delivery method or simulation ID.")
+    if not all(name in DELIVERY for name in names):
+        raise ValueError("Expected a registered delivery method.")
+    checks = selection.exact({"check": ids}) if ids else []
+    for check in checks:
+        selection.simulation(check, staged=False)
+    return checks
 
 
 def emit(start: float, **fields: object) -> None:
@@ -78,39 +66,27 @@ def emit(start: float, **fields: object) -> None:
 
 def measure() -> None:
     enable_loopback()
-    from test_factory import ready_installation
+    names, ids = arguments()
+    selected = select(names, ids)
+    cases = [selection.method(name) for name in names]
+    for check in selected:
+        selection.simulation(check)
+    from test_factory import installations
 
-    parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--check", action="append", default=[])
-    args = parser.parse_args()
-    checks = catalog()
-    try:
-        cases = [method(name) for name in args.case]
-        selected = [simulation(checks[key]) for key in args.check]
-    except (ValueError, KeyError) as exc:
-        parser.error(str(exc))
-    if (not cases and not selected) or len(set(args.check)) != len(selected):
-        parser.error("Name exact delivery cases or distinct simulation IDs.")
-    shared: Shared = {"fixtures": {}}
+    shared = fixtures.batch(selected)
     start = monotonic()
+    runner = unittest.TextTestRunner(verbosity=2, failfast=True)
     for case in cases:
         before = monotonic()
-        result = unittest.TextTestRunner(verbosity=2).run(case)
+        result = runner.run(unittest.TestSuite([case]))
         ok = result.wasSuccessful() and result.testsRun == 1 and not result.skipped
         emit(before, case=case.id(), state="passed" if ok else "failed")
         if not ok:
             raise SystemExit(1)
-    pending = Counter(name for row in selected for name in row.get("fixtures", []))
     reused = 0
     for check in selected:
         before = monotonic()
         data = driver.run(check, shared)
-        # Discard large snapshots after the last selected consumer.
-        pending.subtract(check.get("fixtures", []))
-        shared["fixtures"] = {
-            key: value for key, value in shared["fixtures"].items() if pending[key[0]]
-        }
         state, reason, _ = driver.review(check, data)
         variants = data["variants"]
         hits = sum(v["reused"] for v in variants)
@@ -125,38 +101,48 @@ def measure() -> None:
         )
         if state not in ("passed", "partial"):
             raise SystemExit(reason)
-    info = ready_installation.cache_info()
     emit(
         start,
         cases=len(cases),
         checks=len(selected),
-        installations=info.misses,
-        copies_from_cache=info.hits,
+        installations=installations.builds,
+        copies_from_cache=installations.hits,
         reused=reused,
     )
+
+
+def run(names: list[str], ids: list[str]) -> bool:
+    select(names, ids)
+    candidate = session.candidate()
+    if not candidate:
+        raise ValueError("Commit the candidate in a clean checkout first.")
+    start = monotonic()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        env = isolation.prepare(folder, candidate, None)
+        if env is None:
+            raise ValueError("Could not stage the candidate")
+        command = "from acceptance.timing import measure; measure()"
+        options = [f"--case={name}" for name in names]
+        options.extend(f"--check={key}" for key in ids)
+        code = subprocess.run(
+            ["unshare", "-nr", sys.executable, "-B", "-c", command, *options],
+            cwd=folder / "repo/tests/agentworks",
+            env=env,
+        ).returncode
+    emit(start, candidate=candidate, exit_code=code)
+    return code == 0
 
 
 def main() -> None:
     if not sys.argv[1:] or "--help" in sys.argv[1:]:
         print(__doc__)
         return
-    candidate = session.candidate()
-    if not candidate:
-        raise SystemExit("Commit the benchmark candidate in a clean checkout first.")
-    start = monotonic()
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)
-        env = isolation.prepare(folder, candidate, None)
-        if env is None:
-            raise SystemExit("Could not stage the candidate")
-        command = "from acceptance.timing import measure; measure()"
-        code = subprocess.run(
-            ["unshare", "-nr", sys.executable, "-B", "-c", command, *sys.argv[1:]],
-            cwd=folder / "repo/tests/agentworks",
-            env=env,
-        ).returncode
-    emit(start, candidate=candidate, exit_code=code)
-    raise SystemExit(code)
+    try:
+        if not run(*arguments()):
+            raise SystemExit(1)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
 
 
 if __name__ == "__main__":

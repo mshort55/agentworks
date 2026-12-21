@@ -82,6 +82,7 @@ class Result(Details, Outcome):
 
 class Assignment(TypedDict):
     run: str
+    assignment: str
     attempt: int
     checks: list[Check]
 
@@ -103,6 +104,7 @@ class Shared(TypedDict, total=False):
     cleanup: Callable[[], None]
     sample: Observation
     fixtures: dict[FixtureKey, Observation]
+    pending: dict[str, int]
 
 
 class Driver(Protocol):

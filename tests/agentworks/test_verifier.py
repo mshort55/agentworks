@@ -1,4 +1,4 @@
-"""Selection tests use a single synthetic catalog row and an inert dispatch spy."""
+"""Exercise exact selections with inert services and private evidence directories."""
 
 import contextlib
 import io
@@ -39,6 +39,9 @@ class Selection(unittest.TestCase):
                 "run --check tiny.one --org-root=",
                 "run --ch tiny.one",
                 "run --check tiny.one --check tiny.one",
+                "run --check tiny.one --check missing",
+                "run --check tiny.one --check tiny.two --org-root private",
+                "resume token --check tiny.one --check tiny.two",
                 "resume token",
             ):
                 with (
@@ -82,6 +85,80 @@ class Selection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 session.session(args)
             worker.assert_not_called()
+
+    def test_batch(self) -> None:
+        import json
+
+        from . import skill_inputs
+        from .acceptance import worker
+        from .acceptance.records import read_object
+        from .acceptance.simulations import driver, fixtures, proof
+
+        ids = ["integration.child-order", "jira.child-fields", "integration.child-status"]
+        rows = selection.exact({"check": ids})
+
+        def launch(root: Path, group: str, path: Path, *args: object) -> int:
+            worker.execute(path)
+            return 0
+
+        def verdict(name: str, cases: object) -> bool | None:
+            return False if name == ids[1] else None
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(sys, "path", [str(Path(__file__).parent), *sys.path]),
+            patch.dict(
+                sys.modules,
+                {"acceptance.simulations.driver": driver, "skill_inputs": skill_inputs},
+            ),
+            patch.object(session, "candidate", return_value="a" * 40) as candidate,
+            patch.object(session, "diagnosis", return_value=("available", "", "")),
+            patch.object(session.isolation, "launch", side_effect=launch) as dispatched,
+            patch.object(session.isolation, "reclaim"),
+            patch.object(worker, "enable_loopback"),
+            patch.object(worker.os, "chdir"),
+            patch.object(
+                skill_inputs, "expected", return_value={"worker": [], "files": {}, "roles": {}}
+            ),
+            patch.object(
+                fixtures, "observe", return_value={"fixture": rows[0].get("fixtures", [])[0]}
+            ) as run,
+            patch.object(proof, "original", side_effect=verdict),
+        ):
+            argv = ["verify", "run", "--evidence", folder, "--json"]
+            for key in ids:
+                argv.extend(["--check", key])
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.main()
+            dispatched.assert_called_once()
+            run.assert_called_once()
+            report = json.loads(out.getvalue())
+            results = report["results"]
+            self.assertEqual(ids, [r["id"] for r in results])
+            self.assertEqual(["partial", "failed", "unrun"], [r["state"] for r in results])
+            root = Path(report["evidence"])
+            for i in range(2):
+                evidence = read_object(root / results[i]["proof"])
+                self.assertEqual(rows[i], evidence["check"])
+                (variant,) = evidence["observation"]["variants"]
+                self.assertEqual(ids[0], variant["origin_check"])
+                self.assertEqual(i > 0, variant["reused"])
+            self.assertIsNone(results[-1]["proof"])
+
+            work = root / rows[0]["group"] / "1/work.json"
+            task = read_object(work)
+            task["checks"].reverse()
+            session.write(work, task)
+            with self.assertRaises(ValueError):
+                worker.execute(work)
+            run.assert_called_once()
+
+            candidate.return_value = "b" * 40
+            argv = ["verify", "status", report["run"], "--evidence", folder, "--json"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.main()
+            stale = json.loads(out.getvalue())["results"]
+            self.assertEqual(["stale"] * 3, [r["state"] for r in stale])
 
     def test_bound_inputs(self) -> None:
         import json
