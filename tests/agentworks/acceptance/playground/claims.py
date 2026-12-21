@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Conditional updates. Every writer presents the current assignment attempt."""
 
 import json

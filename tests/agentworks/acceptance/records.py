@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Private, versioned evidence and the shared catalog."""
 
 import json

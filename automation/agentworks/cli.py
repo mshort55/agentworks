@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Standalone developer entry point. Keep source checkouts untouched."""
 import argparse
 import base64

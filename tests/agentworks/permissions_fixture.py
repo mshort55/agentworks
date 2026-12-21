@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Synthetic protected variable for an independently reviewed installation."""
 
 from hashlib import sha256

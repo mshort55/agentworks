@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Simulate the immutable worker image in disposable sandbox executions."""
 
 from hashlib import sha256

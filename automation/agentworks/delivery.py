@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Coordinate fresh workers in one retained product checkout per primary issue."""
 import json
 import os

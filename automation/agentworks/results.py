@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Actions result protocol. Only a current task may advance a run."""
 from datetime import datetime, timezone
 import json

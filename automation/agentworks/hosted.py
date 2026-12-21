@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Read-only hosted setup with ephemeral OpenShell service-account registrations."""
 from contextlib import contextmanager
 import json

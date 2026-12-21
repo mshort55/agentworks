@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Run inside a fresh OpenShell worker. Keep the Jira server and credential in that worker."""
 import json
 import os

@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Inspect the developer's private repository before provisioning a hosted release."""
 from copy import copy
 from hashlib import sha256

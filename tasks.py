@@ -4,7 +4,6 @@ import sys
 
 from invoke import Exit, task
 
-from tools import build as outputs
 from tools import install as installer
 from tools import selection, staging
 from tools.organization import pin
@@ -17,12 +16,6 @@ def local(action, *args, **kwargs):
         raise Exit(str(error)) from error
     except OSError as error:
         raise Exit("Check file permissions and required local tools.") from error
-
-
-@task
-def package(ctx):
-    """Write the allowlisted public source archive from HEAD."""
-    print(local(outputs.package))
 
 
 @task
@@ -56,9 +49,8 @@ def pin_org(ctx, revision="", org_root=""):
 
 @task
 def clean(ctx):
-    """Remove disposable stages and the source archive, preserving local settings."""
+    """Remove disposable stages, preserving local settings."""
     local(staging.clean)
-    local(outputs.clean)
 
 
 @task(positional=[])

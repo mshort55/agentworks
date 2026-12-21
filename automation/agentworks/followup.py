@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Verified post-review tasks. A saved claim precedes every fresh worker."""
 import json
 import re

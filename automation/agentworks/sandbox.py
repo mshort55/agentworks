@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Launch only owned, digest-pinned workers with explicit provider attachments."""
 from hashlib import sha256
 import json

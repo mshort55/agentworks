@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Exercise the installed laptop skill and all nine commands in a private network namespace."""
 
 import json

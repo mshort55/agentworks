@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """A process-shared gh double. Serialize individual service requests, never sessions."""
 
 import fcntl

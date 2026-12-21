@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Only the private repository is read while looking for eligible watches."""
 import json
 import re

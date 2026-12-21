@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Bind a Guided publication to the exact change displayed in the session."""
 import argparse
 import hashlib

@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Simulated Jira and worker actions against actual Git worktrees."""
 
 import json

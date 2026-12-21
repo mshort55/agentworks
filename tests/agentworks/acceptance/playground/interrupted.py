@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Simulated issued write. Exit after the service commits but before returning a key."""
 
 import base64

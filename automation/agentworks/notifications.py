@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Actions-authored private run issue. Notification failures never block work."""
 import json
 

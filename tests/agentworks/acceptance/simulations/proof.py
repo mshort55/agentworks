@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Check individual claims again using only private synthetic service observations."""
 
 import json

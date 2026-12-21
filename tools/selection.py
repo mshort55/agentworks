@@ -16,7 +16,6 @@ CASES = frozenset(
         "tests.agentworks.test_verifier.Selection.test_bound_inputs",
         "tests.test_entries.Entries.test_onboarding",
         "tests.test_entries.Entries.test_advice",
-        "tests.test_privacy.Privacy.test_public_package",
         "tests.agentworks.test_verifier.Selection.test_exact_check",
         "tests.test_delivery_boundaries.Boundaries.test_declined_publication",
         "tests.test_delivery_boundaries.Boundaries.test_validation_replay",

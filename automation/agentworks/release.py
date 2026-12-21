@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Pin a self-contained release to the exact files installed by setup."""
 import base64
 import re

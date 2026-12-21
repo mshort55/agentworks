@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Executed by the pinned workflow in an isolated interpreter before loading the release."""
 from hashlib import sha256
 import json

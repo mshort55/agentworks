@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Drive one submission from concurrent child work through an installed release."""
 
 from base64 import b64decode

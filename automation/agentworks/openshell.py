@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Use a verified OpenShell CLI without replacing the developer's installation."""
 from contextlib import contextmanager
 from hashlib import sha256

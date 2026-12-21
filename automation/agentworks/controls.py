@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Bind developer requests to one run, applicable snapshot and waiting operation."""
 import json
 from pathlib import Path

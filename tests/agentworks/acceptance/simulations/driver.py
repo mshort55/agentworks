@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Reopen service observations without starting any workflows."""
 
 from collections import Counter

@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """A setup request and two independently claimed jobs per installation attempt."""
 from hashlib import sha256
 import json

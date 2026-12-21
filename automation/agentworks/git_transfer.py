@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 # agentworks Git transfer
 """Pinned worker program. Run with isolated Python outside either checkout."""
 from hashlib import sha256

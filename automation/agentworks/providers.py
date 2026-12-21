@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Manage workspace-scoped OpenShell profiles and provider instances."""
 from hashlib import sha256
 import json

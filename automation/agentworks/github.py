@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """All private repository access goes through the authenticated gh CLI."""
 import base64
 import json

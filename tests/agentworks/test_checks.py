@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Exercise installed monitors with a disposable CLI, source services and clock."""
 
 import json

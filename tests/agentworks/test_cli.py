@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Preview and authorized setup through the same command used by the Automated skill."""
 
 import json

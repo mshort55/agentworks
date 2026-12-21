@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Opt-in native Codex probe for the same controlled implementation and publication."""
 
 import json

@@ -3,7 +3,7 @@ name = "agentworks"
 version = "0.1.0"
 description = "Developer tools for planning and delivering changes for review"
 requires-python = ">=3.12"
-license = "MIT AND Apache-2.0"
+license = "MIT"
 dependencies = []
 
 [tool.uv]

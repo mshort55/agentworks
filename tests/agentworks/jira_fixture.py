@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Run the pinned unmodified server from a disposable copy with loopback Jira."""
 
 import base64

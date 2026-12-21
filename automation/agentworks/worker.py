@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Worker pins and Codex registration shared by setup and delivery."""
 import base64
 from hashlib import sha256

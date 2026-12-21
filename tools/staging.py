@@ -9,8 +9,7 @@ import tempfile
 from pathlib import Path
 
 from automation.agentworks import intake, release
-from tools import organization, imports
-from tools.build import BUILD, ROOT, check_build_directory
+from tools import BUILD, ROOT, imports, organization
 
 PLANNING = (*imports.SKILLS, "agentworks-setup", "ask-agentworks")
 DELIVERY = ("agentworks-guided", "agentworks-automated")
@@ -93,8 +92,6 @@ def stage_runtime(
         "automation/agentworks-recover.yml",
         *(f"automation/agentworks/{name}.py" for name in release.MODULES),
         "LICENSE",
-        "NOTICE",
-        "LICENSES/Apache-2.0.txt",
     ):
         copy_file(root / path, destination / path)
     runtime = destination / "automation/agentworks"
@@ -137,6 +134,11 @@ def deployment():
     return data
 
 
+def check_build_directory():
+    if BUILD.is_symlink() or (BUILD.exists() and not BUILD.is_dir()):
+        raise ValueError("Expected a local .build directory")
+
+
 def build(org_root="", *, saved=None):
     check_build_directory()
     BUILD.mkdir(mode=0o700, exist_ok=True)
@@ -152,7 +154,7 @@ def build(org_root="", *, saved=None):
         stage = Path(tmp)
         plugin = stage / "plugin"
         plugin.mkdir(mode=0o700)
-        for name in (*MANIFESTS, "LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt"):
+        for name in (*MANIFESTS, "LICENSE"):
             copy_file(ROOT / name, plugin / name)
         skills = plugin / "skills"
         for name in PLANNING + (DELIVERY if verified else ()):

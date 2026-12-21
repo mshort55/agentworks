@@ -11,8 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools import organization
-from tools.build import ROOT
+from tools import ROOT, organization
 
 
 class Install(unittest.TestCase):
@@ -62,7 +61,6 @@ class Install(unittest.TestCase):
             "skills",
             ".agents/plugins",
             ".codex-plugin",
-            "LICENSES",
         ):
             shutil.copytree(
                 ROOT / directory,
@@ -70,7 +68,7 @@ class Install(unittest.TestCase):
                 symlinks=True,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-        for name in (".gitignore", "LICENSE", "NOTICE"):
+        for name in (".gitignore", "LICENSE"):
             shutil.copyfile(ROOT / name, self.repo / name)
         for item in (".build/", organization.MANIFEST):
             subprocess.run(
@@ -186,6 +184,10 @@ class Install(unittest.TestCase):
         count = 26 + len(json.loads(self.manifest.read_bytes())["skills"])
         self.assertIn(f"{count} skills", self.action("print(install.install())"))
         self.assertTrue(self.command.exists())
+        for component in ("plugin", "cli"):
+            self.assertEqual(
+                (self.current / component / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
+            )
         self.assertEqual(len(list(self.current.parent.glob("release-*"))), 1)
         self.action("install.uninstall()")
         self.assertFalse(self.command.is_symlink())

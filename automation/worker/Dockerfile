@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 ARG AGENTWORKS_BASE
 FROM ${AGENTWORKS_BASE} AS base
 

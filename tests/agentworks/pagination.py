@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """One reproducible Bug and independent checkouts for both delivery tracks."""
 
 import os

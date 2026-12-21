@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """One ordered assignment inside a disposable checkout and network namespace."""
 
 import sys

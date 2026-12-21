@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled observations only. No live access from the catalog."""
 
 from pathlib import Path

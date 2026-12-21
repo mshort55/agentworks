@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Observe publication via the installed Actions workflow and disposable Git remotes."""
 
 import json

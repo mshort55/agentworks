@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Authorize one scoped operation against the current private run and installed job."""
 import json
 from pathlib import Path

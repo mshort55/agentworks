@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Revalidate a complete replacement before superseding any delivery."""
 import json
 from pathlib import Path

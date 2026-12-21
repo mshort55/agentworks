@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Private Actions entry point. Each request is a newly added Git blob."""
 import json
 import os

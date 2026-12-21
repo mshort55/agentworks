@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Installed agentworks requests with simulated private and product services."""
 
 import json

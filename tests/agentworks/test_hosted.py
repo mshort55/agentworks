@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Setup through the packaged workflow, disposable service boundaries and Codex."""
 
 import json

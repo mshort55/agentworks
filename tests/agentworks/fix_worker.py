@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled review subagent and parent, using the actual local fork and tests."""
 
 import json

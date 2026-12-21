@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 name: agentworks
 on:
   workflow_dispatch:

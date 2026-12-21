@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Exercise the public helper across independent clients with disposable services."""
 
 from pathlib import Path

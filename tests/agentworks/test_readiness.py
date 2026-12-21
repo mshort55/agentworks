@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Observe setup at the CLI, installed jobs and saved private records."""
 
 import json

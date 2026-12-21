@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Build the worker locally. Check private access and read back immutable registry digests."""
 from hashlib import sha256
 import json

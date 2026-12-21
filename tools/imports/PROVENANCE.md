@@ -24,7 +24,7 @@ Add `--output /path/to/new-directory` to generate a separate tree for
 inspection. Add `--pristine` with that option for the exact upstream bytes,
 including one copy of the upstream root license per skill and template set.
 The comparison tree lacks the additional HumanLayer notice. Use only the
-adapted distribution for installation and packaging.
+adapted distribution for installation.
 
 The generator reads the exact public commit. It never switches branches,
 updates the pin or installs tools. Review every changed dependency, helper

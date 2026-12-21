@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Disposable private registry. Only the Docker command sees tags and digests."""
 
 from hashlib import sha256

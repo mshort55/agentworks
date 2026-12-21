@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled service responses for a single Bug. Never contact a live account."""
 
 import json

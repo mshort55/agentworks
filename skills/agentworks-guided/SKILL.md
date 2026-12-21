@@ -315,5 +315,3 @@ session evidence. Report lessons and supporting observations without edits.
 
 Use the named skills above, Python 3, Git worktrees, Jira MCP and authenticated
 GitHub CLI on github.com. Missing dependencies require a decision. Never fetch excluded skills.
-
-<!-- Modified for agentworks distribution. See NOTICE. -->

@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Check independently reviewed, time-limited observations in the protected environment."""
 from hashlib import sha256
 import json

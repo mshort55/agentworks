@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled GitHub Actions contexts for isolated delivery scenarios."""
 
 from hashlib import sha256

@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled OpenShell CLI for setup, delivery and recovery jobs."""
 
 from hashlib import sha256

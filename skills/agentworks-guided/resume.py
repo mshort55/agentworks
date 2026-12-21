@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Read current Guided PR evidence. This helper cannot authorize a write."""
 from hashlib import sha256
 import json

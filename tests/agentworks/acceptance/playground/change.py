@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Scripted changes against the actual v1 fixture, used only in disposable checkouts."""
 
 import subprocess

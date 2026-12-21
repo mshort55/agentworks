@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Private sandbox reservations survive a lost CLI reply or an interrupted job."""
 import json
 import re

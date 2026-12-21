@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Observe native provider operations through setup and isolated CLI histories."""
 
 import json

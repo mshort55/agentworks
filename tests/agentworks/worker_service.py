@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Controlled OpenShell readback and scripted Codex events for offline workers."""
 
 import json

@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Explicit, least-scope Playground coordination independent of Automated setup."""
 
 import argparse

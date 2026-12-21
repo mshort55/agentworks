@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """File-backed gh api double that reads the actual head from a local bare repo."""
 
 import json

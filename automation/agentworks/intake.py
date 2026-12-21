@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """The laptop and Actions apply the same format-independent checks."""
 import base64
 from hashlib import sha256

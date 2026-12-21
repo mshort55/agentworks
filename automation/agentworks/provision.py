@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Verify and reconcile an owned workspace on the developer's managed gateway."""
 from copy import copy
 import json

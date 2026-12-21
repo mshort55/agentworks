@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Keep each primary's delivery state independent inside the private run."""
 from concurrent.futures import ThreadPoolExecutor
 import json

@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Review controlled setup observations after the disposable installation is gone."""
 
 import re

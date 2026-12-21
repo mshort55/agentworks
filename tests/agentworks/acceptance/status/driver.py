@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Exercise the real CLI and installed skill against the same controlled run."""
 
 import hashlib

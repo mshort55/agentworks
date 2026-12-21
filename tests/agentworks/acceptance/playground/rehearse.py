@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Two isolated laptops sharing only simulated service state."""
 
 from concurrent.futures import ThreadPoolExecutor

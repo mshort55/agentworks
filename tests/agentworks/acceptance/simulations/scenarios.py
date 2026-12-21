@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Interaction cases at the CLI and installed GitHub Actions entry points."""
 
 import json

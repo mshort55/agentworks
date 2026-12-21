@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Local gh API transport for publication worker tool calls and independent readback."""
 
 import json

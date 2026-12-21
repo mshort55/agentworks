@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Focused checks with no GitHub, Jira or gateway credentials."""
 
 import base64

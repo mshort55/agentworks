@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Give each group private files, settings, process environment and loopback."""
 
 import os

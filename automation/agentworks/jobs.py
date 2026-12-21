@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Check job provenance and the managed release before worker access."""
 from contextlib import contextmanager, ExitStack
 import json

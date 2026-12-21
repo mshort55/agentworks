@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tools.build import BUILD
+from tools import BUILD
 from tools.imports import WORKER
 
 COMMAND = Path("cli/bin/agentworks")

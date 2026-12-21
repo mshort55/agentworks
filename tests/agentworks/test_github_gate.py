@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Submit tool requests to the publication worker and inspect the saved GitHub records."""
 
 import json

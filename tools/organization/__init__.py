@@ -17,7 +17,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.build import ROOT
+from tools import ROOT
 
 MANIFEST = "organization.json"
 REQUIRED = ("architecture", "commits", "issues", "pull-requests")

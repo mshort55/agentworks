@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Native Codex at both ends with scripted Responses in a private network namespace."""
 
 import json

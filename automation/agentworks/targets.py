@@ -1,4 +1,3 @@
-# Modified for agentworks distribution. See NOTICE.
 """Read-only policy and destination checks shared by the laptop and installed jobs."""
 import base64
 import json

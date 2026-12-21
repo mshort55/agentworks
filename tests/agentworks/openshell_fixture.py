@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Synthetic local registration. Only the referenced registration should be used."""
 
 from hashlib import sha256

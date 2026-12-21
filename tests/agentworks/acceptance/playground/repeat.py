@@ -1,4 +1,3 @@
-# Adapted for agentworks from the Apache-2.0 verification tools. See NOTICE.
 """Lose the terminal receipt twice and recover each through the installed skill."""
 
 import base64
