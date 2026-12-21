@@ -30,6 +30,8 @@
 
 **Skill** — Reusable instructions that guide a workflow or provide a method used within one.
 
-**Private skill** — A **skill** whose instructions and supporting material are restricted to an authorized audience.
+**Organization skill** — A **skill** that an organization maintains separately and imports into agentworks to apply its engineering practices.
 
-**Worker skill set** — The collection of **skills** shared by agents and subagents delivering work in **Automated**.
+**Delivery capability** — A responsibility in a delivery workflow, such as reviewing architecture, preparing commits, managing issues or publishing pull requests. Each capability maps to an **organization skill**.
+
+**Worker skill set** — The public **skills** and selected **organization skills** available to agents and subagents delivering work in **Automated**.
