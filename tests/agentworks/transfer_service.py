@@ -59,9 +59,10 @@ def handle(root, cmd, config, box):
 
 
 def run(box, cmd, env):
-    if cmd[:3] != ["/usr/bin/python3", "-I", "-c"] or not cmd[3].startswith(
-        "# agentworks Git transfer"
-    ):
+    if cmd[:3] != ["/usr/bin/python3", "-I", "-c"]:
+        return
+    program = cmd[3].removeprefix("# Modified for agentworks distribution. See NOTICE.\n")
+    if not program.startswith("# agentworks Git transfer\n"):
         return
     if cmd[-1] == "export":
         # Replace the CLI process so cancellation also terminates the synthetic exporter.
