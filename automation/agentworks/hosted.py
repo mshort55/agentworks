@@ -31,7 +31,7 @@ REMEDIES = {
     "gateway-grants": "Request administrator access to the dedicated workspace and its providers.",
     "gateway": "Verify one matching OIDC registration with openshell gateway list -o json and pass --gateway NAME.",
     "gateway-config": "Set AGENTWORKS_GATEWAY_ENDPOINT, AGENTWORKS_GATEWAY_ISSUER, AGENTWORKS_GATEWAY_AUDIENCE, AGENTWORKS_ADMIN_CLIENT_ID and AGENTWORKS_ADMIN_SUBJECT from the approved registration.",
-    "gateway-version": "Verify the gateway version and use a agentworks release with the same OpenShell build.",
+    "gateway-version": "Verify the gateway version and use an agentworks release with the same OpenShell build.",
     "gateway-identity": "Verify the administrator subject and supply OPENSHELL_OIDC_CLIENT_SECRET privately.",
     "workspace": "Check the dedicated workspace ownership, saved IDs and the known separate workspace.",
     "sharing": "Resolve unexpected direct memberships or permissions in the dedicated workspace.",
@@ -41,6 +41,7 @@ REMEDIES = {
     "providers": "Check the approved provider profiles, credentials, versions and ownership before rerunning setup.",
     "registry": "Verify Docker access to --registry HOST/OWNER/IMAGE and set AGENTWORKS_REGISTRY_EVIDENCE and AGENTWORKS_REGISTRY_SHA256.",
     "pull": "Verify pull-only access for the selected gateway in AGENTWORKS_REGISTRY_EVIDENCE and refresh AGENTWORKS_REGISTRY_SHA256.",
+    "jira-source": "Set jira_source in private deployment.json and reinstall before hosted setup.",
     "build": "Check Docker Buildx, pinned inputs and the published digest.",
     "installation": "Verify the approved installation, release and repository access before rerunning setup.",
     "workflow": "Check the owner, approved push, latest attempt and execution revision in private Actions.",
@@ -217,6 +218,9 @@ def setup(args, authorize):
     from . import openshell
     local = dict(steps={})
     try:
+        if not args.plan:
+            from . import image
+            require(b"ARG JIRA_SOURCE" not in image.context()["Dockerfile"], "jira-source")
         args.openshell = openshell.bootstrap(local, args.plan)
         if args.openshell:
             with openshell.verified_administrator(args, local) as args.admin_env:

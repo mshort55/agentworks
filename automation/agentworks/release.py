@@ -21,6 +21,8 @@ WORKER_SHA256 = ""
 
 def encode_worker(skills):
     """Bundle once, including license files, nested guides and helpers."""
+    if skills.is_symlink():
+        raise ValueError("Cannot pin a symlink")
     data = {}
     for name in WORKER:
         folder = skills / name
