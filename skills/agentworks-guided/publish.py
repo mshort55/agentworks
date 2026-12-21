@@ -7,6 +7,10 @@ import re
 import subprocess
 import sys
 
+if __name__ == "__main__":
+    # A normal invocation must leave the managed plugin inventory unchanged.
+    sys.dont_write_bytecode = True
+
 from destination import push_url
 
 CREDIT = "Co-authored with agentworks AI agents"

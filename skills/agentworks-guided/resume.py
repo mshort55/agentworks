@@ -1,9 +1,14 @@
+# Modified for agentworks distribution. See NOTICE.
 """Read current Guided PR evidence. This helper cannot authorize a write."""
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import sys
+
+if __name__ == "__main__":
+    # A normal invocation must leave the managed plugin inventory unchanged.
+    sys.dont_write_bytecode = True
 
 from publish import command, CREDIT, issue_keys, require
 

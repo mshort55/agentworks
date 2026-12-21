@@ -130,7 +130,7 @@ Use `$agentworks:pr` for the explanation and `$agentworks:pr-guidelines` for pub
 repository template for the entire change. Include applicable Bug evidence,
 gaps, Jira link and applicable checklist. Never post a second summary.
 
-From the isolated worktree run `python3 /installed/path/publish.py preview`
+From the isolated worktree run `python3 -B /installed/path/publish.py preview`
 using [the bundled helper](publish.py) beside this skill. Supply a JSON object
 on stdin as data, never as executable shell text. Keep it out of the product
 commit. Include all these fields from the checks above.

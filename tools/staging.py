@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -119,15 +120,19 @@ def deployment():
 
 def build(fleet_root="", *, saved=None):
     check_build_directory()
+    BUILD.mkdir(mode=0o700, exist_ok=True)
+    if BUILD.stat().st_uid != os.getuid() or BUILD.stat().st_mode & 0o022:
+        raise ValueError("Use an owned .build directory without shared write access")
+    BUILD.chmod(0o700)
     try:
         verified = fleet.assemble(fleet_root, saved=saved)
     except fleet.MissingFleet as error:
         print(f"Independent planning only. Guided and Automated unavailable. {error}")
         verified = None
-    BUILD.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         stage = Path(tmp)
         plugin = stage / "plugin"
+        plugin.mkdir(mode=0o700)
         for name in (*MANIFESTS, "LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt"):
             copy_file(ROOT / name, plugin / name)
         skills = plugin / "skills"
@@ -139,6 +144,8 @@ def build(fleet_root="", *, saved=None):
                 target = plugin / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+                target.chmod(0o600)
+            (stage / "cli").mkdir(mode=0o700)
             stage_runtime(ROOT, stage / "cli", skills, **deployment())
         for name in ("plugin", "cli"):
             output = BUILD / name

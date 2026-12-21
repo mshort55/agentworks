@@ -275,6 +275,7 @@ def assemble(fleet_root="", *, saved=None, root=ROOT):
             path = incoming / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
+            path.chmod(0o600)
             if path.read_bytes() != content:
                 raise FleetError("Could not verify staged Fleet skills.")
         if stage.exists():
