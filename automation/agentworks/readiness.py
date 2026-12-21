@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object, load_record
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .gateway import Workspace
-    from .github import Repository
 import json
 import re
 import subprocess
 import time
 import uuid
 from hashlib import sha256
+from typing import TYPE_CHECKING
 
 from . import hosted, ownership, permissions, sandbox, watchers
+from .contracts import is_object, load_record
 from .hosted import require
+from .intake import strings
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
+    from .github import Repository
+
 
 CURRENT = "setup/current.json"
 
@@ -42,13 +43,13 @@ def latest(repo: Repository) -> tuple[JsonObject, str | None]:
     return request, sha
 
 
-def renewal(repo: Repository, request: JsonObject, failed: JsonObject | None = None) -> str:
+def renewal(repo: Repository, request: JsonObject, failed: str | None = None) -> str:
     original = request["execution"]
     path = f"setup/renewals/{original}.json"
     raw, sha = repo.read(path)
     prior = json.loads(raw or "[]")
     require(
-        isinstance(prior, list) and all(re.fullmatch("[a-f0-9]{32}", key) for key in prior),
+        strings(prior) and all(re.fullmatch("[a-f0-9]{32}", key) for key in prior),
         "evidence",
     )
     key = sha256(f"renew:{original}:{len(prior)}".encode()).hexdigest()[:32]
@@ -65,7 +66,7 @@ def waiting(repo: Repository) -> bool:
     key = request["execution"]
     first = repo.read(f"setup/{key}.json")[0]
     return (
-        first
+        bool(first)
         and json.loads(first)["state"] == "observed"
         and not repo.read(f"setup/{renewal(repo, request)}.json")[0]
     )
@@ -74,7 +75,7 @@ def waiting(repo: Repository) -> bool:
 def start(
     repo: Repository,
     info: JsonObject,
-    config: JsonObject,
+    config: Config,
     request: JsonObject | None,
     binding: JsonObject,
 ) -> None:
@@ -233,7 +234,7 @@ def interrupted_probe(
 
 def inspect(
     repo: Repository,
-    config: JsonObject,
+    config: Config,
     result: JsonObject,
     access: str,
     plan: bool,
@@ -320,9 +321,7 @@ def inspect(
     return status(repo, config, result, current)
 
 
-def status(
-    repo: Repository, config: JsonObject, result: JsonObject, current: JsonObject
-) -> JsonObject:
+def status(repo: Repository, config: Config, result: JsonObject, current: JsonObject) -> JsonObject:
     execution = current["execution"]
     first = hosted.receipt(repo, config, result.copy(), execution)
     link = f"https://github.com/{repo.name}/blob/{repo.branch}/setup/attempts/{execution}.json"
@@ -378,7 +377,7 @@ def status(
     return report
 
 
-def qualify(repo: Repository, config: JsonObject, report: JsonObject) -> None:
+def qualify(repo: Repository, config: Config, report: JsonObject) -> None:
     checks, evidence = permissions.inspect(repo, config, report["release"])
     report["checks"] = checks
     bound = evidence.get("scope") == report["proof"]["scope"]
@@ -438,7 +437,7 @@ def qualify(repo: Repository, config: JsonObject, report: JsonObject) -> None:
         )
 
 
-def verify(repo: Repository, config: JsonObject, pin: str, *, delivery: bool = True) -> None:
+def verify(repo: Repository, config: Config, pin: str, *, delivery: bool = True) -> None:
     """Check the current attempt and independently matched controls on both sides of dispatch."""
     current, _ = latest(repo)
     require(

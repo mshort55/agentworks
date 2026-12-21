@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
-    from test_parallel import Parallel
-
-    from ..records import Assessment, Check, Observation, Shared, read_object
 import hashlib
 import json
 import os
@@ -16,8 +9,15 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ..records import ROOT, now, read, read_object
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_parallel import Parallel
+
+    from ..records import Assessment, Check, Observation, Shared
 
 
 def history(fixture: Parallel) -> JsonObject:
@@ -79,7 +79,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
     seed = json.loads(f.cli("status", original.stem))
     library = seed["issues"]["library"]
     client = seed["issues"]["client"]
-    data = dict(
+    data: JsonObject = dict(
         track="Automated",
         fixture="parallel-v1",
         real=["bin/agentworks", "Git"],
@@ -120,7 +120,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
     (skill,) = home.glob("plugins/cache/*/*/*/skills/agentworks-automated/SKILL.md")
     resubmit = shlex.join(["agentworks", *submit])
     before = history(f)
-    (receipt,) = guided_codex.Guided.invoke(f, skill, name, resubmit, [prefix + resubmit])
+    (receipt,) = guided_codex.invoke(f, skill, name, resubmit, [prefix + resubmit])
     data["submission"] = dict(
         command=resubmit,
         lost=lost.strip(),
@@ -140,7 +140,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
             data["real"].append(subprocess.check_output(["codex", "--version"], text=True).strip())
             data["skill_digest"] = hashlib.sha256(skill.read_bytes()).hexdigest()
         before = history(f)
-        call = dict(interface=interface, before=before, at=now(), command=args)
+        call: JsonObject = dict(interface=interface, before=before, at=now(), command=args)
         if interface == "terminal":
             p = subprocess.run(
                 [ROOT / "bin/agentworks", *args[1:]],
@@ -162,9 +162,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
             command = (
                 prefix + shlex.join(args) + " > status.json && python3 -c " + shlex.quote(select)
             )
-            (transcript,) = guided_codex.Guided.invoke(
-                f, skill, name, "status " + seed["link"], [command]
-            )
+            (transcript,) = guided_codex.invoke(f, skill, name, "status " + seed["link"], [command])
             call.update(
                 skill=name,
                 tool=command.replace(str(ROOT), "$CHECKOUT"),
@@ -191,7 +189,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
 
 
 def review(check: Check, data: Observation) -> Assessment:
-    data = cast(JsonObject, data)
+    data = cast("JsonObject", data)
     retry = "Run bin/verify-agentworks run --check " + check["id"]
     if "blocker" in data:
         return "blocked", data["blocker"], retry

@@ -3,12 +3,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from typing import BinaryIO
-
-    from .contracts import JsonObject
 import hmac
 import json
 import os
@@ -21,6 +15,13 @@ from hashlib import sha256
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+    from .contracts import JsonObject
+
 
 LIMIT = 128 * 1024 * 1024
 PRODUCT = Path.cwd() / "product"

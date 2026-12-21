@@ -2,14 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NotRequired, TypedDict
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from .contracts import JsonObject
 import json
 import os
 import re
@@ -17,14 +9,21 @@ import subprocess
 import time
 from contextlib import ExitStack, contextmanager
 from threading import Lock
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from . import hosted, release
+from .contracts import is_object
 from .github import TOKENS, Repository, api
 from .hosted import require
 from .provision import WORKFLOWS
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
-def access(repo: Repository, config: JsonObject, pin: str) -> None:
+    from .contracts import Config, JsonObject
+
+
+def access(repo: Repository, config: Config, pin: str) -> None:
     """Use read-only metadata access only where the repository token lacks visibility."""
     from .installation import permissions
 
@@ -53,7 +52,7 @@ def access(repo: Repository, config: JsonObject, pin: str) -> None:
     app_review(repo, config, pin)
 
 
-def app_review(repo: Repository, config: JsonObject, pin: str) -> None:
+def app_review(repo: Repository, config: Config, pin: str) -> None:
     from .openshell import unique
 
     # GitHub does not provide an exhaustive owner installation list to github.token.
@@ -77,7 +76,7 @@ def app_review(repo: Repository, config: JsonObject, pin: str) -> None:
 
 
 def active_job(
-    repo: Repository, config: JsonObject, commit: str, run: str, retry: str, event: str
+    repo: Repository, config: Config, commit: str, run: str, retry: str, event: str
 ) -> None:
     name = "coordinate"
     if event == "workflow_run":
@@ -116,7 +115,7 @@ def active_job(
     )
 
 
-def verify(repo: Repository, info: JsonObject, config: JsonObject, commit: str) -> JsonObject:
+def verify(repo: Repository, info: JsonObject, config: Config, commit: str) -> JsonObject:
     env = os.environ
     event = env["GITHUB_EVENT_NAME"]
     run, retry = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
@@ -167,7 +166,7 @@ def verify(repo: Repository, info: JsonObject, config: JsonObject, commit: str) 
 
 
 class ActiveJob(TypedDict):
-    config: JsonObject
+    config: Config
     binding: JsonObject
     stack: ExitStack
     registration: NotRequired[tuple[list[str], dict[str, str], float]]
@@ -178,7 +177,7 @@ _lock = Lock()
 
 
 @contextmanager
-def authorized(config: JsonObject, binding: JsonObject) -> Iterator[None]:
+def authorized(config: Config, binding: JsonObject) -> Generator[None]:
     global _active
     require(_active is None, "workflow")
     with ExitStack() as stack:
@@ -228,7 +227,7 @@ def revalidate(*, writing: bool = False) -> None:
     require(inventory(repo, expected) == expected, "installation")
 
 
-def registration(config: JsonObject) -> tuple[list[str], dict[str, str], float]:
+def registration(config: Config) -> tuple[list[str], dict[str, str], float]:
     with _lock:
         if _active is None:
             raise hosted.Blocked("workflow")
@@ -265,11 +264,11 @@ def restoration(repo: Repository, record: JsonObject) -> JsonObject:
     return dict(_active["binding"], runtime=record["release"])
 
 
-def current() -> JsonObject:
+def current() -> Config:
     if _active is None or "registration" not in _active:
         raise hosted.Blocked("workflow")
     return _active["config"]
 
 
-def restoring(pin: str) -> bool | None:
+def restoring(pin: str) -> bool:
     return _active is not None and _active["binding"].get("runtime") == pin

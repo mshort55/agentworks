@@ -3,17 +3,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
-
 import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pagination as bug
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
 
 home = Path.home()
 store = home / "pulls.json"

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, overload
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
 import json
 import os
 import re
 import subprocess
 import sys
+from typing import TYPE_CHECKING, Literal, cast, overload
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 
 
 def require(condition: object) -> None:
@@ -53,14 +53,18 @@ def tool(
     require(all(item["type"] == "text" for item in data["content"]))
     values = [json.loads(item["text"]) for item in data["content"]]
     if name in ("search_users", "search_issues"):
-        return values[0] if len(values) == 1 and isinstance(values[0], list) else values
+        return (
+            cast("list[JsonObject]", values[0])
+            if len(values) == 1 and isinstance(values[0], list)
+            else values
+        )
     (item,) = values
     return item
 
 
 def recipient(server: subprocess.Popen[str], email: str) -> JsonObject:
     users = tool(server, "search_users", query=email)
-    require(isinstance(users, list) and len(users) == 1)
+    require(len(users) == 1)
     (user,) = users
     require(
         user["active"] is True
@@ -86,7 +90,7 @@ def issue(server: subprocess.Popen[str], p: JsonObject, key: str) -> JsonObject:
         and saved["security_level"] == p["security_level"]
         and saved["project"] == p["project"]
         and saved["issue_type"] == expected["type"]
-        and (saved["parent"] or {}).get("key") == p["parent"]
+        and (saved["parent"] or dict[str, object]()).get("key") == p["parent"]
     )
     if p["operation"] == "inspect":
         require(saved["status"] not in ("Closed", "Done"))
@@ -345,7 +349,7 @@ def proxy(server: subprocess.Popen[str], scope: JsonObject) -> None:
             if method == "initialize":
                 value = dict(
                     protocolVersion=request["params"]["protocolVersion"],
-                    capabilities=dict(tools={}),
+                    capabilities={"tools": {}},
                     serverInfo=dict(name="jira", version="1"),
                 )
             elif method == "tools/list":

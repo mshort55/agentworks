@@ -51,25 +51,29 @@ class Imports(unittest.TestCase):
             # Both tools must see new files and launchers, even without a .py suffix.
             output = io.StringIO()
             with redirect_stdout(output):
-                self.assertTrue(typecheck.check(root, strict=True), output.getvalue())
+                self.assertTrue(typecheck.check(root), output.getvalue())
                 for name in owned:
                     (root / name).write_text(
                         "def value():\n    count: int = 'wrong'\n    return count\n"
                         "\ndef identity(item) -> object:\n    return item\n"
                     )
-                self.assertFalse(typecheck.check(root, strict=True))
+                self.assertFalse(typecheck.check(root))
             for name in owned:
                 self.assertIn(f"{name}:2:", output.getvalue())
-                self.assertIn(f"{name}:1: ANN201", output.getvalue())
-                self.assertIn(f"{name}:5: Type annotation is missing", output.getvalue())
+                self.assertIn(f"{name}:5:", output.getvalue())
 
-            with redirect_stdout(io.StringIO()):
-                self.assertTrue(typecheck.compare("pyright", {"old.py": ["error"]}, {"old.py": 1}))
-                self.assertFalse(
-                    typecheck.compare("pyright", {"old.py": ["error", "new"]}, {"old.py": 1})
-                )
-                self.assertFalse(typecheck.compare("pyright", {"new.py": ["error"]}, {"old.py": 1}))
-                self.assertFalse(typecheck.compare("returns", {}, {"old.py": 1}))
+            lint = subprocess.run(
+                ["ruff", "check", "--output-format", "concise", ".", *imported],
+                cwd=root,
+                text=True,
+                stdout=subprocess.PIPE,
+            )
+            self.assertEqual(lint.returncode, 1)
+            for name in owned:
+                self.assertIn(f"{name}:1:5: ANN201", lint.stdout)
+                self.assertIn(f"{name}:5:14: ANN001", lint.stdout)
+            for name in imported:
+                self.assertNotIn(name, lint.stdout)
 
     def test_distribution(self) -> None:
         from tools.staging import copy_skill, verify_imports

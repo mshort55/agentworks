@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import load_record
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from .contracts import JsonObject
-    from .gateway import Workspace
-    from .github import Store
 import json
 import re
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import TYPE_CHECKING
 
 from . import delivery, gateway, results, review
+from .contracts import load_record
 from .github import api
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
+    from .github import Store
+
 
 STATUS = """Use $org-issues and Jira MCP only for the named verified issue.
 Read status and visibility before any transition. Never close. Skip a redundant
@@ -327,7 +327,7 @@ def advance_ref(
     save()
 
 
-def combine(repo: Store, path: str, config: JsonObject, files: dict[str, str]) -> None:
+def combine(repo: Store, path: str, config: Config, files: dict[str, str]) -> None:
     raw, sha = repo.read(path)
     record = load_record(raw)
     if record["stage"] != "implement" or record["status"] not in ("queued", "running"):

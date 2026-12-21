@@ -16,7 +16,7 @@ import test_hosted
 
 class Native(test_hosted.Hosted):
     project = "LAB"
-    invoke = guided_codex.Guided.invoke
+    invoke = guided_codex.invoke
 
     def setUp(self) -> None:
         self.codex = subprocess.check_output(["codex", "--version"], text=True).strip()

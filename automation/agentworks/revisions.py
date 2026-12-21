@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
+import json
+import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import gateway, notifications, ownership, portfolio, results
 from .contracts import load_record
+from .github import api
+from .intake import identifier
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from .contracts import JsonObject
+    from .contracts import Config, JsonObject
     from .gateway import Workspace
     from .github import Repository
     from .portfolio import IssueRepository
-import json
-import uuid
-from pathlib import Path
 
-from . import gateway, notifications, ownership, portfolio, results
-from .github import api
-from .intake import identifier
 
 COMPARE = """
 Compare previous_files to the complete new approved files. Retain stable IDs
@@ -68,15 +68,13 @@ def conflict(repo: Repository, request: JsonObject, commit: str, current: JsonOb
         repo.create_once(key, json.dumps(detail).encode())
 
 
-def replace(
-    repo: Repository, config: JsonObject, request: JsonObject, commit: str, path: str
-) -> None:
+def replace(repo: Repository, config: Config, request: JsonObject, commit: str, path: str) -> None:
     while attempt_replacement(repo, config, request, commit, path) is False:
         continue
 
 
 def attempt_replacement(
-    repo: Repository, config: JsonObject, request: JsonObject, commit: str, path: str
+    repo: Repository, config: Config, request: JsonObject, commit: str, path: str
 ) -> bool | None:
     from . import actions
 
@@ -157,17 +155,17 @@ def attempt_replacement(
     return actions.validate(repo, path, config, root, selection["files"], token, replacing=True)
 
 
-def impact(previous: JsonObject, plan: list[JsonObject], evidence: JsonObject) -> list[str] | None:
+def impact(previous: JsonObject, plan: list[JsonObject], evidence: JsonObject) -> dict[str, str]:
     def indexed(items: list[JsonObject]) -> JsonObject:
         return {item.get("id", "primary"): item for item in items}
 
     before, after = indexed(previous.get("plan", [])), indexed(plan)
-    reasons = dict(evidence.get("impact", {}))
+    reasons: dict[str, str] = dict(evidence.get("impact", {}))
     reasons.update(evidence.get("questions", {}))
     for identity in before.keys() | after.keys():
         old, new = before.get(identity), after.get(identity)
         if old != new:
-            owner = (new or old).get("parent", identity)
+            owner = (after[identity] if new else before[identity]).get("parent", identity)
             reasons.setdefault(
                 owner, "Removed" if not new else "Added" if not old else "Requirements changed"
             )
@@ -188,13 +186,14 @@ def stop(workspace: Workspace, node: JsonObject) -> None:
         gateway.retire(workspace, current)
     checks = node.get("checks", {})
     sources = sorted(
-        {
+        name
+        for name in {
             node.get("sandbox"),
             node.get("review_sandbox"),
             checks.get("monitor"),
             checks.get("sandbox"),
         }
-        - {None}
+        if name is not None
     )
     if not sources:
         return
@@ -232,7 +231,7 @@ def quiesce(repo: Repository, workspace: Workspace, root: JsonObject) -> None:
 
 
 def apply(
-    repo: Repository, path: str, config: JsonObject, files: dict[str, str], revision: JsonObject
+    repo: Repository, path: str, config: Config, files: dict[str, str], revision: str
 ) -> None:
     while True:
         try:
@@ -281,8 +280,8 @@ def carry_issue(node: JsonObject, prior: JsonObject) -> None:
 
 
 def prepare(
-    repo: Repository, path: str, config: JsonObject, revision: JsonObject
-) -> tuple[Workspace, list[str], list[str], list[str]]:
+    repo: Repository, path: str, config: Config, revision: str
+) -> tuple[Workspace, dict[str, str], list[str], dict[str, JsonObject]] | None:
     raw, token = repo.read(path)
     root = load_record(raw)
     if root["revision"] != revision or root["stage"] != "validated":
@@ -294,8 +293,8 @@ def prepare(
     planned = portfolio.planned(root)
     old = root.get("issues", {})
     workspace = gateway.connect(config)
-    selected = []
-    resume = {}
+    selected: list[str] = []
+    resume: dict[str, JsonObject] = {}
     for name, node in planned.items():
         if name not in reasons and name in old:
             prior = planned[name] = old[name]
@@ -426,7 +425,7 @@ def ask(
     try:
         if node["stage"] == "removed" and "draft" in node:
             source = checks.Source(gateway.inside(workspace, sandbox), node)
-            pr = source.api(source.root + "/pulls/" + source.number)
+            pr = source.fetch(source.root + "/pulls/" + source.number)
             if pr["html_url"] != node["draft"]["pr"]:
                 raise ValueError("Unverified removed PR")
             if pr["merged"] is True:
@@ -472,7 +471,7 @@ def ask(
 def decide(
     repo: Repository,
     path: str,
-    config: JsonObject,
+    config: Config,
     view: IssueRepository,
     node: JsonObject,
     token: str | bytes | None,

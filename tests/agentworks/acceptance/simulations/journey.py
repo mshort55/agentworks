@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
-
-    from ..records import Assessment, Check, Observation, read_object
 import json
 import secrets
 import shutil
@@ -19,9 +13,16 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ..records import now, read, read_object, write
 from .fixtures import archive
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_delivery import Run
+
+    from ..records import Assessment, Check, Observation
 
 
 def run() -> JsonObject:
@@ -46,27 +47,34 @@ def run() -> JsonObject:
     f.setUp()
     home = f.home
     signals: JsonObject = {}
-    current = None
+    current: Run | None = None
 
     def required(condition: object, reason: str) -> None:
         if not condition:
             proof["reason"] = reason
             raise ValueError(reason)
 
-    def state() -> JsonObject:
+    def state() -> dict[str, Run]:
         nonlocal current
         current = json.loads(f.cli("status", identity))
+        if current is None:
+            raise ValueError("Missing run status")
         return current["issues"]
+
+    def snapshot() -> Run:
+        if current is None:
+            raise ValueError("Missing run status")
+        return current
 
     def save() -> None:
         proof["steps"].append(
             dict(
                 step=len(proof["steps"]) + 1,
                 at=now(),
-                run=current["run"],
-                revision=current["revision"],
+                run=snapshot()["run"],
+                revision=snapshot()["revision"],
                 event=len(f.log()),
-                issues=current["issues"],
+                issues=snapshot()["issues"],
             )
         )
 
@@ -76,8 +84,8 @@ def run() -> JsonObject:
         proof["signals"].append(dict(key=key, **signals[key]))
         write(home / "signals", signals)
 
-    def check(name: str, **settings: object) -> JsonObject:
-        node = current["issues"][name]
+    def check(name: str, **settings: object) -> Run:
+        node = snapshot()["issues"][name]
         signal(node["issue"]["key"], **settings)
         number = node["draft"]["pr"].split("/")[-1]
         proof["signals"][-1].update(
@@ -143,6 +151,7 @@ def run() -> JsonObject:
                     current = initial.result(timeout=5)
                     raise ValueError("API draft not reached")
                 identity = ready.read_text()
+                issues: dict[str, Run] = {}
                 for _ in range(100):
                     issues = state()
                     if (
@@ -167,9 +176,9 @@ def run() -> JsonObject:
                 write(home / "tickets.json", items)
                 f.cli(
                     "revise",
-                    current["link"],
+                    snapshot()["link"],
                     "--revision",
-                    current["revision"],
+                    snapshot()["revision"],
                     "--file",
                     "tickets.json",
                     "--plan",
@@ -186,7 +195,7 @@ def run() -> JsonObject:
         issues = state()
         required(
             len(f.events("blocked-push")) == 1
-            and current["revision"] != proof["steps"][0]["revision"],
+            and snapshot()["revision"] != proof["steps"][0]["revision"],
             "Supersession",
         )
         save()
@@ -203,14 +212,14 @@ def run() -> JsonObject:
         check("library", promoted="SUCCESS", rabbit="Review completed", findings=[7])
         api_head = handoff("library")["tested"]
         save()
-        git("fetch", str(home / "fork1"), primary["branch"])
+        git("fetch", str(home / "fork1"), str(primary["branch"]))
         git("merge", "--ff-only", "FETCH_HEAD")
         required(git("rev-parse", "HEAD") == api_head, "Merged head")
-        write(home / "draft1.json", dict(read(home / "draft1.json"), merged_head=api_head))
+        write(home / "draft1.json", dict(read_object(home / "draft1.json"), merged_head=api_head))
         (home / "merged").touch()
         proof["merge"] = dict(actor="developer", head=git("rev-parse", "HEAD"), event=len(f.log()))
         check("library", promoted="SUCCESS", rabbit="Review completed")
-        waiting = f.resume(current, "client")
+        waiting = f.resume(snapshot(), "client")
         required(waiting["status"] == "waiting", "Premature consumer")
         proof["before_release"] = waiting
         package = home / "packages" / "tool-1.4.2"
@@ -221,12 +230,11 @@ def run() -> JsonObject:
         required(state()["client"]["status"] == "waiting", "Publication triggered work")
         save()
         signal("UI-13", ci="SUCCESS", rabbit="Review skipped")
-        proof["resumes"] = []
+        resumes: list[JsonObject] = []
+        proof["resumes"] = resumes
         for _ in range(2):
-            client = f.resume(current, "client")
-            proof["resumes"].append(
-                dict(stage=client["stage"], head=client.get("draft", {}).get("head"))
-            )
+            client = f.resume(snapshot(), "client")
+            resumes.append(dict(stage=client["stage"], head=client.get("draft", {}).get("head")))
         state()
         handoff("client")
         proof["tips"] = {
@@ -234,7 +242,7 @@ def run() -> JsonObject:
                 "-C",
                 str(home / f"fork{number}"),
                 "rev-parse",
-                current["issues"][name]["item"]["branch"],
+                snapshot()["issues"][name]["item"]["branch"],
             )
             for name, number in (("pages", 5), ("library", 1), ("client", 4))
         }
@@ -294,7 +302,7 @@ def plans_match(requests: list[JsonObject], previous: JsonObject, current: JsonO
 
 def verified_pushes(data: JsonObject, pushes: list[JsonObject]) -> bool:
     # A stopped checkout may be reused for Git transfer. Each approved writer is fresh.
-    names = set()
+    names: set[str] = set()
     for push in pushes:
         name = push["sandbox"]
         (pin,) = [p for p in data["pins"] if p["worker"]["name"] == name]
@@ -324,7 +332,7 @@ def verified_pushes(data: JsonObject, pushes: list[JsonObject]) -> bool:
 
 
 def review(check: Check, data: Observation) -> Assessment:
-    data = cast(JsonObject, data)
+    data = cast("JsonObject", data)
     retry = "bin/verify-agentworks run --check journey.dependent-release"
     if "failure" in data:
         return "failed", "First failed step " + str(data["failure"]), retry

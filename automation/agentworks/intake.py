@@ -26,7 +26,7 @@ def _mapping(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
 
 
-def _strings(value: object) -> TypeGuard[list[str]]:
+def strings(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(
         isinstance(item, str) for item in cast(list[object], value)
     )
@@ -42,13 +42,13 @@ def jira_project(value: object) -> bool:
 
 def identifier(selection: Mapping[str, object]) -> str:
     files, plans, targets = selection["files"], selection["plans"], selection["targets"]
-    if not _mapping(files) or not _strings(plans) or not plans or not set(plans) <= files.keys():
+    if not _mapping(files) or not strings(plans) or not plans or not set(plans) <= files.keys():
         raise ValueError("Select at least one approved plan file")
     for path, encoded in files.items():
         if not path or not isinstance(encoded, str):
             raise ValueError("Invalid selected file")
         base64.b64decode(encoded, validate=True)
-    if not _strings(targets) or not targets:
+    if not strings(targets) or not targets:
         raise ValueError("Supply a target repository")
     for target in targets:
         if not re.fullmatch(r"[\w-]+/[\w.-]+", target, re.ASCII) or target.split("/")[1] in (

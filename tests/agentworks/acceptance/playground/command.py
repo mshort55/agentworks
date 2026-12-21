@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-
-    from agentworks.contracts import JsonObject
 import argparse
 import json
 import os
@@ -17,10 +11,16 @@ import sys
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_bytes
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from .claims import SCENARIOS, STEPS, update
 from .github import API, REPO, current_checks, gh, identity, load, provision, pulls, require, save
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+
+    from agentworks.contracts import JsonObject
 
 
 def inspection(record: JsonObject) -> dict[str, JsonObject]:

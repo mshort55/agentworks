@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import shlex
+from hashlib import sha256
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from agentworks.contracts import JsonObject
-import json
-import shlex
-from hashlib import sha256
 
 
 def faults(v: JsonObject) -> dict[str, str]:
@@ -357,8 +357,8 @@ def interactions(name: str, cases: list[JsonObject]) -> bool | None:
 def original(name: str, cases: list[JsonObject]) -> bool | None:
     if name == "commands.all-nine":
         (v,) = cases
-        native = {}
-        terminal = {}
+        native: dict[str, tuple[list[str], str]] = {}
+        terminal: dict[str, tuple[list[str], str]] = {}
         previous = None
         for command in v["calls"]:
             if command["command"].endswith(":agentworks-automated"):
@@ -419,9 +419,9 @@ def original(name: str, cases: list[JsonObject]) -> bool | None:
         history = status(v)
         first, *later = history
         dispatches = v["dispatches"]
-        native = [c for c in v["calls"] if c["command"].endswith(":agentworks-automated")]
+        invocations = [c for c in v["calls"] if c["command"].endswith(":agentworks-automated")]
         return (
-            len(native) == len(dispatches) == len(later) == 2
+            len(invocations) == len(dispatches) == len(later) == 2
             and effects(v, review=1)
             and [d["selection"] for d in dispatches] == ["installed", "repeat"]
             and all(
@@ -437,7 +437,7 @@ def original(name: str, cases: list[JsonObject]) -> bool | None:
                 and result["review"] == first["review"]
                 and command["output"][0].strip() == first["link"]
                 for d, result, command, previous in zip(
-                    dispatches, later, native, history[:-1], strict=True
+                    dispatches, later, invocations, history[:-1], strict=True
                 )
             )
         )

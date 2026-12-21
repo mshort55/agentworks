@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from acceptance.loopback import Reply, Request
-    from agentworks.contracts import JsonObject
 import json
 import os
 import re
@@ -20,14 +13,92 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pagination as bug
 from acceptance.loopback import run
 from skill_inputs import role
 from test_guided import CHECK, CREDIT, install_github
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from acceptance.loopback import Reply, Request
+    from agentworks.contracts import JsonObject
+    from test_factory import Commands
+
+
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = "agentworks"
+
+
+def invoke(
+    self: Guided | Commands,
+    skill: Path,
+    name: str,
+    request: str,
+    commands: list[str],
+    readonly: bool = False,
+    summarize: Callable[[list[str]], str] | None = None,
+) -> list[str]:
+    prompt = f"${name} {request}"
+    outputs: list[str] = []
+    chunks: list[str] = []
+
+    def respond(body: Request) -> Reply:
+        messages = [i["content"][0]["text"] for i in body["input"] if i.get("role") == "user"]
+        self.assertIn(prompt, messages)
+        injected = [m for m in messages if m.startswith("<skill>")]
+        self.assertEqual(1, len(injected))
+        self.assertTrue(any(str(path) in injected[0] for path in (skill, skill.resolve())))
+        self.assertIn(skill.read_text().strip(), injected[0])
+        # Codex may append a developer message after a long-running command yields.
+        result = next(
+            (
+                i
+                for i in reversed(body["input"])
+                if i["type"] == "function_call_output" and "output" in i
+            ),
+            None,
+        )
+        if result:
+            header, chunk = result["output"].split("Output:\n", 1)
+            chunks.append(chunk)
+            if session := re.search(r"Process running with session ID (\d+)", header):
+                return "poll", int(session[1])
+            self.assertIn("Process exited with code 0", header, result["output"])
+            outputs.append("".join(chunks))
+            chunks.clear()
+        if len(outputs) == len(commands):
+            return "message", summarize(outputs) if summarize else "done"
+        return "command", commands[len(outputs)]
+
+    old = Path.cwd()
+    os.chdir(self.root)
+    try:
+        # Keep the full setup receipt for comparison with terminal output.
+        result = run(
+            [
+                "codex",
+                "exec",
+                "-c",
+                "tool_output_token_limit=10000",
+                "--json",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only" if readonly else "workspace-write",
+                prompt,
+            ],
+            respond,
+            timeout=180,
+        )
+    finally:
+        os.chdir(old)
+    self.assertEqual(0, result.returncode, result.stderr)
+    self.assertEqual("turn.completed", json.loads(result.stdout.splitlines()[-1])["type"])
+    self.assertEqual(len(commands), len(outputs))
+    return outputs
 
 
 class Guided(unittest.TestCase):
@@ -37,73 +108,7 @@ class Guided(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.product = bug.seed(self.root)
 
-    def invoke(
-        self,
-        skill: Path,
-        name: str,
-        request: str,
-        commands: list[str],
-        readonly: bool = False,
-        summarize: Callable[[list[str]], str] | None = None,
-    ) -> list[str]:
-        prompt = f"${name} {request}"
-        outputs: list[str] = []
-        chunks: list[str] = []
-
-        def respond(body: Request) -> Reply:
-            messages = [i["content"][0]["text"] for i in body["input"] if i.get("role") == "user"]
-            self.assertIn(prompt, messages)
-            injected = [m for m in messages if m.startswith("<skill>")]
-            self.assertEqual(1, len(injected))
-            self.assertTrue(any(str(path) in injected[0] for path in (skill, skill.resolve())))
-            self.assertIn(skill.read_text().strip(), injected[0])
-            # Codex may append a developer message after a long-running command yields.
-            result = next(
-                (
-                    i
-                    for i in reversed(body["input"])
-                    if i["type"] == "function_call_output" and "output" in i
-                ),
-                None,
-            )
-            if result:
-                header, chunk = result["output"].split("Output:\n", 1)
-                chunks.append(chunk)
-                if session := re.search(r"Process running with session ID (\d+)", header):
-                    return "poll", int(session[1])
-                self.assertIn("Process exited with code 0", header, result["output"])
-                outputs.append("".join(chunks))
-                chunks.clear()
-            if len(outputs) == len(commands):
-                return "message", summarize(outputs) if summarize else "done"
-            return "command", commands[len(outputs)]
-
-        old = Path.cwd()
-        os.chdir(self.root)
-        try:
-            # Keep the full setup receipt for comparison with terminal output.
-            result = run(
-                [
-                    "codex",
-                    "exec",
-                    "-c",
-                    "tool_output_token_limit=10000",
-                    "--json",
-                    "--ephemeral",
-                    "--skip-git-repo-check",
-                    "--sandbox",
-                    "read-only" if readonly else "workspace-write",
-                    prompt,
-                ],
-                respond,
-                timeout=180,
-            )
-        finally:
-            os.chdir(old)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual("turn.completed", json.loads(result.stdout.splitlines()[-1])["type"])
-        self.assertEqual(len(commands), len(outputs))
-        return outputs
+    invoke = invoke
 
     def test_invocation_before_work_approval(self) -> None:
         for name in ("agentworks-automated", "agentworks-guided"):

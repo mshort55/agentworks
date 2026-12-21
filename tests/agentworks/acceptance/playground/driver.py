@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
+
+from . import repeat
+from .claims import SCENARIOS
 
 if TYPE_CHECKING:
     from agentworks.contracts import JsonObject
 
     from ..records import Assessment, Check, Observation, Shared
-import tempfile
-from pathlib import Path
-
-from . import repeat
-from .claims import SCENARIOS
 
 
 def run(check: Check, shared: Shared) -> JsonObject:
@@ -35,7 +35,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
 
 
 def review(check: Check, observation: Observation) -> Assessment:
-    observation = cast(JsonObject, observation)
+    observation = cast("JsonObject", observation)
     if check["mode"] == "simulation":
         return repeat.review(observation)
     d = observation

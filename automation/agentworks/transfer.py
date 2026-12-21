@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from .contracts import JsonObject
-    from .gateway import Workspace
 import json
 import re
 import secrets
 import select
 import subprocess
-from collections.abc import Mapping
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import gateway, git_transfer, hosted, openshell, ownership, sandbox, targets
 from .github import Repository
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Mapping
+
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
 
 
 def require(condition: object) -> None:
@@ -37,7 +36,7 @@ def host(config: Mapping[str, object], source: str) -> str:
     return f"{config['workspace']}--{source}--git.{proof['domain']}"
 
 
-def route(config: JsonObject, permission: JsonObject) -> JsonObject:
+def route(config: Config, permission: JsonObject) -> JsonObject:
     endpoint = dict(
         host=host(config, permission["source"]),
         port=443,
@@ -73,6 +72,8 @@ def route(config: JsonObject, permission: JsonObject) -> JsonObject:
 
 def phase(workspace: Workspace, name: str) -> str:
     actual = sandbox.get(workspace, name)
+    if actual is None:
+        raise ValueError("Missing transfer sandbox")
     claim = ownership.verify(workspace, name, actual)
     require(
         claim["role"] == actual["labels"]["role"] == "coding"
@@ -103,7 +104,7 @@ def services(workspace: Workspace, name: str) -> list[JsonObject]:
     return value["services"]
 
 
-def record(workspace: Workspace, name: str, old: JsonObject, new: JsonObject) -> None:
+def record(workspace: Workspace, name: str, old: JsonObject | None, new: JsonObject | None) -> None:
     repo = Repository(workspace.config["owner"])
     saved, sha = ownership.read(repo, workspace.config, name)
     require(saved.get("transfer") == old)
@@ -156,13 +157,15 @@ def request(permission: JsonObject) -> JsonObject:
 @contextmanager
 def exporter(
     workspace: Workspace, name: str, permission: JsonObject, token: str
-) -> Iterator[JsonObject]:
+) -> Generator[JsonObject]:
     command = worker(workspace, name, "export")
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as proc:
         try:
             req = dict(request(permission), verifier=sha256(token.encode()).hexdigest())
+            if proc.stdin is None or proc.stdout is None:
+                raise ValueError("Missing transfer pipes")
             proc.stdin.write(json.dumps(req).encode())
             proc.stdin.close()
             require(select.select([proc.stdout], [], [], 120)[0])

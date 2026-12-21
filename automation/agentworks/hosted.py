@@ -2,16 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from collections.abc import Callable, Iterator
-
-    from .contracts import JsonObject
-    from .github import Repository
 import json
 import os
 import re
@@ -20,8 +10,18 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import release
+from .contracts import is_object, is_rows
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable, Generator
+
+    from .contracts import Config, JsonObject
+    from .github import Repository
+
 
 WORKER_SECRET = (
     os.environ.pop("AGENTWORKS_WORKER_CLIENT_SECRET", None)
@@ -122,7 +122,7 @@ def block(result: JsonObject, reason: str) -> None:
 
 
 def installation(
-    repo: Repository, info: JsonObject, config: JsonObject, pin: str, result: JsonObject
+    repo: Repository, info: JsonObject, config: Config, pin: str, result: JsonObject
 ) -> None:
     require(
         config["owner"] == repo.owner
@@ -165,11 +165,11 @@ def installation(
     )
 
 
-def commands(config: JsonObject) -> list[str]:
+def commands(config: Config) -> list[str]:
     return ["gh api user --jq .login", f"gh api repos/{config['target']} --jq .full_name"]
 
 
-def worker_identity(config: JsonObject, name: str) -> JsonObject:
+def worker_identity(config: Config, name: str) -> JsonObject:
     from . import worker
 
     root = Path(__file__).parents[1]
@@ -181,7 +181,7 @@ def worker_identity(config: JsonObject, name: str) -> JsonObject:
     return dict(worker.identity(config, name), **worker.inventory(data))
 
 
-def receipt(repo: Repository, config: JsonObject, result: JsonObject, execution: str) -> JsonObject:
+def receipt(repo: Repository, config: Config, result: JsonObject, execution: str) -> JsonObject:
     """Reconstruct the bounded public response. Never echo arbitrary saved data."""
     require(re.fullmatch("[a-f0-9]{32}", execution), "evidence")
     path = f"setup/{execution}.json"
@@ -343,7 +343,7 @@ def setup(args: Namespace, authorize: Callable[[], tuple[Repository, JsonObject]
     result = report()
     from . import openshell
 
-    local = dict(steps={})
+    local: JsonObject = {"steps": {}}
     try:
         if not args.plan:
             from . import image
@@ -421,9 +421,9 @@ def services(result: JsonObject) -> None:
 
 def observe(
     command: list[str],
-    config: JsonObject,
+    config: Config,
     proof: JsonObject,
-    env: dict[str, str],
+    env: dict[str, str] | None,
     **context: object,
 ) -> None:
     expected = commands(config)
@@ -463,8 +463,8 @@ def observe(
         if "network" in p.stderr.lower():
             raise Blocked("network")
         raise Blocked("startup")
-    outputs = []
-    projects = None
+    outputs: list[str] = []
+    projects: list[JsonObject] | None = None
     for line in p.stdout.splitlines():
         event = json.loads(line)
         item = event.get("item", {})
@@ -489,7 +489,12 @@ def observe(
             projects = []
             for part in item["result"]["content"]:
                 value = json.loads(part["text"])
-                projects.extend(value if isinstance(value, list) else [value])
+                if is_object(value):
+                    projects.append(value)
+                elif is_rows(value):
+                    projects.extend(value)
+                else:
+                    raise Blocked("registration")
             continue
         if item.get("type") != "command_execution":
             continue
@@ -516,9 +521,10 @@ def observe(
     require(destination == config["target"], "destination")
     proof.update(login=login, repository=destination, commands=expected)
     require("shell" in proof, "authentication")
+    if projects is None:
+        raise Blocked("registration")
     require(
-        projects is not None
-        and all(is_object(p) and isinstance(p.get("key"), str) for p in projects),
+        all(is_object(p) and isinstance(p.get("key"), str) for p in projects),
         "registration",
     )
     proof["mcp"] = "jira.get_projects"
@@ -529,11 +535,13 @@ def observe(
 
 @contextmanager
 def registration(
-    config: JsonObject, cleanup: JsonObject
-) -> Iterator[tuple[list[str], dict[str, str], float]]:
+    config: Config, cleanup: JsonObject
+) -> Generator[tuple[list[str], dict[str, str], float]]:
     from . import openshell, provision
 
     binary = openshell.bootstrap({}, plan=False)
+    if binary is None or WORKER_SECRET is None:
+        raise Blocked("worker-account")
     command = [binary, "--gateway", config["gateway"], "--workspace", config["workspace"]]
     cleanup.update(registration="uncertain")
     env = None
@@ -551,7 +559,7 @@ def registration(
             cleanup.update(registration="removed")
 
 
-def probe(config: JsonObject, binding: JsonObject, result: JsonObject) -> None:
+def probe(config: Config, binding: JsonObject, result: JsonObject) -> None:
     from . import gateway, ownership, readiness, sandbox, worker
 
     proof, cleanup = result["proof"], result["cleanup"]
@@ -589,10 +597,10 @@ def probe(config: JsonObject, binding: JsonObject, result: JsonObject) -> None:
 def coordinate(
     repo: Repository,
     info: JsonObject,
-    config: JsonObject,
+    config: Config,
     execution: str,
     job: JsonObject,
-    controls: JsonObject,
+    controls: str,
 ) -> None:
     result = report()
     pin = job["release"]
@@ -611,8 +619,8 @@ def coordinate(
         proof=binding.copy(),
         link=f"https://github.com/{repo.name}/blob/{repo.branch}/{path}",
     )
+    started = time.monotonic()
     try:
-        started = time.monotonic()
         from . import permissions, sandbox
 
         evidence = permissions.require(repo, config, pin, permissions.PROBE)

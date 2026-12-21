@@ -2,14 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from .checks import Source
-    from .contracts import JsonObject
-    from .gateway import Workspace
 import json
 import re
 import uuid
@@ -17,6 +9,14 @@ from typing import TYPE_CHECKING
 
 from . import delivery, gateway, results, review
 from .notifications import DISCLOSURE
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .checks import Source
+    from .contracts import JsonObject
+    from .gateway import Workspace
+
 
 HANDOFF = """Use $org-issues. Verify the primary key, identity, the approved private visibility
 and Jira link to github_evidence.pr at github_evidence.head. The read-only monitor
@@ -46,7 +46,7 @@ def github_evidence(workspace: Workspace, record: JsonObject) -> JsonObject:
         draft, operation="handoff", target=draft["destination"], expected=head, tested=head
     )
     roles.reconcile(command, scope, saved=draft["pr"])
-    source = Source(command, record)
+    source = Source(command, {"draft": record["draft"], "github": record["github"]})
     current, manual, checks, signal = source.inspect(head)
     feedback = source.feedback(current, state.get("requested", state["since"]))
     if (
@@ -73,7 +73,7 @@ def invoke(
     save: Callable[[], None],
     stage: str,
     goal: str,
-) -> JsonObject:
+) -> JsonObject | None:
     state = record["checks"]
     sandbox = state["sandbox"]
     if record["status"] == "running":

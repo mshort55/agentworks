@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .gateway import Workspace
 import json
 import secrets
 import subprocess
@@ -16,9 +9,16 @@ import tempfile
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import openshell, providers, provision
-from .hosted import require
+from .contracts import is_object
+from .hosted import Blocked, require
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
+    from .gateway import Workspace
+
 
 # Deny network access except the rules composed by the pinned profiles.
 BASE = dict(
@@ -52,7 +52,7 @@ def policy(workspace: Workspace, names: list[str], base: JsonObject) -> JsonObje
     pinned = config["providers"]
     providers.validate(pinned)
     cmd = workspace.command[:-1]
-    versions = {}
+    versions: dict[str, int] = {}
     rules = dict(base.get("network_policies", {}))
     profiles = json.loads(
         openshell.run(*cmd, "profile", "list", "--type", "provider", "-o", "json"),
@@ -84,7 +84,7 @@ def policy(workspace: Workspace, names: list[str], base: JsonObject) -> JsonObje
                 binaries=[dict(path=path) for path in profile["binaries"]],
             )
     require(versions.keys() == set(names), "providers")
-    seen = set()
+    seen: set[str] = set()
     for item in provision.pages(cmd + ["provider", "list"], None, "providers", "providers"):
         name = item["name"]
         if name in names:
@@ -134,7 +134,9 @@ def creation_policy(workspace: Workspace, role: str, permission: JsonObject | No
         return BASE
     from .transfer import route
 
-    require(permission and permission["kind"] == role, "worker")
+    if not permission:
+        raise Blocked("worker")
+    require(permission["kind"] == role, "worker")
     return dict(BASE, network_policies=route(workspace.config, permission))
 
 
@@ -251,12 +253,15 @@ def inspect(
     base = creation_policy(workspace, role, permission)
     expected = expected or policy(workspace, names, base)
     actual = get(workspace, name)
-    require(actual is not None, "worker")
+    if actual is None:
+        raise Blocked("worker")
     if role == "coding" and actual["phase"] == "Stopped":
         from .transfer import resume
 
         resume(workspace, name)
         actual = get(workspace, name)
+        if actual is None:
+            raise Blocked("worker")
     claim = ownership.verify(workspace, name, actual)
     admission = actual["configuration_admission"]
     require(

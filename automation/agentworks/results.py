@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
-from .contracts import is_object, is_rows
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
 import json
 import math
 import re
 import subprocess
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, TypeGuard, cast
+
+from .contracts import is_object, is_rows
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 
 
 def timestamp() -> str:
@@ -32,7 +32,7 @@ def only(obj: object, *fields: str) -> None:
         raise ValueError("Unexpected worker result fields")
 
 
-def strings(values: object) -> bool:
+def strings(values: object) -> TypeGuard[list[str]]:
     return isinstance(values, list) and all(
         isinstance(v, str) and v.strip() for v in cast(list[object], values)
     )
@@ -196,7 +196,7 @@ def validate_graph(items: list[JsonObject]) -> None:
         groups.add(group)
     graph: TopologicalSorter[str] = TopologicalSorter()
     for item in items:
-        parent = by_id.get(item.get("parent"))
+        parent = by_id.get(item.get("parent", ""))
         if "parent" in item and (
             not parent
             or "parent" in parent
@@ -214,7 +214,7 @@ def validate_graph(items: list[JsonObject]) -> None:
             )
         ):
             raise ValueError("Sub-task must share the primary PR and checkout")
-        seen = set()
+        seen: set[str] = set()
         for edge in item["depends_on"]:
             condition, _, source = edge.partition(":")
             upstream = by_id.get(source)
@@ -423,7 +423,7 @@ def verified(record: JsonObject, evidence: JsonObject) -> JsonObject:
             rewrite.get("pairs"), list
         ):
             raise ValueError("Missing metadata correction evidence")
-        replacements = {}
+        replacements: dict[str, str] = {}
         for pair in rewrite["pairs"]:
             only(pair, "old", "new")
             required(pair, "old", "new")
@@ -534,7 +534,9 @@ def accept(record: JsonObject, raw: str | bytes) -> None:
         required(evidence, *(evidence.keys() & optional))
         if not strings(evidence.get("affected")) or not evidence["affected"]:
             raise ValueError("Missing affected work")
-        change = dict(status="waiting", blocker=dict(evidence, discussion=record["url"]))
+        change: JsonObject = dict(
+            status="waiting", blocker=dict(evidence, discussion=record["url"])
+        )
         if "candidate" in evidence:
             candidate = evidence["candidate"]
             if not re.fullmatch(r"[A-Z][A-Z0-9_]*-[1-9]\d*", candidate):

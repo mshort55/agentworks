@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
-    from test_parallel import Parallel
 import hashlib
 import json
 import os
@@ -14,6 +9,7 @@ import shlex
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import guided_codex
 import pagination
@@ -24,6 +20,10 @@ from test_parallel import Parallel, ticket
 from test_upgrade import Upgrade
 
 from ..records import ROOT, read, write
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_parallel import Parallel
 
 
 class Concurrent(Parallel):
@@ -160,7 +160,7 @@ class CheckNow(Parallel):
             self.assertEqual(1, len(self.events("review")))
             self.assertEqual(run["review"], json.loads(self.cli("status", run["link"]))["review"])
 
-    invoke = guided_codex.Guided.invoke
+    invoke = guided_codex.invoke
 
 
 class ReviewHead(Checks):
@@ -262,7 +262,7 @@ class Retested(Publication):
 
 
 class InstalledRecovery(Upgrade):
-    invoke = guided_codex.Guided.invoke
+    invoke = guided_codex.invoke
 
     def invoke_skill(self, *arguments: str, success: bool = True) -> str:
         assert success

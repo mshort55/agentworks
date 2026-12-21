@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
 
 HOME = Path.home()
 
@@ -39,7 +40,7 @@ def respond(path: str, body: JsonObject | None) -> JsonObject | list[list[JsonOb
     if (HOME / "tickets.json").exists() and number == "8":
         draft["pr"] = draft["pr"][:-1] + "8"
     signals = HOME / "signals"
-    settings = json.loads(signals.read_bytes()) if signals.exists() else {}
+    settings: JsonObject = json.loads(signals.read_bytes()) if signals.exists() else {}
     if (HOME / "journey").exists():
         settings = settings.get(draft["key"], {})
     if path.endswith("/rerun"):

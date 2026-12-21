@@ -3,18 +3,19 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from typing import Never
-
-    from agentworks.contracts import JsonObject
 import fcntl
 import hashlib
 import json
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Never
+
+    from agentworks.contracts import JsonObject
+
 
 path = Path(os.environ["PLAYGROUND_DOUBLE"])
 args = sys.argv[1:]

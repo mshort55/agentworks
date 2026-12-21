@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from agentworks.contracts import JsonObject
 
     from ..records import Assessment, Check, Observation, Shared
-from collections import Counter
 
 
 def run(check: Check, shared: Shared) -> JsonObject:
@@ -22,7 +22,7 @@ def run(check: Check, shared: Shared) -> JsonObject:
 
 
 def review(check: Check, data: Observation) -> Assessment:
-    data = cast(JsonObject, data)
+    data = cast("JsonObject", data)
     if check["scope"] == "journey":
         from . import journey
 

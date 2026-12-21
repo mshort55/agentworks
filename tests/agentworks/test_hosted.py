@@ -17,6 +17,7 @@ from test_factory import ROOT
 
 sys.path.insert(0, str(ROOT / "automation"))
 from agentworks import image, release, sandbox
+from agentworks.contracts import Config
 
 
 class WorkerProof(TypedDict):
@@ -76,37 +77,6 @@ class SetupResult(TypedDict):
     warnings: list[str]
     laptop_offline: str
     offline_observation: dict[str, object]
-
-
-class Config(image.ImageConfig):
-    jira_site: str
-    jira_email: str
-    owner: str
-    owner_id: int
-    repository_id: int
-    branch: str
-    gateway: str
-    gateway_id: str
-    endpoint: str
-    issuer: str
-    audience: str
-    client_id: str
-    workspace: str
-    workspace_id: str
-    denied_workspace_id: str
-    workspace_mode: str
-    workspace_version: int
-    sandbox: str
-    project: str | None
-    tools: dict[str, str]
-    denied_workspace: str
-    principal: str
-    policy: str
-    cli_version: str
-    codex: str
-    target: str
-    installation: str
-    providers: dict[str, dict[str, str | int]]
 
 
 class HostedFixture(test_factory.Commands):

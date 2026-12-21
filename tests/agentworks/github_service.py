@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 
 
 def program(source: str) -> str:
@@ -33,7 +33,7 @@ def gh() -> JsonObject | list[list[JsonObject]] | None:
 
             return history(home, path)
         return [[dict(ref="refs/heads/" + branch, object=dict(sha="a" * 40))]]
-    matches: list[JsonObject] = []
+    matches: list[tuple[Path, JsonObject]] = []
     for file in home.glob("draft*.json"):
         row = json.loads(file.read_bytes())
         if row["branch"] == p["branch"] and row["destination"] == p["target"]:

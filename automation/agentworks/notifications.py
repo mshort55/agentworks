@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from .contracts import load_record
+from .github import api
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from .contracts import JsonObject
     from .github import Repository
-import json
 
-from .github import api
 
 DISCLOSURE = "Co-authored with agentworks AI agents."
 
@@ -101,8 +101,10 @@ def test_mention(repo: Repository, request: JsonObject, *, reconcile: bool = Fal
     if not data and not reconcile:
         repo.put(path, b'{"post":"uncertain","closure":"pending"}')
         _, sha = repo.read(path)
-    record = dict(run="mention test", url="Optional notification test. This issue is reused.")
-    status = dict(post="uncertain", closure="pending")
+    record: JsonObject = dict(
+        run="mention test", url="Optional notification test. This issue is reused."
+    )
+    status: JsonObject = dict(post="uncertain", closure="pending")
     open_run(repo, record, first=not (data or reconcile))
     issue = record["notification"]
     if "number" in issue:

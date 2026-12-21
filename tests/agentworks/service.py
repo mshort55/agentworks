@@ -3,12 +3,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from typing import Never
-
-    from agentworks.contracts import JsonObject
 import base64
 import hashlib
 import json
@@ -16,6 +10,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Never
+
+    from agentworks.contracts import JsonObject
+
 
 HOME = Path(sys.argv[0]).absolute().parent
 if Path(sys.argv[0]).name == "git":
@@ -85,7 +86,7 @@ def github() -> None:
     assert args[0] == "api"
     path = args[1]
     method = args[args.index("-X") + 1] if "-X" in args else "GET"
-    body = json.load(sys.stdin) if "--input" in args else None
+    body: JsonObject | None = json.load(sys.stdin) if "--input" in args else None
     repo = HOME / "repo.json"
     if not repo.exists():
         error(404)
@@ -124,7 +125,7 @@ def github() -> None:
         reply(dict(state=schedule.read_text() if schedule.exists() else "active"))
     assert path.startswith(root)
     if body is None:
-        body = {}
+        body = dict[str, object]()
     if path.startswith(root + "/issues"):
         if (HOME / "issue-outage").exists():
             error(503)
@@ -177,7 +178,8 @@ def github() -> None:
         rows = [{"login": "dev", "permissions": {"push": True}}]
         reply([rows])
     if path in (root + "/keys", root + "/invitations"):
-        reply([[]])
+        empty: list[JsonObject] = []
+        reply([empty])
     if path.startswith(root + "/git/trees/"):
         checkout = HOME / "checkout"
         tree: list[JsonObject] = []
@@ -278,7 +280,9 @@ def github() -> None:
                 )
             )
         saved = HOME / "origin"
-        origin = json.loads(saved.read_bytes())["workflow_run"] if saved.exists() else {}
+        origin: JsonObject = (
+            json.loads(saved.read_bytes())["workflow_run"] if saved.exists() else {}
+        )
         reply(dict(origin, status=(HOME / "previous").read_text()))
     if path.startswith(root + "/commits/"):
         key = (HOME / path.split("/")[-1]).read_text()

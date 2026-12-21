@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .github import Repository
 import base64
 import json
 import re
 from collections.abc import Mapping
 from hashlib import sha1, sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+    from .github import Repository
+
 
 WORKFLOW = ".github/workflows/agentworks.yml"
 MODULES = (
@@ -137,12 +138,12 @@ def pin(files: Mapping[str, bytes]) -> str:
     return sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
 
 
-def verify_installation(repo: Repository, *, delivery: bool) -> tuple[JsonObject, str]:
-    config, _ = repo.read("factory.json")
-    if config:
+def verify_installation(repo: Repository, *, delivery: bool) -> tuple[Config, str]:
+    raw, _ = repo.read("factory.json")
+    if raw:
         from . import hosted, installation, jobs, readiness
 
-        config = json.loads(config)
+        config: Config = json.loads(raw)
         files = bundle(config)
         try:
             installation.validate_config(config)
@@ -171,21 +172,23 @@ def verify_installation(repo: Repository, *, delivery: bool) -> tuple[JsonObject
 def restore(repo: Repository, record: JsonObject, directory: Path) -> JsonObject:
     """Materialize only the verified runtime from the original private commit."""
     from . import jobs
+    from .intake import strings
 
     binding = jobs.restoration(repo, record)
     origin = record.get("origin", record["revision"])
-    if not re.fullmatch(r"[a-f0-9]{40}", origin) or not isinstance(record["runtime"], list):
+    if not re.fullmatch(r"[a-f0-9]{40}", origin) or not strings(record["runtime"]):
         raise ValueError("Unrecognized pinned runtime")
-    files = {}
+    files: dict[str, bytes] = {}
     for name in record["runtime"]:
         if not re.fullmatch(
             r"agentworks/[a-z_]+\.py|\.github/workflows/[a-z-]+\.yml|(?:factory|worker)\.json|bootstrap\.py",
             name,
         ):
             raise ValueError("Unexpected runtime path")
-        files[name] = repo.read(f"{name}?ref={origin}")[0]
-        if files[name] is None:
+        content = repo.read(f"{name}?ref={origin}")[0]
+        if content is None:
             raise ValueError("Missing pinned runtime. Restore the original release before Retry.")
+        files[name] = content
     if pin(files) != record["release"]:
         raise ValueError("Cannot restore pinned runtime")
     from .installation import validate_config

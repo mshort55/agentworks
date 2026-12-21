@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pagination as bug
 from bug_worker import HOME, JIRA, MODE, PRODUCT, check, commit, git, log
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 
 
 def review(task: JsonObject) -> JsonObject:
@@ -45,7 +45,7 @@ def review(task: JsonObject) -> JsonObject:
         if MODE == "extra-issue":
             evidence["issues"].append("ENG-123")
         if MODE == "no-rules":
-            evidence["standards"] = []
+            evidence["standards"] = list[str]()
         if MODE == "invented-rules":
             evidence["standards"].append("docs/missing.md")
         return dict(result, outcome="launch", evidence=evidence)

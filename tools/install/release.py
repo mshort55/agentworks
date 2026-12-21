@@ -75,7 +75,7 @@ expected = json.load(sys.stdin)
 if sorted(release.WORKER) != sorted(expected['skills']):
     raise ValueError()
 bundle = release.bundle({})
-if len(bundle) != 45 or sorted(json.loads(bundle['worker.json'])) != sorted(expected['files']):
+if len(bundle) != 46 or sorted(json.loads(bundle['worker.json'])) != sorted(expected['files']):
     raise ValueError()
 print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA256}))
 """

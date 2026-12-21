@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, overload
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, cast, overload
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from .contracts import JsonObject
 
 
 def require(condition: object) -> None:
@@ -47,11 +47,18 @@ def api(
         input=json.dumps(fields).encode() if fields else b"",
     )
     if pages:
-        result: list[list[JsonObject]] = json.loads(raw)
-        require(
-            isinstance(result, list) and result and all(isinstance(page, list) for page in result)
-        )
-        return [row for page in result for row in page]
+        result: object = json.loads(raw)
+        if not isinstance(result, list) or not result:
+            raise ValueError("Incomplete GitHub result")
+        rows: list[JsonObject] = []
+        for page in cast(list[object], result):
+            if not isinstance(page, list):
+                raise ValueError("Incomplete GitHub page")
+            for row in cast(list[object], page):
+                if not isinstance(row, dict):
+                    raise ValueError("Invalid GitHub item")
+                rows.append(cast("JsonObject", row))
+        return rows
     return json.loads(raw)
 
 
@@ -284,7 +291,7 @@ def serve(permission: JsonObject) -> None:
             if method == "initialize":
                 result = dict(
                     protocolVersion=message["params"]["protocolVersion"],
-                    capabilities=dict(tools={}),
+                    capabilities={"tools": {}},
                     serverInfo=dict(name="github", version="1"),
                 )
             elif method == "tools/list":

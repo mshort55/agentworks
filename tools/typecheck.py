@@ -1,4 +1,4 @@
-"""Run the full import graph. Only existing migration debt has an allowance."""
+"""Check every first-party Python source discovered by Ruff."""
 
 import json
 import subprocess
@@ -8,8 +8,6 @@ from typing import TypedDict
 
 from tools import ROOT
 from tools.imports import IMPORTED_PATHS
-
-BASELINE = ROOT / "tools/typing-baseline.toml"
 
 
 def check_scope() -> None:
@@ -36,80 +34,36 @@ class Report(TypedDict):
     summary: dict[str, int]
 
 
-type Findings = dict[str, list[str]]
-
-
-def diagnostics(root: Path, command: list[str]) -> tuple[str, int]:
-    process = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE)
-    # Both tools use 1 for findings and higher codes for invocation failures.
-    if process.returncode not in (0, 1):
-        process.check_returncode()
-    return process.stdout, process.returncode
-
-
-def pyright(root: Path) -> tuple[int, Findings]:
+def check(root: Path, *, warnings: bool = False) -> bool:
     # Explicit paths include .pyw files and launchers. Use the same discovery and
-    # force-exclude rules as the lint and format steps. Pyright cannot read notebooks.
+    # force-exclude rules as lint and format. Pyright cannot read notebooks.
     files = subprocess.check_output(
         ["ruff", "check", "--show-files", "."], cwd=root, text=True
     ).splitlines()
     sources = [path for path in files if not path.endswith(".ipynb")]
-    output, status = diagnostics(root, ["pyright", "--outputjson", *sources])
-    report: Report = json.loads(output)
-    errors: Findings = {}
-    for error in report["generalDiagnostics"]:
-        if error["severity"] != "error":
-            continue
-        path = str(Path(error["file"]).relative_to(root))
-        line = error["range"]["start"]["line"] + 1
-        errors.setdefault(path, []).append(f"{path}:{line}: {error['message']}")
+    if not sources:
+        raise ValueError("No first-party Python sources found.")
+    command = ["pyright", "--outputjson"]
+    if warnings:
+        command.append("--warnings")
+    process = subprocess.run([*command, *sources], cwd=root, text=True, stdout=subprocess.PIPE)
+    if process.returncode not in (0, 1):
+        process.check_returncode()
+    report: Report = json.loads(process.stdout)
+    for finding in report["generalDiagnostics"]:
+        path = Path(finding["file"]).relative_to(root)
+        start = finding["range"]["start"]
+        print(
+            f"{path}:{start['line'] + 1}:{start['character'] + 1}: {finding['severity']}: {finding['message']}"
+        )
     summary = report["summary"]
-    if status != bool(errors) or summary["errorCount"] != sum(map(len, errors.values())):
-        raise ValueError("Unexpected Pyright result. Check the raw Pyright output.")
-    if not sources or summary["filesAnalyzed"] != len(sources):
+    if summary["filesAnalyzed"] != len(sources):
         raise ValueError("Pyright did not analyze every first-party Python source.")
-    return len(sources), errors
-
-
-def annotations(root: Path) -> Findings:
-    missing: Findings = {}
-    command = ["ruff", "check", "--select", "ANN2", "--output-format", "json", "."]
-    output, status = diagnostics(root, command)
-    for item in json.loads(output):
-        path = str(Path(item["filename"]).relative_to(root))
-        line = item["location"]["row"]
-        missing.setdefault(path, []).append(f"{path}:{line}: {item['code']} {item['message']}")
-    if status != bool(missing):
-        raise ValueError("Unexpected Ruff result. Check the raw Ruff output.")
-    return missing
-
-
-def compare(tool: str, findings: Findings, allowed: dict[str, int]) -> bool:
-    ok = True
-    for path in sorted(findings.keys() | allowed.keys()):
-        messages = findings.get(path, [])
-        count = len(messages)
-        previous = allowed.get(path, 0)
-        if count > previous:
-            print(*messages, sep="\n")
-            print(f"{path} exceeds the {tool} limit of {previous} with {count} findings.")
-            ok = False
-        elif count < previous:
-            print(f"Lower {tool} for {path} to {count} in {BASELINE.name}. Remove zero entries.")
-            ok = False
-    return ok
-
-
-def check(root: Path, *, strict: bool) -> bool:
-    limits: dict[str, dict[str, int]] = {} if strict else tomllib.loads(BASELINE.read_text())
-    files, errors = pyright(root)
-    missing = annotations(root)
-    typed = compare("pyright", errors, limits.get("pyright", {}))
-    annotated = compare("returns", missing, limits.get("returns", {}))
     print(
-        f"Strict Pyright checked {files} files. "
-        f"{sum(map(len, errors.values()))} type errors and "
-        f"{sum(map(len, missing.values()))} missing return annotations "
-        f"across {len(errors.keys() | missing.keys())} files."
+        f"Strict Pyright checked {len(sources)} files. {summary['errorCount']} errors, {summary['warningCount']} warnings."
     )
-    return typed and annotated
+    return (
+        process.returncode == 0
+        and summary["errorCount"] == 0
+        and (not warnings or summary["warningCount"] == 0)
+    )

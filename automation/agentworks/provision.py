@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from collections.abc import Callable, Iterator
-
-    from .contracts import JsonObject
 import json
 import re
 import subprocess
 from contextlib import suppress
 from copy import copy
+from typing import TYPE_CHECKING
 
 from . import openshell, release
+from .contracts import is_object
 from .hosted import Blocked, require
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable, Iterator
+
+    from .contracts import Config, JsonObject
+
 
 WORKFLOWS = {
     "push": release.WORKFLOW,
@@ -28,8 +28,10 @@ WORKFLOWS = {
 }
 
 
-def pages(command: list[str], env: dict[str, str], field: str, reason: str) -> Iterator[JsonObject]:
-    seen = set()
+def pages(
+    command: list[str], env: dict[str, str] | None, field: str, reason: str
+) -> Iterator[JsonObject]:
+    seen: set[str] = set()
     page: list[str] = []
     while True:
         try:
@@ -51,9 +53,10 @@ def pages(command: list[str], env: dict[str, str], field: str, reason: str) -> I
         token = value.get("next_page_token")
         if token == "":
             return
+        if not isinstance(token, str):
+            raise Blocked(reason)
         require(
-            isinstance(token, str)
-            and token not in seen
+            token not in seen
             and len(seen) < 1000
             and re.fullmatch("[A-Za-z0-9_+/=.:-]{1,4096}", token),
             reason,
@@ -62,7 +65,9 @@ def pages(command: list[str], env: dict[str, str], field: str, reason: str) -> I
         page = ["--page-token", token]
 
 
-def access(binary: str, config: JsonObject, env: dict[str, str], *, target: bool = True) -> None:
+def access(
+    binary: str, config: Config | JsonObject, env: dict[str, str], *, target: bool = True
+) -> None:
     prefix = [binary, "--gateway", config["gateway"], "--workspace"]
     visible = list(
         pages(
@@ -135,9 +140,10 @@ def workspaces(
         )
         rows[data["name"]] = data
     control = rows.get(config["denied_workspace"])
+    if not control:
+        raise Blocked("workspace")
     require(
-        control
-        and control.get("status") == "Active"
+        control.get("status") == "Active"
         and control["id"] == config.get("denied_workspace_id", control["id"]),
         "workspace",
     )

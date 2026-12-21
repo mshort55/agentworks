@@ -2,16 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import load_record
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from .contracts import JsonObject
-    from .gateway import Workspace
-    from .github import Store
 import base64
 import json
 import os
@@ -21,11 +11,21 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from . import delivery, gateway, ownership, release, results
+from .contracts import is_rows, load_record
 from .github import api
 from .notifications import DISCLOSURE
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
+    from .github import Store
+
 
 AXES = ("Spec", "Standards")
 PREPARE = """You are the review parent. Use $code-review once, on product/ at
@@ -222,7 +222,7 @@ def assess(record: JsonObject, evidence: JsonObject) -> None:
     if (
         evidence["reviewed"] != review["reviewed"]
         or evidence["start"] != review.get("remote", review["reviewed"])
-        or not isinstance(decisions, list)
+        or not is_rows(decisions)
         or not set(record["item"]["required_checks"]) <= evidence["checks"].keys()
     ):
         raise ValueError("Unverified findings, checks or commit")
@@ -247,7 +247,7 @@ def assess(record: JsonObject, evidence: JsonObject) -> None:
             raise ValueError("Unexpected disposition")
         missing.remove((axis, index))
         if decision["action"] in ("fixed", "unresolved") or "attempts" in decision:
-            if not isinstance(decision["attempts"], list) or not decision["attempts"]:
+            if not is_rows(decision["attempts"]) or not decision["attempts"]:
                 raise ValueError("Missing fix evidence")
             for step in decision["attempts"]:
                 results.only(step, "prediction", "result")
@@ -279,7 +279,7 @@ def process(
     files: dict[str, str],
     repo: Store,
     path: str,
-    claim: JsonObject,
+    claim: bytes,
 ) -> None:
     stage = record["stage"]
     sandbox = record["review_sandbox"]
@@ -304,7 +304,8 @@ even for a clean pair. Never rely on checks from before developer edits."""
         results.accept(record, json.dumps(result))
         if stage == "assess" and result["outcome"] == "wait" and "remote" in record["review"]:
             key = record["draft"]["key"]
-            link = urlsplit(evidence.get("discussion", ""))
+            discussion: str = evidence.get("discussion", "")
+            link = urlsplit(discussion)
             if (
                 link.scheme == "https"
                 and link.hostname
@@ -373,7 +374,7 @@ def writer_path(record: JsonObject) -> str:
 
 
 @contextmanager
-def writer(repo: Store, record: JsonObject, workspace: Workspace) -> Iterator[JsonObject | None]:
+def writer(repo: Store, record: JsonObject, workspace: Workspace) -> Generator[JsonObject | None]:
     """One CAS per repository/PR, including across different runs and runners."""
     path = writer_path(record)
     data, sha = repo.read(path)
@@ -434,7 +435,7 @@ STAGES = ("review", "assess", "review-post")
 def advance(
     repo: Store,
     path: str,
-    config: JsonObject,
+    config: Config,
     files: dict[str, str],
     *,
     retry: bool = False,
@@ -502,7 +503,7 @@ def interrupt(record: JsonObject) -> None:
 
 
 def run_parent(
-    repo: Store, path: str, config: JsonObject, files: dict[str, str], workspace: Workspace
+    repo: Store, path: str, config: Config, files: dict[str, str], workspace: Workspace
 ) -> None:
     while True:
         data, sha = repo.read(path)
@@ -543,5 +544,5 @@ def run_parent(
             stopped(workspace, record["review_sandbox"])
             record.update(status="failed", error=f"Review: {exc}. Inspect before Retry.")
         repo.put(path, json.dumps(record).encode(), sha)
-        if record["stage"] == "review-cleanup":
+        if record.get("stage") == "review-cleanup":
             return

@@ -44,6 +44,7 @@ class Boundaries(unittest.TestCase):
         run = intake.validation_id(selection, pin)
         request = actions.Submission(operation="validate", selection=selection, release=pin)
         repo = Mock()
+        config = Mock(spec=dict)
         receipt = dict(
             validation=run,
             run=run,
@@ -59,9 +60,9 @@ class Boundaries(unittest.TestCase):
             patch.object(readiness, "verify"),
             patch.object(actions, "validate") as dispatch,
         ):
-            actions.submit(repo, {}, request, "first", run)
+            actions.submit(repo, config, request, "first", run)
             with self.assertRaisesRegex(ValueError, "selected snapshot"):
-                actions.submit(repo, {}, request, "first", "b" * 64)
+                actions.submit(repo, config, request, "first", "b" * 64)
         dispatch.assert_not_called()
         repo.put.assert_not_called()
 

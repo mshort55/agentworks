@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,12 +24,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from agentworks.contracts import JsonObject
-import http.client
-import json
-import subprocess
-import sys
-import time
-from pathlib import Path
 
 
 def event(home: Path, operation: str, **data: object) -> None:
@@ -176,7 +176,7 @@ def authorize(box: Path, url: str, update: str) -> None:
 def remote(
     box: Path,
     command: list[str],
-    kwargs: JsonObject,
+    kwargs: GitOptions,
     real: Callable[..., subprocess.CompletedProcess[bytes]],
 ) -> subprocess.CompletedProcess[bytes]:
     """Map only this assignment's exact Git HTTPS route to its disposable bare remote."""

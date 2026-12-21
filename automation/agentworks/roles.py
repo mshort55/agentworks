@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
 import json
 import re
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, overload
 
 from . import hosted, jobs
+from .contracts import is_object, load_record
 from .intake import PLAYGROUND, PLAYGROUND_PROJECT, jira_project
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+
 
 FOLLOW_UP = {
     "start": ("prepare", "contribute", "resolve", "implement"),
@@ -50,7 +50,7 @@ def authorize(task: JsonObject, permission: JsonObject, *, recheck: bool = True)
             ) from None
         targets.recheck(config, task, permission["target"])
     raw = Repository(config["owner"]).read(f"runs/{task['run']}.json")[0]
-    root = json.loads(raw)
+    root = load_record(raw)
     if "issues" in root and root["stage"] != "delivery":
         raise ValueError("Superseded delivery. Reconcile the saved work.")
     nodes = [
@@ -130,7 +130,11 @@ JIRA = {
 }
 
 
-def lookup(task: JsonObject, config: JsonObject, *, check_issue: bool = False) -> JsonObject:
+@overload
+def lookup(task: JsonObject, config: Config, *, check_issue: Literal[False] = False) -> str: ...
+@overload
+def lookup(task: JsonObject, config: Config, *, check_issue: Literal[True]) -> JsonObject: ...
+def lookup(task: JsonObject, config: Config, *, check_issue: bool = False) -> JsonObject | str:
     from . import gateway, ownership
 
     workspace = gateway.connect(config)
@@ -230,8 +234,8 @@ def assignment(task: JsonObject) -> JsonObject:
 
 
 def verify_jira(
-    run: list[str], config: JsonObject, permission: JsonObject, evidence: JsonObject | None = None
-) -> JsonObject:
+    run: list[str], config: Config, permission: JsonObject, evidence: JsonObject | None = None
+) -> str | None:
     data = dict(email=config["jira_email"], site=config["jira_site"], permission=permission)
     if evidence is not None:
         data["evidence"] = evidence
@@ -277,7 +281,7 @@ def jira(task: JsonObject) -> JsonObject:
         "findings": task.get("findings"),
     }.get(operation)
     comment = disclosure + content if content else task.get("checks", {}).get("body")
-    previous = task.get("verification", {}) if operation == "findings" else {}
+    previous: JsonObject = task.get("verification", {}) if operation == "findings" else {}
     comment_id = previous.get("findings_comment_id")
     if operation == "findings":
         if context["reference"]:
@@ -377,7 +381,9 @@ def reply(task: JsonObject, publication: JsonObject) -> JsonObject:
     )
 
 
-def reconcile(run: list[str], permission: JsonObject, *, saved: JsonObject | None = None) -> str:
+def reconcile(
+    run: list[str], permission: JsonObject, *, saved: JsonObject | None = None
+) -> str | None:
     """Read all matching refs and PRs from gh, including closed PRs."""
     import json
     import subprocess
@@ -401,7 +407,7 @@ def reconcile(run: list[str], permission: JsonObject, *, saved: JsonObject | Non
         if (
             fork.get("full_name") != p["push_target"]
             or fork.get("fork") is not True
-            or (fork.get("parent") or {}).get("full_name") != p["target"]
+            or (fork.get("parent") or dict[str, object]()).get("full_name") != p["target"]
         ):
             raise ValueError("Verify the fork parent before publication")
     branch = p["branch"]

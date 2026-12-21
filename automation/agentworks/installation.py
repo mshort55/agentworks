@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from collections.abc import Callable
-
-    from .contracts import JsonObject
 import json
 import os
 import re
@@ -19,11 +12,18 @@ from contextlib import suppress
 from copy import copy
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from . import image, openshell, providers, provision, release, sandbox, watchers, worker
 from .github import Repository, api
 from .hosted import REMEDIES, Blocked, require
 from .intake import jira_project
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable
+
+    from .contracts import Config, JsonObject
 
 
 def preflight(args: Namespace, result: JsonObject) -> tuple[Repository, JsonObject | None]:
@@ -194,9 +194,9 @@ def changes(current: JsonObject, desired: JsonObject) -> JsonObject:
     }
 
 
-def validate_config(config: JsonObject) -> None:
+def validate_config(config: Config) -> None:
     # Never copy arbitrary CLI responses or provider material into the installed release.
-    names = {
+    names = (
         "owner",
         "branch",
         "gateway",
@@ -208,7 +208,7 @@ def validate_config(config: JsonObject) -> None:
         "policy",
         "cli_version",
         "installation",
-    }
+    )
     openshell.validate_account(config)
     providers.validate(config["providers"])
     worker.validate_jira(config)
@@ -219,7 +219,7 @@ def validate_config(config: JsonObject) -> None:
         and type(config["workspace_version"]) is int
         and config["workspace_version"] > 0
         and set(config)
-        == names
+        == set(names)
         | {
             "jira_site",
             "jira_email",
@@ -261,7 +261,7 @@ def validate_config(config: JsonObject) -> None:
 
 def prepare(
     args: Namespace, authorize: Callable[[], tuple[Repository, JsonObject]], result: JsonObject
-) -> tuple[Repository, JsonObject, JsonObject, str, Path, JsonObject] | None:
+) -> tuple[Repository, JsonObject, Config, str, Path, JsonObject] | None:
     repo, info = preflight(args, result)
     owner_id = result["observed"]["owner_id"]
     path = Path.home() / ".config/agentworks" / f"installation-{owner_id}.json"
@@ -274,14 +274,14 @@ def prepare(
         # Only a complete, recognizable installation may be considered for review.
         raw = repo.read("factory.json")[0]
         if not raw:
-            raise hosted.Blocked("conflict")
+            raise Blocked("conflict")
         installed = json.loads(raw, object_pairs_hook=openshell.unique)
     if installed:
         validate_config(installed)
         require(
             installed["owner_id"] == owner_id and installed["owner"] == repo.owner, "installation"
         )
-    config: JsonObject = (state.get("pending_config") or installed or {}).copy()
+    config: JsonObject = dict(state.get("pending_config") or installed or {})
     require(
         all(config.get(key, value) == value for key, value in args.account.items()), "workspace"
     )
@@ -307,7 +307,7 @@ def prepare(
         preview.plan = True
         if installed:
             state.setdefault("providers", installed["providers"])
-        providers.ensure(preview, config, args.admin_env, state, None, result)
+        providers.ensure(preview, config, args.admin_env, state, lambda: None, result)
     else:
         providers.preflight(args)
         result["steps"]["providers"] = "pending"
@@ -348,7 +348,13 @@ def prepare(
             )
             return
     args.registry = args.registry or os.getenv("AGENTWORKS_REGISTRY")
-    current_image, build = image.plan(args, result, state, installed, {"id": config["gateway_id"]})
+    current_image, build = image.plan(
+        args,
+        cast(image.Plan, result),
+        cast(image.State, state),
+        installed,
+        {"id": config["gateway_id"]},
+    )
     if not info:
         require(not state.get("repository_id"), "installation")
         if args.plan:
@@ -469,13 +475,13 @@ def prepare(
                 next_action="agentworks setup --json",
             )
             return
-        return repo, info, config, release.pin(files), path, state
+        return repo, info, cast("Config", config), release.pin(files), path, state
 
     state["pending_config"] = config
     save(path, state)
     provision.ensure(args, config, args.admin_env, state, lambda: save(path, state), result)
-    config.update(image=image.ensure(state, config["gateway_id"], build))
-    validate_config(config)
+    config.update(image=image.ensure(cast(image.State, state), config["gateway_id"], build))
+    validate_config(cast("Config", config))
     files = release.bundle(config)
     pin = release.pin(files)
     if current != release.manifest(files) or "pending" in state:
@@ -485,4 +491,4 @@ def prepare(
     state.pop("creation", None)
     state.setdefault("releases", {})[pin] = state["managed"]
     save(path, state)
-    return repo, info, config, pin, path, state
+    return repo, info, cast("Config", config), pin, path, state

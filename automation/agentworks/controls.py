@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import load_record
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .gateway import Workspace
-    from .github import Repository
 import json
 import re
 import subprocess
 import tempfile
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import gateway, notifications, ownership, release, results, review
+from .contracts import load_record
 from .intake import identifier
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
+    from .github import Repository
 
 
 def snapshot(repo: Repository, record: JsonObject) -> dict[str, str]:
@@ -36,7 +35,7 @@ def snapshot(repo: Repository, record: JsonObject) -> dict[str, str]:
     return request["selection"]["files"]
 
 
-def locate(root: JsonObject, target: str) -> tuple[JsonObject, str | None, str | None]:
+def locate(root: JsonObject, target: str | None) -> tuple[JsonObject, str | None, str | None]:
     if "issues" not in root or (root["stage"] == "validate" and target is None):
         if target and target not in (
             root.get("item", {}).get("id"),
@@ -53,7 +52,7 @@ def locate(root: JsonObject, target: str) -> tuple[JsonObject, str | None, str |
     raise ValueError("Name one issue with --issue ID")
 
 
-def dispatch(repo: Repository, config: JsonObject, request: JsonObject, commit: str) -> None:
+def dispatch(repo: Repository, config: Config, request: JsonObject, commit: str) -> None:
     run = request["run"]
     if not re.fullmatch("[0-9a-f]{64}", run):
         raise ValueError("Invalid run")
@@ -134,7 +133,7 @@ with jobs.authorized(config, binding):
 
 
 def recover(
-    repo: Repository, config: JsonObject, request: JsonObject, root: JsonObject, path: str
+    repo: Repository, config: Config, request: JsonObject, root: JsonObject, path: str
 ) -> bool | None:
     from . import actions, portfolio
 
@@ -161,6 +160,8 @@ def recover(
     if node["stage"] == "removed" or node.get("question"):
         from . import revisions
 
+        if primary is None or not isinstance(current, portfolio.IssueRepository):
+            raise ValueError("Expected a primary issue")
         if retry:
             return revisions.ask(repo, path, primary, gateway.connect(config), files)
         if node["stage"] == "removed":
@@ -202,10 +203,14 @@ def recover(
         node["checks"]["recheck"] = None
     if node["stage"] == "validate":
         node.update(status="running", recovery=False)
+        if isinstance(token, bytes):
+            raise ValueError("Expected a run revision")
         return actions.validate(repo, path, config, node, files, token)
     if node["stage"] in ("release", "closed-dependency"):
         from . import integration
 
+        if not isinstance(current, portfolio.IssueRepository):
+            raise ValueError("Expected a dependency issue")
         save = current.saver(node, token)
         integration.run_step(gateway.connect(config), node, node, node["operation"], files, save)
         if node["status"] != "queued":
@@ -271,8 +276,8 @@ def restore_draft(workspace: Workspace, node: JsonObject) -> None:
 
 
 def recheck(
-    config: JsonObject, request: JsonObject, node: JsonObject, files: dict[str, str]
-) -> str:
+    config: Config, request: JsonObject, node: JsonObject, files: dict[str, str]
+) -> str | None:
     discussion = node["blocker"]["discussion"]
     if discussion == node["url"]:
         results.required(request, "answer")
@@ -344,7 +349,7 @@ def review_request(repo: Repository, pr: str, full: bool) -> JsonObject | None:
 
 
 def manual(
-    repo: Repository, config: JsonObject, request: JsonObject, root: JsonObject, path: str
+    repo: Repository, config: Config, request: JsonObject, root: JsonObject, path: str
 ) -> None:
     import time
 
@@ -369,7 +374,7 @@ def manual(
         gateway.create(workspace, sandbox, "coding")
         try:
             source = checks.Source(gateway.inside(workspace, sandbox), node)
-            head = source.api(source.root + "/pulls/" + source.number)["head"]["sha"]
+            head = source.fetch(source.root + "/pulls/" + source.number)["head"]["sha"]
             source.read(head)
         finally:
             gateway.remove(workspace, sandbox)

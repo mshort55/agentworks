@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from .contracts import JsonObject
-    from .github import Repository
 import json
 import os
 import re
 import time
 from hashlib import sha256
+from typing import TYPE_CHECKING
 
 from . import hosted, openshell, sandbox
+from .contracts import is_object
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .contracts import Config, JsonObject
+    from .github import Repository
+
 
 PROBE = ("gateway", "workflow", "read-only")
 COMMON = PROBE + ("plan",)
@@ -55,7 +55,7 @@ def digest(value: object) -> bool | re.Match[str] | None:
     return isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
 
 
-def scope(config: JsonObject, pin: str, cli: str, generation: int) -> JsonObject:
+def scope(config: Config, pin: str, cli: str, generation: int) -> JsonObject:
     return dict(
         release=pin,
         cli=cli,
@@ -89,7 +89,7 @@ def fresh(item: JsonObject, now: float) -> bool:
     )
 
 
-def inspect(repo: Repository, config: JsonObject, pin: str) -> tuple[dict[str, bool], JsonObject]:
+def inspect(repo: Repository, config: Config, pin: str) -> tuple[dict[str, JsonObject], JsonObject]:
     """Each release has its own review, including any still-restorable release."""
     now = time.time()
     try:
@@ -101,7 +101,7 @@ def inspect(repo: Repository, config: JsonObject, pin: str) -> tuple[dict[str, b
         raw = repo.read(f"setup/evidence/{pin}.json")[0]
         if not raw or sha256(raw).hexdigest() != approved:
             raise ValueError
-        evidence = json.loads(raw, object_pairs_hook=openshell.unique)
+        evidence: JsonObject = json.loads(raw, object_pairs_hook=openshell.unique)
         cli = evidence["scope"]["cli"]
         generation = evidence["scope"]["generation"]
         if (
@@ -116,9 +116,9 @@ def inspect(repo: Repository, config: JsonObject, pin: str) -> tuple[dict[str, b
         ):
             raise ValueError
     except (hosted.Blocked, KeyError, TypeError, ValueError, RuntimeError):
-        evidence = dict(checks={})
-    checks = {}
-    fingerprints = set()
+        evidence = {"checks": {}}
+    checks: dict[str, JsonObject] = {}
+    fingerprints: set[str] = set()
     for key in DELIVERY:
         check = checks[key] = dict(
             status="blocked",
@@ -173,7 +173,7 @@ def inspect(repo: Repository, config: JsonObject, pin: str) -> tuple[dict[str, b
     return checks, evidence
 
 
-def require(repo: Repository, config: JsonObject, pin: str, required: Iterable[str]) -> JsonObject:
+def require(repo: Repository, config: Config, pin: str, required: Iterable[str]) -> JsonObject:
     checks, evidence = inspect(repo, config, pin)
     hosted.require(all(checks[key]["status"] == "verified" for key in required), "qualification")
     return evidence

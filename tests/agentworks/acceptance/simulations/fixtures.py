@@ -2,16 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
-    from contextlib import AbstractContextManager
-
-    from agentworks.contracts import JsonObject
-    from test_factory import FactoryFixture as Fixture
-
-    from ..records import Check, Shared, read_object
 import base64
 import json
 import shutil
@@ -22,9 +12,44 @@ from copy import deepcopy
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ..records import ROOT, now, read, read_object
 from ..staging import install
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from contextlib import AbstractContextManager
+    from unittest import TestCase
+
+    from agentworks.contracts import JsonObject
+    from test_parallel import Parallel
+
+    from ..records import Check, Shared
+
+    class Fixture(TestCase):
+        """Methods intercepted across dynamically selected test classes."""
+
+        home: Path
+        root: Path
+        checkout: Path
+        env: dict[str, str]
+        fork: Path
+        preview: JsonObject
+        record: JsonObject
+        reply: object
+        dispatches: list[JsonObject]
+
+        def git(self, *args: str, cwd: Path) -> str: ...
+        def cli(self, *args: object, **kwargs: object) -> object: ...
+        def run_setup(self, *args: object, **kwargs: object) -> object: ...
+        def invoke_skill(self, *args: object, **kwargs: object) -> object: ...
+        def updated(self, *args: object, **kwargs: object) -> object: ...
+        def setup(self, *args: object, **kwargs: object) -> object: ...
+        def call(self, *args: object, **kwargs: object) -> object: ...
+        def invoke(
+            self, skill: Path, name: str, request: str, commands: list[str], **kwargs: object
+        ) -> list[str]: ...
 
 
 def history(path: Path) -> list[list[str]]:
@@ -115,9 +140,9 @@ def sandbox_state(home: Path) -> JsonObject:
     )
 
 
-def archive(case: Fixture) -> JsonObject:
+def archive(case: Fixture | Parallel) -> JsonObject:
     if hasattr(case, "record"):
-        return dict(record=case.record, reply=case.reply)
+        return dict(record=cast("Fixture", case).record, reply=cast("Fixture", case).reply)
     home = getattr(case, "home", None) or case.root
     events = lines(home / "events.jsonl")
     observations: JsonObject = dict(
@@ -129,10 +154,11 @@ def archive(case: Fixture) -> JsonObject:
         schedule=(home / "schedule").read_text() if (home / "schedule").exists() else None,
     )
     if hasattr(case, "dispatches"):
-        observations["dispatches"] = case.dispatches
+        observations["dispatches"] = cast("Fixture", case).dispatches
     if (home / "private-markers").exists():
         markers = cast(list[str], read(home / "private-markers"))
-        observations["scan"] = dict(markers=len(markers), locations={})
+        locations: dict[str, int] = {}
+        observations["scan"] = dict(markers=len(markers), locations=locations)
         (selection,) = [
             read_object(p)["selection"]
             for p in case.checkout.glob("requests/*.json")
@@ -157,7 +183,7 @@ def archive(case: Fixture) -> JsonObject:
             ),
         ]:
             if file.is_file():
-                observations["scan"]["locations"][str(file.relative_to(home))] = sum(
+                locations[str(file.relative_to(home))] = sum(
                     marker.encode() in file.read_bytes() for marker in markers
                 )
     observations.update(sandbox_state(home))
@@ -167,12 +193,13 @@ def archive(case: Fixture) -> JsonObject:
     observations["claims"] = [
         str(p.relative_to(home)) for p in home.glob("checkout/writers/**/*.json")
     ]
-    observations["snapshots"] = []
+    snapshots: list[JsonObject] = []
+    observations["snapshots"] = snapshots
     for path in home.glob("checkout/requests/*.json"):
         record = read_object(path)
         if "selection" in record:
             selection = record["selection"]
-            observations["snapshots"].append(
+            snapshots.append(
                 dict(
                     operation=record["operation"],
                     plans=selection["plans"],

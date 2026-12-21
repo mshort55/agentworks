@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.contracts import JsonObject
-import time
-from urllib.parse import unquote
+
 
 PLAYGROUND = "dev/agentworks-playground"
 IDS = {"team/app": 120, "dev/app": 121, "team/site": 122, PLAYGROUND: 123}
@@ -34,7 +35,7 @@ def evidence(home: Path, state: JsonObject, fault: str) -> JsonObject:
             for path in (home / "checkout/runs").glob("*.json")
         ):
             fault = "stale-proof"
-    targets = []
+    targets: list[JsonObject] = []
     for target, push, base, project in [
         ("team/app", "dev/app", "main", "ENG"),
         ("team/site", "team/site", "stable", "UI"),

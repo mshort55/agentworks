@@ -74,9 +74,9 @@ def test(ctx: Context, case: str = "") -> None:
 
 @task
 def lint(ctx: Context, strict: bool = False) -> None:
-    """Check first-party Python and tests. Use --strict to require zero typing errors."""
+    """Check first-party Python and tests. Use --strict to also fail on Pyright warnings."""
     local(typecheck.check_scope)
     ctx.run("ruff check .")
     ctx.run("ruff format --check .")
-    if not local(typecheck.check, ROOT, strict=strict):
-        raise Exit("Fix typing errors or reduce the migration baseline.")
+    if not local(typecheck.check, ROOT, warnings=strict):
+        raise Exit("Fix the Pyright findings above.")

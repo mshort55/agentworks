@@ -3,11 +3,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from acceptance.loopback import Reply, Request
-
 import json
 import os
 import shutil
@@ -16,9 +11,14 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import runner as actions_runner
 import worker_service
+
+if TYPE_CHECKING:
+    from acceptance.loopback import Reply, Request
+
 
 root = Path(sys.argv[0]).absolute().parent
 home = Path.home()

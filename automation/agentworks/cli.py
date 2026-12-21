@@ -2,15 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object, load_record
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from typing import Never
-
-    from .contracts import JsonObject
 import argparse
 import base64
 import json
@@ -19,10 +10,18 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import controls, release, targets, watchers
+from .contracts import is_object, load_record
 from .github import Repository, api
-from .intake import Selection, identifier, matching_receipt, reservation, validation_id
+from .intake import Playground, Selection, identifier, matching_receipt, reservation, validation_id
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from typing import Never
+
+    from .contracts import Config, JsonObject
 
 
 def authorize() -> tuple[Repository, JsonObject]:
@@ -53,7 +52,7 @@ def capture(args: Namespace) -> Selection:
         files=files, plans=sorted(set(args.plan)), targets=sorted(set(args.target))
     )
     if any(v is not None for v in (args.playground_run, args.base, args.scenario)):
-        selection["playground"] = dict(
+        selection["playground"] = Playground(
             run=args.playground_run, scenario=args.scenario, base=args.base
         )
     return selection
@@ -70,7 +69,7 @@ def submit(args: Namespace) -> None:
         )
     repo: Repository | None = None
     original: str | None = None
-    record: JsonObject = {}
+    record: JsonObject | None = None
     if hasattr(args, "run"):
         repo, _ = authorize()
         original, data = read_run(repo, args)
@@ -94,7 +93,7 @@ def submit(args: Namespace) -> None:
         )
         if "playground" in selection:
             summary["playground"] = selection["playground"]
-        if hasattr(args, "run"):
+        if record is not None:
             summary.update(replace_run=args.run, revision=record["revision"])
         print(json.dumps(summary, indent=2))
         purpose = "private validation" if validation else "Automated delivery"
@@ -123,7 +122,7 @@ def submit(args: Namespace) -> None:
             raise ValueError("Inspect the conflicting private validation request and report.")
         print(repo.link(key, collection="validations"))
         return
-    if hasattr(args, "run"):
+    if original is not None and record is not None:
         if run != record.get("digest", original):
             config, pin = release.verify_installation(repo, delivery=True)
             if record["release"] != pin:
@@ -219,7 +218,7 @@ def control_repository() -> Repository:
     from . import installation, jobs, readiness
 
     repo, _ = authorize()
-    config = load_record(repo.read("factory.json")[0] or "{}")
+    config: Config = json.loads(repo.read("factory.json")[0] or "{}")
     installation.validate_config(config)
     pin = repo.protected("AGENTWORKS_RELEASE_SHA256")
     jobs.app_review(repo, config, pin)

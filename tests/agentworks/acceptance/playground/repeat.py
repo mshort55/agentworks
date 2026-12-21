@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
-    from test_factory import FactoryFixture
-
-    from ..records import Assessment, Observation, Shared
 import base64
 import json
 import os
 import shlex
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ..records import ROOT, now, read, write
 from .github import REPO, files
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+    from test_factory import FactoryFixture
+
+    from ..records import Assessment, Observation, Shared
 
 
 def history(f: FactoryFixture) -> JsonObject:
@@ -84,7 +84,7 @@ def run(shared: Shared) -> JsonObject:
     (skill,) = Path(os.environ["CODEX_HOME"]).glob(
         "plugins/cache/*/*/*/skills/agentworks-automated/SKILL.md"
     )
-    data = dict(
+    data: JsonObject = dict(
         real=[
             "Git",
             "agentworks CLI",
@@ -125,7 +125,9 @@ def run(shared: Shared) -> JsonObject:
             "--base",
             base,
         ]
-        first = dict(at=now(), args=args, before=history(f), base=git("rev-parse", base))
+        first: JsonObject = dict(
+            at=now(), args=args, before=history(f), base=git("rev-parse", base)
+        )
         first["lost"] = f.cli(*args, success=False).strip()
         first["accepted"] = history(f)
         command = (
@@ -136,9 +138,7 @@ def run(shared: Shared) -> JsonObject:
             + shlex.join(["agentworks", *args])
         )
         name = guided_codex.PLUGIN + ":agentworks-automated"
-        (link,) = guided_codex.Guided.invoke(
-            f, skill, name, "Recover " + shlex.join(args), [command]
-        )
+        (link,) = guided_codex.invoke(f, skill, name, "Recover " + shlex.join(args), [command])
         first.update(
             skill=name,
             tool=command.replace(str(ROOT), "$CHECKOUT"),
@@ -156,7 +156,7 @@ def run(shared: Shared) -> JsonObject:
 
 
 def review(data: Observation) -> Assessment:
-    data = cast(JsonObject, data)
+    data = cast("JsonObject", data)
     retry = "Run bin/verify-agentworks run --check interaction.repeat-run"
     previous = data["initial"]
     if any(previous.values()) or len(data["calls"]) != 2:

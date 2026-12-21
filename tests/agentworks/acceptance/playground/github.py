@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, overload
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import base64
 import json
 import re
 import subprocess
+from typing import TYPE_CHECKING, Literal, overload
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
+
 
 REPO = "dev/agentworks-playground"
 API = "repos/" + REPO
@@ -220,7 +221,7 @@ def base(record: JsonObject, setup: bool = False) -> None:
         gh(API + "/git/refs", "POST", dict(ref="refs/heads/" + ref, sha=record["start"]))
         current = gh(endpoint)
     require(
-        current["object"]["sha"] == record["start"],
+        current is not None and current["object"]["sha"] == record["start"],
         "Run base changed. Reconcile before continuing.",
     )
     protection = API + "/branches/" + ref.replace("/", "%2F") + "/protection"
@@ -242,7 +243,8 @@ def base(record: JsonObject, setup: bool = False) -> None:
         )
         rules = gh(protection)
     require(
-        rules["enforce_admins"]["enabled"]
+        rules is not None
+        and rules["enforce_admins"]["enabled"]
         and rules["required_status_checks"]["strict"]
         and set(required) <= set(rules["required_status_checks"]["contexts"])
         and not rules["allow_deletions"]["enabled"]

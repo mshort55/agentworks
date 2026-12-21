@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
 import base64
 import json
 import re
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import image, release
+from .contracts import Inventory
 from .hosted import Blocked, require
 from .openshell import unique
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+
 
 # OpenShell supplies a placeholder. The MCP launcher maps it only in the
 # isolated Python process. Never put a value for either token in config.
@@ -29,7 +31,7 @@ BINDING = dict(
 )
 
 
-def validate_jira(config: JsonObject) -> None:
+def validate_jira(config: Config | JsonObject) -> None:
     require(
         re.fullmatch(r"https://[a-zA-Z0-9.-]+", config.get("jira_site", ""))
         and re.fullmatch(r"[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+", config.get("jira_email", "")),
@@ -37,10 +39,10 @@ def validate_jira(config: JsonObject) -> None:
     )
 
 
-def identity(config: JsonObject, name: str, role: str = "read-only") -> JsonObject:
+def identity(config: Config, name: str, role: str = "read-only") -> JsonObject:
     from .sandbox import attachments
 
-    bindings = dict(openai="codex")
+    bindings: JsonObject = dict(openai="codex")
     permissions = dict(
         github="none",
         jira="none",
@@ -66,8 +68,8 @@ def identity(config: JsonObject, name: str, role: str = "read-only") -> JsonObje
     )
 
 
-def inventory(data: dict[str, str]) -> JsonObject:
-    return dict(
+def inventory(data: dict[str, str]) -> Inventory:
+    return Inventory(
         skills=sorted(release.WORKER),
         matt=release.MATT,
         files={
@@ -104,7 +106,7 @@ print(json.dumps(dict(tools=tools, codex=version("codex", "--version"),
 def verify(
     run: list[str],
     env: dict[str, str] | None,
-    config: JsonObject,
+    config: Config,
     data: dict[str, str],
     permission: JsonObject | None = None,
     *,
@@ -174,7 +176,7 @@ def payload() -> dict[str, str]:
     return json.loads(raw)
 
 
-def isolation(config: JsonObject) -> None:
+def isolation(config: Config) -> None:
     # No independent OpenShell-only equivalence proof is available.
     require(config["sandbox"] == "both", "isolation")
 
@@ -183,7 +185,7 @@ READ = ["get_projects", "get_issue", "search_issues"]
 
 
 def server(
-    config: JsonObject, permission: JsonObject | None, delivery: bool
+    config: Config, permission: JsonObject | None, delivery: bool
 ) -> tuple[bool, list[str], JsonObject]:
     validate_jira(config)
     enabled = permission is None or permission["kind"] == "jira"
@@ -211,9 +213,7 @@ def server(
     return enabled, tools, dict(launcher, type="stdio", env=settings, env_vars=["JIRA_API_TOKEN"])
 
 
-def registration(
-    permission: JsonObject | None, config: JsonObject, *, delivery: bool = True
-) -> JsonObject:
+def registration(permission: JsonObject | None, config: Config, *, delivery: bool = True) -> str:
     enabled, tools, transport = server(config, permission, delivery)
     flag = json.dumps(enabled)
     entry = f"""[mcp_servers.jira]

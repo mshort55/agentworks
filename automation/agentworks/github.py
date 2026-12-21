@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import os
+import subprocess
 from typing import TYPE_CHECKING, Literal, cast, overload
+
+from .contracts import is_rows
 
 if TYPE_CHECKING:
     from .contracts import JsonObject
     from .portfolio import IssueRepository
 
     type Store = Repository | IssueRepository
-import base64
-import json
-import os
-import subprocess
+
 
 # Only gh and a separately verified restored coordinator receive these credentials.
 TOKENS = {
@@ -86,13 +89,14 @@ def api(
     result = json.loads(p.stdout) if p.stdout else None
     if not pages:
         return result
-    if (
-        not isinstance(result, list)
-        or not result
-        or not all(isinstance(page, list) for page in cast(list[object], result))
-    ):
+    if not isinstance(result, list) or not result:
         raise ValueError("Incomplete GitHub result")
-    return [item for page in cast(list[list[JsonObject]], result) for item in page]
+    rows: list[JsonObject] = []
+    for page in cast(list[object], result):
+        if not is_rows(page):
+            raise ValueError("Incomplete GitHub page")
+        rows.extend(page)
+    return rows
 
 
 class Repository:

@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from acceptance.loopback import Reply, Request
-    from agentworks.contracts import JsonObject
 import json
 import os
 import shlex
 import shutil
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from acceptance.loopback import run
 from skill_inputs import role
+
+if TYPE_CHECKING:
+    from acceptance.loopback import Reply, Request
+    from agentworks.contracts import JsonObject
 
 
 def execute(args: list[str], task: JsonObject) -> None:

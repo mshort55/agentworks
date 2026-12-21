@@ -2,28 +2,32 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .intake import Selection
 import base64
 import json
 import re
 import subprocess
 import time
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from . import hosted, results
+from .contracts import Destination, is_object
 from .github import Repository, api
 from .intake import PLAYGROUND, PLAYGROUND_PROJECT, jira_project
 from .openshell import unique
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
-def evidence(config: JsonObject, release: str) -> JsonObject:
-    raw = Repository(config["owner"]).protected("AGENTWORKS_TARGETS")
+    from .contracts import Config, JsonObject
+    from .intake import Playground, Selection
+
+
+def evidence(config: Mapping[str, object], release: str) -> JsonObject:
+    owner = config["owner"]
+    if not isinstance(owner, str):
+        raise ValueError("Invalid owner")
+    raw = Repository(owner).protected("AGENTWORKS_TARGETS")
     value = json.loads(raw, object_pairs_hook=unique)
     if (
         value["installation"] != config["installation"]
@@ -40,7 +44,7 @@ def evidence(config: JsonObject, release: str) -> JsonObject:
     return value
 
 
-def transfer(config: JsonObject) -> JsonObject:
+def transfer(config: Mapping[str, object]) -> JsonObject:
     """Check the private network and isolation evidence for the installed Worker."""
     from . import release
 
@@ -71,7 +75,7 @@ def transfer_proof(record: JsonObject) -> JsonObject:
     )
 
 
-def ed25519(signer: str) -> bool:
+def ed25519(signer: object) -> bool:
     if not isinstance(signer, str) or not re.fullmatch("ssh-ed25519 [a-zA-Z0-9+/]{68}", signer):
         return False
     return base64.b64decode(signer.split()[1], validate=True).startswith(
@@ -80,8 +84,8 @@ def ed25519(signer: str) -> bool:
 
 
 def inspect(
-    config: JsonObject, release: str, digest: str, target: str, playground: JsonObject | None = None
-) -> JsonObject:
+    config: Config, release: str, digest: str, target: str, playground: Playground | None = None
+) -> Destination:
     def require(condition: object, remedy: str) -> None:
         if not condition:
             raise ValueError(f"{target} — {remedy}.")
@@ -120,7 +124,7 @@ def inspect(
         push == target
         or (
             destination.get("fork") is True
-            and (destination.get("parent") or {}).get("full_name") == target
+            and (destination.get("parent") or dict[str, object]()).get("full_name") == target
             and destination["parent"].get("id") == source["id"]
         ),
         "verify the push repository is a fork of the approved source",
@@ -163,8 +167,8 @@ def inspect(
         require(
             target == PLAYGROUND
             and bool(playground)
-            and (source.get("owner") or {}).get("login") == config["owner"]
-            and (source.get("owner") or {}).get("id") == config["owner_id"]
+            and (source.get("owner") or dict[str, object]()).get("login") == config["owner"]
+            and (source.get("owner") or dict[str, object]()).get("id") == config["owner_id"]
             and target.split("/")[0] == config["owner"]
             and base == playground["base"]
             and project == PLAYGROUND_PROJECT
@@ -192,7 +196,7 @@ def inspect(
         and "pull_request" in kinds,
         "verify manual merge on this base and disable automatic merges, queues and merge bots",
     )
-    return dict(
+    return Destination(
         transfer_domain=domain,
         push_target=push,
         base=base,
@@ -208,14 +212,16 @@ def inspect(
     )
 
 
-def approve(config: JsonObject, release: str, digest: str, selection: Selection) -> JsonObject:
+def approve(
+    config: Config, release: str, digest: str, selection: Selection
+) -> dict[str, Destination]:
     return {
         target: inspect(config, release, digest, target, selection.get("playground"))
         for target in selection["targets"]
     }
 
 
-def recheck(config: JsonObject, record: JsonObject, target: str | None = None) -> None:
+def recheck(config: Config, record: JsonObject, target: str | None = None) -> None:
     for name in [target] if target else record["targets"]:
         current = inspect(
             config,

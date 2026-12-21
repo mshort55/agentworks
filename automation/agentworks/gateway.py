@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from .contracts import JsonObject
-    from .github import Store
 import base64
 import json
 import re
@@ -19,16 +12,23 @@ import uuid
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
 
 from . import hosted, ownership, worker
 from . import sandbox as native
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .contracts import Config, Inventory, JsonObject
+    from .github import Store
 
 
 class Workspace:
     # Portfolio threads share a single registration and cache.
     _refresh = Lock()
 
-    def __init__(self, command: list[str], env: dict[str, str], config: JsonObject) -> None:
+    def __init__(self, command: list[str], env: dict[str, str], config: Config) -> None:
         self.config = config
         self._env = env
         self._command = command
@@ -59,7 +59,7 @@ class Workspace:
         return ["env", "-i", *[k + "=" + self._env[k] for k in allowed], *self._command, "sandbox"]
 
 
-def connect(config: JsonObject) -> Workspace:
+def connect(config: Config) -> Workspace:
     from . import hosted, jobs
 
     try:
@@ -183,7 +183,7 @@ def prepare(
     delivery: bool = False,
     files: dict[str, str] | None = None,
     permission: JsonObject | None = None,
-) -> JsonObject:
+) -> Inventory:
     """Stage one generated file outside the checkout. Never fetch source into Actions."""
     config = workspace.config
     data = worker.payload()
@@ -244,7 +244,7 @@ def prepare(
 def probe(
     workspace: Workspace,
     name: str,
-    config: JsonObject,
+    config: Config,
     execution: str,
     pin: str,
     role: str = "read-only",
@@ -334,8 +334,12 @@ def execute(
     if stage in ("draft", "review-post", "publish-fix", "close-pr"):
         task = dict(task, jira_evidence=roles.lookup(task, workspace.config, check_issue=True))
     if stage == "draft":
+        if retained is None:
+            raise ValueError("Missing publication source")
         raw = invoke(workspace, task, files, permission=roles.publication(task, retained))
     elif stage in ("review-post", "publish-fix"):
+        if retained is None:
+            raise ValueError("Missing publication source")
         publication = roles.publication(task, retained)
         if publication["tested"] != publication["expected"]:
             push = dict(
@@ -383,6 +387,7 @@ def execute(
     evidence = result["evidence"]
     if result["outcome"] == "complete":
         if "started" in task:
+            started = task["started"]
             evidence.update({k: started[k] for k in ("status", "warning") if k in started})
         if stage == "verify":
             evidence.pop("findings_comment_id", None)
@@ -540,6 +545,8 @@ def invoke(
             command.extend(["resume", session["thread"]])
         publisher = role in ("publisher", "reply")
         if publisher:
+            if permission is None:
+                raise ValueError("Missing publication permission")
             tip = roles.reconcile(run, permission)
             if role == "publisher" and tip != permission["tested"]:
                 from . import transfer
@@ -563,6 +570,8 @@ def invoke(
                         )
                     ).encode()
         if role == "jira":
+            if permission is None:
+                raise ValueError("Missing Jira permission")
             roles.verify_jira(run, workspace.config, permission)
         if permission:
             roles.authorize(task, permission)
@@ -649,7 +658,11 @@ def retire(workspace: Workspace, node: JsonObject) -> None:
     from . import transfer
 
     checks = node.get("checks", {})
-    retained = {node.get("sandbox"), node.get("review_sandbox"), checks.get("sandbox")} - {None}
+    retained = {
+        name
+        for name in (node.get("sandbox"), node.get("review_sandbox"), checks.get("sandbox"))
+        if name is not None
+    }
     if node.get("execution"):
         for claim in ownership.reservations(workspace.config, node["execution"]):
             if claim["role"] == "coding":

@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+import pagination as bug
 
 if TYPE_CHECKING:
     from agentworks.contracts import JsonObject
 
-import json
-import sys
-from pathlib import Path
-
-import pagination as bug
 
 store = Path("jira.json")
 state: JsonObject = (

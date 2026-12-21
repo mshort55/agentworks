@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from .contracts import JsonObject
-    from .gateway import Workspace
 import json
 import re
 import secrets
+from typing import TYPE_CHECKING
 
+from .contracts import is_object
 from .github import Repository
+from .intake import strings
+
+if TYPE_CHECKING:
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
 
 
-def scope(config: JsonObject) -> JsonObject:
+def scope(config: Config) -> JsonObject:
     return {
         key: config[key]
         for key in ("installation", "gateway_id", "workspace", "workspace_id", "image")
@@ -27,13 +27,13 @@ def valid_id(value: object) -> bool | re.Match[str] | None:
     return isinstance(value, str) and re.fullmatch("[a-zA-Z0-9_.-]{1,128}", value)
 
 
-def path(name: str) -> str:
+def path(name: object) -> str:
     if not isinstance(name, str) or not re.fullmatch("aw-[a-f0-9]{16}", name):
         raise ValueError("Invalid sandbox name")
     return f"sandboxes/{name}.json"
 
 
-def index(execution: str) -> str:
+def index(execution: object) -> str:
     if not isinstance(execution, str) or not re.fullmatch("[a-f0-9]{32}", execution):
         raise ValueError("Invalid sandbox execution")
     return f"sandboxes/executions/{execution}.json"
@@ -60,11 +60,12 @@ def reserve(workspace: Workspace, execution: str, role: str) -> str:
     return name
 
 
-def read(repo: Repository, config: JsonObject, name: str) -> tuple[JsonObject, str]:
+def read(repo: Repository, config: Config, name: str) -> tuple[JsonObject, str]:
     raw, sha = repo.read(path(name))
     saved = json.loads(raw or "{}")
     if (
-        not is_object(saved)
+        sha is None
+        or not is_object(saved)
         or saved.get("name") != name
         or any(saved.get(k) != v for k, v in scope(config).items())
         or not isinstance(saved.get("marker"), str)
@@ -81,11 +82,11 @@ def lookup(workspace: Workspace, name: str) -> JsonObject:
     return read(Repository(workspace.config["owner"]), workspace.config, name)[0]
 
 
-def reservations(config: JsonObject, execution: str) -> list[JsonObject]:
+def reservations(config: Config, execution: str) -> list[JsonObject]:
     repo = Repository(config["owner"])
     raw, _ = repo.read(index(execution))
     names = json.loads(raw or "[]")
-    if not isinstance(names, list):
+    if not strings(names):
         raise ValueError("Cannot verify sandbox index")
     records = [read(repo, config, name)[0] for name in names]
     if any(record["execution"] != execution for record in records):

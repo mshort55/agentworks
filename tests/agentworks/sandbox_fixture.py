@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
 import os
 import re
@@ -15,10 +11,14 @@ import sys
 import uuid
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import transfer_service
 import worker_fixture
 from provider_fixture import TOKENS
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 
 
 def reply(value: object) -> None:
@@ -284,7 +284,7 @@ def handle(
             env.pop("JIRA_API_TOKEN", None)
         if failure == "plaintext":
             env["GH_TOKEN"] = "sensitive"
-        if remote[:3] == ["python3", "-I", "-c"] and "def recipient(server," in remote[3]:
+        if remote[:3] == ["python3", "-I", "-c"] and "/opt/jira/mcp.py" in remote[3]:
             assert "JIRA_API_TOKEN" in env
             remote[3] = (
                 remote[3]

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from bug_worker import DISCLOSURE, HOME, PRODUCT, git, log
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 
 
 def prepare(item: JsonObject) -> None:

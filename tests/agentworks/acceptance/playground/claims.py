@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from .github import API, automated, base, current_checks, gh, pulls, require
 
 if TYPE_CHECKING:
     from argparse import Namespace
 
     from agentworks.contracts import JsonObject
-import json
-import re
-from pathlib import Path
-from uuid import uuid4
 
-from .github import API, automated, base, current_checks, gh, pulls, require
 
 SCENARIOS = ("guided-api", "guided-ui", "automated-api", "automated-ui")
 SHARED = ("base", "setup", "notification")

@@ -2,15 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object, is_rows
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from collections.abc import Iterator
-
-    from .contracts import JsonObject
 import json
 import os
 import re
@@ -21,8 +12,17 @@ import tempfile
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from .contracts import is_object, is_rows
 from .hosted import Blocked, require
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Generator
+
+    from .contracts import Config, JsonObject
+
 
 VERSION = "v0.1.12-rhaiv.3"
 IMAGE = "quay.io/opendatahub/odh-openshell-cli"
@@ -36,7 +36,7 @@ def environment() -> dict[str, str]:
     } | {"OPENSHELL_NO_BROWSER": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def run(*command: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run(*command: str | Path, env: dict[str, str] | None = None) -> str:
     return subprocess.run(
         command,
         env=env or environment(),
@@ -130,7 +130,7 @@ def unique(items: list[tuple[str, object]]) -> dict[str, object]:
 
 
 @contextmanager
-def verified_administrator(args: Namespace, result: JsonObject) -> Iterator[dict[str, str]]:
+def verified_administrator(args: Namespace, result: JsonObject) -> Generator[dict[str, str]]:
     alias = args.gateway
     require(
         re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,62}", alias)
@@ -138,9 +138,9 @@ def verified_administrator(args: Namespace, result: JsonObject) -> Iterator[dict
         and args.workspace != "default",
         "arguments",
     )
-    endpoint = os.getenv("AGENTWORKS_GATEWAY_ENDPOINT")
-    issuer = os.getenv("AGENTWORKS_GATEWAY_ISSUER")
-    audience = os.getenv("AGENTWORKS_GATEWAY_AUDIENCE")
+    endpoint = os.getenv("AGENTWORKS_GATEWAY_ENDPOINT", "")
+    issuer = os.getenv("AGENTWORKS_GATEWAY_ISSUER", "")
+    audience = os.getenv("AGENTWORKS_GATEWAY_AUDIENCE", "")
     subject = os.getenv("AGENTWORKS_ADMIN_SUBJECT")
     client = os.getenv("AGENTWORKS_ADMIN_CLIENT_ID")
     require(
@@ -231,13 +231,13 @@ def verified_administrator(args: Namespace, result: JsonObject) -> Iterator[dict
         yield env
 
 
-def secure_url(value: object) -> re.Match[str] | None:
+def secure_url(value: str) -> re.Match[str] | None:
     return re.fullmatch(
         r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?", value
     )
 
 
-def validate_account(config: JsonObject) -> None:
+def validate_account(config: Config | dict[str, str]) -> None:
     require(
         secure_url(config["endpoint"])
         and secure_url(config["issuer"])
@@ -269,7 +269,7 @@ def private_env(home: str, secret: str) -> dict[str, str]:
     )
 
 
-def authenticate(binary: str, config: JsonObject, env: dict[str, str]) -> None:
+def authenticate(binary: str, config: Config, env: dict[str, str]) -> None:
     try:
         identity = json.loads(
             run(
@@ -295,7 +295,7 @@ def authenticate(binary: str, config: JsonObject, env: dict[str, str]) -> None:
     )
 
 
-def expiry(config: JsonObject, env: dict[str, str]) -> float:
+def expiry(config: Config, env: dict[str, str]) -> float:
     path = (
         Path(env["XDG_CONFIG_HOME"]) / "openshell/gateways" / config["gateway"] / "oidc_token.json"
     )
@@ -314,7 +314,7 @@ def expiry(config: JsonObject, env: dict[str, str]) -> float:
 
 
 @contextmanager
-def worker(binary: str, config: JsonObject, secret: str) -> Iterator[dict[str, str]]:
+def worker(binary: str, config: Config, secret: str) -> Generator[dict[str, str]]:
     require(secret, "worker-account")
     validate_account(config)
     with tempfile.TemporaryDirectory() as home:
@@ -342,7 +342,7 @@ def worker(binary: str, config: JsonObject, secret: str) -> Iterator[dict[str, s
 
 
 @contextmanager
-def administrator(args: Namespace) -> Iterator[dict[str, str]]:
+def administrator(args: Namespace) -> Generator[dict[str, str]]:
     """Allow token refresh only in a disposable copy of approved public metadata."""
     require(args.admin_secret, "gateway-identity")
     with tempfile.TemporaryDirectory() as home:

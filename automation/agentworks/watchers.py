@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from .contracts import load_record
+from .github import api
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from .contracts import JsonObject
     from .github import Repository
-import re
-
-from .github import api
 
 
 def eligible(record: JsonObject) -> bool:
@@ -50,7 +49,7 @@ def targets(record: JsonObject) -> Iterator[JsonObject]:
         return
     from .dependencies import pending
 
-    active = {}
+    active: dict[str, JsonObject] = {}
     for identity, issue in record.get("issues", {}).items():
         if eligible(issue):
             active[issue["draft"]["pr"]] = dict(issue, portfolio_id=identity)

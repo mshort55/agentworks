@@ -39,6 +39,7 @@ def ready_installation() -> Readiness:
 
 
 class Commands(unittest.TestCase):
+    root: Path
     home: Path
     env: dict[str, str]
 

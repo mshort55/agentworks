@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from . import checks, delivery, dependencies, gateway, integration, review, watchers
 from .contracts import load_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .contracts import JsonObject
+    from .contracts import Config, JsonObject
     from .github import Repository, Store
-import json
-import uuid
-from concurrent.futures import ThreadPoolExecutor
-
-from . import checks, delivery, dependencies, gateway, integration, review, watchers
 
 
 class Superseded(RuntimeError):
@@ -169,12 +168,12 @@ def initialize(repo: Repository, path: str, root: JsonObject, sha: str | None) -
 def advance(
     repo: Repository,
     path: str,
-    config: JsonObject,
+    config: Config,
     files: dict[str, str],
     *,
     retry: bool = False,
     target: str | None = None,
-    selected: str | None = None,
+    selected: list[str] | None = None,
 ) -> bool:
     data, sha = repo.read(path)
     root = load_record(data)
@@ -267,7 +266,7 @@ def advance(
 
 
 def check_watch(
-    repo: Repository, path: str, config: JsonObject, record: JsonObject, files: dict[str, str]
+    repo: Repository, path: str, config: Config, record: JsonObject, files: dict[str, str]
 ) -> None:
     from . import controls
 
@@ -296,9 +295,7 @@ def check_watch(
         checks.advance(view(record["portfolio_id"]), path, config, files)
 
 
-def resume(
-    repo: Repository, path: str, config: JsonObject, files: dict[str, str], target: str | None
-) -> bool:
+def resume(repo: Repository, path: str, config: Config, files: dict[str, str], target: str) -> bool:
     """Manual recheck only. Repeat requests never reopen a satisfied gate."""
     view = IssueRepository(repo, path, target)
     data, token = view.read(path)
@@ -316,10 +313,10 @@ def resume(
             if requirement["condition"] == "release" and "release" not in requirement:
                 node["upstream"] = identity
                 integration.run_step(workspace, node, node, "release", files, save)
-                if node["status"] != "queued":
+                if node.get("status") != "queued":
                     return True
         node.update(stage="prerequisite")
-    if node["status"] in ("queued", "complete"):
+    if node.get("status") in ("queued", "complete"):
         node.pop("blocker", None)
         save()
         advance(repo, path, config, files, target=target)

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from agentworks.contracts import JsonObject
-import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 
 
 def event(home: Path, operation: str, **report: object) -> None:
@@ -24,7 +24,7 @@ def providers(box: Path) -> list[str]:
     return json.loads((box / "providers").read_bytes()) if (box / "providers").exists() else []
 
 
-def deleted(home: Path, box: Path, assignment: JsonObject) -> None:
+def deleted(home: Path, box: Path, assignment: JsonObject | None) -> None:
     if assignment and assignment["stage"] == "draft":
         assert "github-write" not in providers(box)
         if (home / "mode").read_text() == "attempt-writes":
@@ -66,13 +66,13 @@ def materialized(home: Path, box: Path) -> None:
 
 def execute(home: Path, task: JsonObject, args: list[str]) -> None:
     role = Path("role").read_text()
-    if p := task.get("permission"):
+    p: JsonObject = task.get("permission") or {}
+    if p:
         assert p["kind"] == role and "shell_tool" in args and "multi_agent" in args
         scope = json.loads(Path("assignment.json").read_bytes())
         assert scope["permission"] == p and scope["execution"] == task["execution"]
     else:
         assert role in ("read-only", "coding")
-        p: JsonObject = {}
     marker = home / "interrupt-access"
     if marker.exists() and marker.read_text() == task["stage"]:
         raise SystemExit("401 expired")

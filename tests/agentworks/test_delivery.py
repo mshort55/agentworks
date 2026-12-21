@@ -45,6 +45,7 @@ class HistoryEntry(TypedDict, total=False):
 class Run(TypedDict):
     """Fields asserted by delivery fixtures across the stages of a run."""
 
+    item: dict[str, str]
     gates: dict[str, Gate]
     impact: dict[str, list[str]]
     snapshots: list[dict[str, object]]

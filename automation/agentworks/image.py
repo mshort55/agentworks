@@ -12,16 +12,12 @@ from hashlib import sha256
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
+from .contracts import ImageConfig as ImageConfig
 from .hosted import Blocked, require
 from .openshell import unique
 
 REPOSITORY = r"[a-z0-9][a-z0-9.-]*\.[a-z]+(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+"
 BASE_DIGEST = "sha256:ea11210fde94c6212a82f3e4305df718afaa8138e1276cf525ca9320322efbbf"
-
-
-class ImageConfig(TypedDict):
-    inputs: dict[str, str]
-    image: str
 
 
 class State(TypedDict):

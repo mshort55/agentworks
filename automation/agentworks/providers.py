@@ -2,15 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import is_object
-
-if TYPE_CHECKING:
-    from argparse import Namespace
-    from collections.abc import Callable
-
-    from .contracts import JsonObject
 import json
 import os
 import re
@@ -19,9 +10,18 @@ import tempfile
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import openshell
+from .contracts import is_object
 from .hosted import Blocked, require
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from collections.abc import Callable
+
+    from .contracts import JsonObject
+
 
 KEYS = {"github": "GH_TOKEN", "jira": "JIRA_API_TOKEN", "openai": "OPENAI_API_KEY"}
 INSTANCES = ("github-read", "github-write", "jira-read", "jira-write", "openai")
@@ -142,8 +142,8 @@ def validate(proof: JsonObject, *, partial: bool = False) -> bool:
         and (partial or len(proof) == len(INSTANCES)),
         "providers",
     )
-    profiles = {}
-    ids = set()
+    profiles: JsonObject = {}
+    ids: set[str] = set()
     for name, item in proof.items():
         profile = "aw-" + name.split("-")[0]
         require(
@@ -183,7 +183,7 @@ def apply(
         )
         catalog = json.loads(raw, object_pairs_hook=openshell.unique)
         require(isinstance(catalog, list), "providers")
-        pins = {}
+        pins: JsonObject = {}
         for row in catalog:
             name = row["id"]
             if row.get("scope") == "platform" or row.get("source") == "builtin":
@@ -203,7 +203,7 @@ def apply(
         return pins
 
     def instances() -> JsonObject:
-        proof = {}
+        proof: JsonObject = {}
         for row in pages(command + ["provider", "list"], admin_env, "providers", "providers"):
             name = row["name"]
             service = name.split("-")[0]
@@ -257,7 +257,7 @@ def apply(
     if args.plan:
         return actual
 
-    def write(name: str, *cmd: str, env: dict[str, str] = admin_env) -> None:
+    def write(name: str, *cmd: str | Path, env: dict[str, str] = admin_env) -> None:
         state["provider_progress"] = dict(
             profiles=versions, instances=actual, digests=digests, pending=name
         )

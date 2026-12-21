@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from hashlib import sha256
 from typing import TYPE_CHECKING
+
+from skill_inputs import role
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.contracts import JsonObject
-import json
-from hashlib import sha256
-
-from skill_inputs import role
 
 
 def registration(name: str = "jira") -> JsonObject:

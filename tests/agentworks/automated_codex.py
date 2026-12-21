@@ -15,7 +15,7 @@ from test_factory import ROOT, FactoryFixture
 
 
 class Automated(FactoryFixture):
-    invoke = guided_codex.Guided.invoke
+    invoke = guided_codex.invoke
 
     def test_installed_commands_and_read_only_retrospective(self) -> None:
         self.root = self.home

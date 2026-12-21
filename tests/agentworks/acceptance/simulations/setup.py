@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
+
+from .proof import effects, faults, inventory_digest, outputs, runs, status
 
 if TYPE_CHECKING:
     from agentworks.contracts import JsonObject
-import re
-
-from .proof import effects, faults, inventory_digest, outputs, runs, status
 
 
 def read_only(call: JsonObject) -> bool:
@@ -36,8 +36,15 @@ def source_writes(call: JsonObject) -> bool:
     )
 
 
+def resource(action: list[str | bool | list[str] | None]) -> str:
+    name = action[4]
+    if not isinstance(name, str):
+        raise ValueError("Expected a resource name")
+    return name
+
+
 def tools(case: JsonObject) -> list[str]:
-    return [op[4] for op in actions(case, "sandbox exec")]
+    return [resource(op) for op in actions(case, "sandbox exec")]
 
 
 def refused(case: JsonObject) -> bool:
@@ -89,13 +96,13 @@ def owned(case: JsonObject, result: JsonObject) -> bool:
     )
 
 
-def actions(case: JsonObject, verb: str) -> list[list[str]]:
+def actions(case: JsonObject, verb: str) -> list[list[str | bool | list[str] | None]]:
     return [op for op in case["operations"] if op[:2] == ["openshell", verb]]
 
 
 def providers(case: JsonObject) -> bool:
     return len(actions(case, "profile import")) == 3 and sorted(
-        op[4] for op in actions(case, "provider create")
+        resource(op) for op in actions(case, "provider create")
     ) == ["github-read", "github-write", "jira-read", "jira-write", "openai"]
 
 
@@ -301,7 +308,7 @@ def verify(name: str, cases: list[JsonObject]) -> bool | None:
         return (
             owned(v, calls[0])
             and upload[4] == download[4]
-            and bool(re.fullmatch(r"/sandbox/[a-f0-9]{32}\.json", upload[4]))
+            and bool(re.fullmatch(r"/sandbox/[a-f0-9]{32}\.json", resource(upload)))
             and faults(broken)
             == dict.fromkeys(
                 (
@@ -342,7 +349,7 @@ def verify(name: str, cases: list[JsonObject]) -> bool | None:
             owned(v, calls[0])
             and "sandbox provider list" in checks
             and checks.count("policy get") == 2
-            and {op[4] for op in actions(v, "policy get")} == {"--base", "--full"}
+            and {resource(op) for op in actions(v, "policy get")} == {"--base", "--full"}
             and faults(changed)
             == dict.fromkeys(
                 (

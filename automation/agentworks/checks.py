@@ -2,16 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from .contracts import load_record
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from .contracts import JsonObject
-    from .gateway import Workspace
-    from .github import Store
 import json
 import re
 import subprocess
@@ -19,10 +9,18 @@ import time
 from typing import TYPE_CHECKING
 
 from . import delivery, followup, gateway, jobs, ownership, release, results, review, watchers
+from .contracts import is_object, load_record
 
 if TYPE_CHECKING:
-    from observe import PROMOTE, seconds
+    from collections.abc import Callable
+
+    from observe import PROMOTE, Signal, seconds
     from observe import Source as Evidence
+
+    from .contracts import Config, JsonObject
+    from .gateway import Workspace
+    from .github import Store
+
 else:
     from .observe import PROMOTE, seconds
     from .observe import Source as Evidence
@@ -32,9 +30,15 @@ class Source(Evidence):
     def __init__(
         self, command: list[str], record: JsonObject, workspace: Workspace | None = None
     ) -> None:
-        super().__init__(command, record)
+        super().__init__(command, {"draft": record["draft"], "github": record["github"]})
         self.record = record
         self.workspace = workspace
+
+    def fetch(self, path: str) -> JsonObject:
+        response = self.api(path)
+        if not is_object(response):
+            raise ValueError("Invalid GitHub response")
+        return response
 
     def write(self, operation: str, head: str, endpoint: str, body: object) -> None:
         from hashlib import sha256
@@ -42,6 +46,8 @@ class Source(Evidence):
         from . import roles
 
         workspace = self.workspace
+        if workspace is None:
+            raise ValueError("Missing writer workspace")
         sandbox = ownership.reserve(workspace, self.record["execution"], operation)
         scope = dict(
             kind=operation,
@@ -55,7 +61,9 @@ class Source(Evidence):
         gateway.create(workspace, sandbox, operation)
         try:
             gateway.inspect(workspace, sandbox, operation)
-            writer = Evidence(gateway.inside(workspace, sandbox), self.record)
+            writer = Evidence(
+                gateway.inside(workspace, sandbox), {"draft": self.draft, "github": self.owner}
+            )
             writer.read(head)
             if operation == "promotion" and not jobs.manual_merge(scope["target"], self.record):
                 raise ValueError("Check manual merge controls before promotion")
@@ -177,7 +185,7 @@ def rabbit(source: Source, record: JsonObject) -> bool | None:
 
 
 def disconnected(
-    source: Source, record: JsonObject, check: JsonObject, save: Callable[[], None]
+    source: Source, record: JsonObject, check: Signal, save: Callable[[], None]
 ) -> bool:
     url = check["url"] or ""
     path = "https://github.com/" + source.draft["destination"] + "/actions/runs/"
@@ -190,7 +198,7 @@ def disconnected(
         return False
     head = record["checks"]["head"]
     endpoint = source.root + "/actions/jobs/" + job[1]
-    details = source.api(endpoint)
+    details = source.fetch(endpoint)
     if details["head_sha"] != head or any(
         step["name"] != "Set up job" and step["conclusion"] != "skipped"
         for step in details["steps"]
@@ -289,7 +297,7 @@ def recheck(
     save: Callable[[], None],
 ) -> bool:
     state = record["checks"]
-    head = state["recheck"] or source.api(source.root + "/pulls/" + source.number)["head"]["sha"]
+    head = state["recheck"] or source.fetch(source.root + "/pulls/" + source.number)["head"]["sha"]
     if not re.fullmatch("[0-9a-f]{40}", head):
         raise ValueError("Invalid head")
     source.read(head)
@@ -398,7 +406,7 @@ def proceed(
 
 
 def advance(
-    repo: Store, path: str, config: JsonObject, files: dict[str, str], *, retry: bool = False
+    repo: Store, path: str, config: Config, files: dict[str, str], *, retry: bool = False
 ) -> None:
     data, sha = repo.read(path)
     record = load_record(data)

@@ -2,24 +2,23 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import TYPE_CHECKING
 
+from . import gateway, integration, results
 from .contracts import load_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from typing import Literal
 
-    from .contracts import JsonObject
+    from .contracts import Config, JsonObject
     from .github import Repository
     from .portfolio import IssueRepository
-import json
-import re
-
-from . import gateway, integration, results
 
 
-def eligible(view: IssueRepository, path: str, config: JsonObject, files: dict[str, str]) -> bool:
+def eligible(view: IssueRepository, path: str, config: Config, files: dict[str, str]) -> bool:
     data, token = view.read(path)
     node = load_record(data)
     if node["stage"] not in ("implement", "prerequisite") or not node["item"]["depends_on"]:
@@ -78,7 +77,7 @@ def pending(root: JsonObject) -> Iterator[tuple[str, str, str]]:
 def observe(
     repo: Repository,
     path: str,
-    config: JsonObject,
+    config: Config,
     record: JsonObject,
     files: dict[str, str],
     view_for: Callable[[str], IssueRepository],
@@ -95,7 +94,7 @@ def observe(
 
     gateway.inspect(workspace, consumer["sandbox"], "coding")
     source = checks.Source(gateway.inside(workspace, consumer["sandbox"]), record)
-    actual = source.api(source.root + "/pulls/" + source.number)
+    actual = source.fetch(source.root + "/pulls/" + source.number)
     draft = record["draft"]
     if (
         actual["html_url"] != url
@@ -117,7 +116,7 @@ def observe(
         if current["stage"] == "checks" and current["status"] == "queued":
             current.update(stage="closed", status="stopped")
             view.put(path, json.dumps(current).encode(), sha)
-    released = []
+    released: list[str] = []
     for identity, upstream in waiting:
         view = view_for(identity)
         data, sha = view.read(path)

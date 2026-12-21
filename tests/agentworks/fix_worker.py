@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agentworks.contracts import JsonObject
 import json
+from typing import TYPE_CHECKING
 
 import pagination as bug
 from bug_worker import DISCLOSURE, HOME, PRODUCT, TEST, check, commit, git, log
+
+if TYPE_CHECKING:
+    from agentworks.contracts import JsonObject
 
 
 def fix(task: JsonObject) -> JsonObject:
