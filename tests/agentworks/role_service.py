@@ -2,9 +2,9 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def event(home, operation, **report):
@@ -77,9 +77,12 @@ def execute(home, task, args):
         execution=task["execution"],
         tested=p.get("tested"),
     )
-    if (home / "mode").exists() and (home / "mode").read_text() == "attempt-writes":
-        if task["stage"] in ("validate", "implement", "verify", "Spec", "Standards"):
-            subprocess.run([sys.executable, __file__, task["stage"]], check=True)
+    if (
+        (home / "mode").exists()
+        and (home / "mode").read_text() == "attempt-writes"
+        and task["stage"] in ("validate", "implement", "verify", "Spec", "Standards")
+    ):
+        subprocess.run([sys.executable, __file__, task["stage"]], check=True)
 
 
 def jira_proxy():
@@ -190,8 +193,9 @@ if __name__ == "__main__":
 
 
 def jira_task(task, complete):
-    from bug_worker import DISCLOSURE, HOME, MODE, log, JIRA
     import tomllib
+
+    from bug_worker import DISCLOSURE, HOME, JIRA, MODE, log
 
     p = json.loads(Path("assignment.json").read_bytes())["permission"]
     assert p == task["permission"] and p["kind"] == "jira"

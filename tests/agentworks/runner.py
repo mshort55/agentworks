@@ -1,15 +1,15 @@
 """Controlled GitHub Actions contexts for isolated delivery scenarios."""
 
-from hashlib import sha256
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 
 
 def serve(test, home):
     if "OFFLINE_CODEX" in os.environ:
-        from acceptance.loopback import enable_loopback
         import jira_fixture
+        from acceptance.loopback import enable_loopback
 
         enable_loopback()
         jira_fixture.start(test, home)

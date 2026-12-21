@@ -1,4 +1,5 @@
 """Private sandbox reservations survive a lost CLI reply or an interrupted job."""
+
 import json
 import re
 import secrets
@@ -7,7 +8,10 @@ from .github import Repository
 
 
 def scope(config):
-    return {key: config[key] for key in ("installation", "gateway_id", "workspace", "workspace_id", "image")}
+    return {
+        key: config[key]
+        for key in ("installation", "gateway_id", "workspace", "workspace_id", "image")
+    }
 
 
 def valid_id(value):
@@ -30,8 +34,15 @@ def reserve(workspace, execution, role):
     """Claim a fresh DNS label and index it before any gateway mutation."""
     repo = Repository(workspace.config["owner"])
     name = "aw-" + secrets.token_hex(8)
-    record = dict(scope(workspace.config), name=name, execution=execution, role=role,
-                  marker=secrets.token_hex(16), attempted=False, id=None)
+    record = dict(
+        scope(workspace.config),
+        name=name,
+        execution=execution,
+        role=role,
+        marker=secrets.token_hex(16),
+        attempted=False,
+        id=None,
+    )
     raw, sha = repo.read(index(execution))
     names = json.loads(raw or "[]")
     # An existing name or a concurrent index change must abort this launch.
@@ -43,12 +54,16 @@ def reserve(workspace, execution, role):
 def read(repo, config, name):
     raw, sha = repo.read(path(name))
     saved = json.loads(raw or "{}")
-    if (not isinstance(saved, dict) or saved.get("name") != name
-            or any(saved.get(k) != v for k, v in scope(config).items())
-            or not isinstance(saved.get("marker"), str)
-            or not re.fullmatch("[a-f0-9]{32}", saved["marker"])
-            or type(saved.get("attempted")) is not bool or "id" not in saved
-            or saved["id"] is not None and (not saved["attempted"] or not valid_id(saved["id"]))):
+    if (
+        not isinstance(saved, dict)
+        or saved.get("name") != name
+        or any(saved.get(k) != v for k, v in scope(config).items())
+        or not isinstance(saved.get("marker"), str)
+        or not re.fullmatch("[a-f0-9]{32}", saved["marker"])
+        or type(saved.get("attempted")) is not bool
+        or "id" not in saved
+        or (saved["id"] is not None and (not saved["attempted"] or not valid_id(saved["id"])))
+    ):
         raise ValueError("Cannot verify sandbox reservation")
     return saved, sha
 
@@ -88,12 +103,16 @@ def verify(workspace, name, metadata):
     """Bind the first matching observation. A name alone never proves ownership."""
     repo = Repository(workspace.config["owner"])
     saved, sha = read(repo, workspace.config, name)
-    if (not saved["attempted"] or not isinstance(metadata, dict)
-            or metadata.get("name") != name or metadata.get("workspace") != saved["workspace"]
-            or not isinstance(metadata.get("annotations"), dict)
-            or metadata["annotations"].get("agentworks") != saved["marker"]
-            or not valid_id(metadata.get("id"))
-            or saved["id"] not in (None, metadata["id"])):
+    if (
+        not saved["attempted"]
+        or not isinstance(metadata, dict)
+        or metadata.get("name") != name
+        or metadata.get("workspace") != saved["workspace"]
+        or not isinstance(metadata.get("annotations"), dict)
+        or metadata["annotations"].get("agentworks") != saved["marker"]
+        or not valid_id(metadata.get("id"))
+        or saved["id"] not in (None, metadata["id"])
+    ):
         raise ValueError("Cannot verify sandbox ownership")
     if saved["id"] is None:
         saved["id"] = metadata["id"]

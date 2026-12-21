@@ -1,12 +1,12 @@
 """Delivery continuity across managed release upgrades."""
 
 import json
-from skill_inputs import expected as expected_inputs
 import shutil
 import subprocess
 
 import test_checks
 import test_factory
+from skill_inputs import expected as expected_inputs
 from test_delivery import DeliveryFixture
 
 

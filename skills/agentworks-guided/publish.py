@@ -1,4 +1,5 @@
 """Bind a Guided publication to the exact change displayed in the session."""
+
 import argparse
 import hashlib
 import json
@@ -32,47 +33,82 @@ def issue_keys(change):
     children = change.get("children", [])
     require(isinstance(children, list), "Confirm contributing children")
     keys = [change["issue"], *children]
-    require(all(isinstance(key, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*-[1-9]\d*", key)
-                for key in keys) and len(keys) == len(set(keys)), "Invalid Jira issue list")
+    require(
+        all(isinstance(key, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*-[1-9]\d*", key) for key in keys)
+        and len(keys) == len(set(keys)),
+        "Invalid Jira issue list",
+    )
     return keys
 
 
 def verify(change):
-    for field in ("branch", "base", "remote", "source", "target", "issue", "title", "documentation"):
+    for field in (
+        "branch",
+        "base",
+        "remote",
+        "source",
+        "target",
+        "issue",
+        "title",
+        "documentation",
+    ):
         require(change[field].strip(), f"Missing {field}")
     for repo in (change["source"], change["target"]):
-        require(re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo)
-                and repo.split("/")[1] not in (".", ".."), "Invalid repository")
+        require(
+            re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo)
+            and repo.split("/")[1] not in (".", ".."),
+            "Invalid repository",
+        )
     for ref in (change["branch"], change["base"]):
         require(command("git", "check-ref-format", "--branch", ref) == ref, "Use a literal branch")
-    require(re.fullmatch(r"[\w.-]+", change["remote"]) and not change["remote"].startswith("-"),
-            "Invalid push remote")
+    require(
+        re.fullmatch(r"[\w.-]+", change["remote"]) and not change["remote"].startswith("-"),
+        "Invalid push remote",
+    )
     url = push_url(lambda *args: command("git", *args), change["remote"], change["source"])
-    require((change["source"].lower(), change["branch"]) != (change["target"].lower(), change["base"]),
-            "Refusing push to the PR base")
+    require(
+        (change["source"].lower(), change["branch"]) != (change["target"].lower(), change["base"]),
+        "Refusing push to the PR base",
+    )
     start, head = change["start"], change["head"]
-    require(re.fullmatch(r"[a-f0-9]{40}", start) and command("git", "rev-parse", "HEAD") == head
-            and start != head and command("git", "branch", "--show-current") == change["branch"]
-            and not command("git", "status", "--porcelain"), "Check branch, clean tree and tested head")
+    require(
+        re.fullmatch(r"[a-f0-9]{40}", start)
+        and command("git", "rev-parse", "HEAD") == head
+        and start != head
+        and command("git", "branch", "--show-current") == change["branch"]
+        and not command("git", "status", "--porcelain"),
+        "Check branch, clean tree and tested head",
+    )
     command("git", "merge-base", "--is-ancestor", start, head)
     checks = change["checks"]
-    require(isinstance(checks, dict) and checks and
-            all(name.strip() and type(code) is int and code == 0 for name, code in checks.items()),
-            "Required checks missing or failing")
+    require(
+        isinstance(checks, dict)
+        and checks
+        and all(name.strip() and type(code) is int and code == 0 for name, code in checks.items()),
+        "Required checks missing or failing",
+    )
     issue = change["issue"]
     keys = issue_keys(change)
     body = change["body"]
-    require(body.startswith(CREDIT + ".\n\n") and body.count(CREDIT) == 1
-            and re.search(r"https://\S+/" + issue + r"\b", body), "Check PR disclosure and Jira link")
+    require(
+        body.startswith(CREDIT + ".\n\n")
+        and body.count(CREDIT) == 1
+        and re.search(r"https://\S+/" + issue + r"\b", body),
+        "Check PR disclosure and Jira link",
+    )
     require(type(change["signing"]) is bool, "Confirm signing requirements")
     signing = command("git", "config", "--bool", "--default=false", "commit.gpgsign") == "true"
     for sha in command("git", "rev-list", f"{start}..{head}").splitlines():
         lines = command("git", "show", "-s", "--format=%B", sha).splitlines()
         committer = command("git", "show", "-s", "--format=%cn <%ce>", sha)
         references = [line for line in lines if line.startswith("Jira:")]
-        require(len(references) == 1 and references[0] in {f"Jira: {key}" for key in keys}
-                and CREDIT in lines and
-                f"Signed-off-by: {committer}" in lines, f"Invalid commit metadata at {sha}")
+        require(
+            len(references) == 1
+            and references[0] in {f"Jira: {key}" for key in keys}
+            and CREDIT in lines
+            and f"Signed-off-by: {committer}" in lines,
+            f"Invalid commit metadata at {sha}",
+        )
         if change["signing"] or signing:
             command("git", "verify-commit", sha)
     return url
@@ -92,8 +128,23 @@ def publish(change, action, remote):
     endpoint = f"repos/{target}/pulls"
     qualified = source.split("/")[0] + ":" + branch
     if action in ("push", "draft"):
-        pages = json.loads(command("gh", "api", endpoint, "--hostname", "github.com", "--method", "GET",
-                                   "-f", f"head={qualified}", "-f", "state=all", "--paginate", "--slurp"))
+        pages = json.loads(
+            command(
+                "gh",
+                "api",
+                endpoint,
+                "--hostname",
+                "github.com",
+                "--method",
+                "GET",
+                "-f",
+                f"head={qualified}",
+                "-f",
+                "state=all",
+                "--paginate",
+                "--slurp",
+            )
+        )
         require(pages and all(isinstance(page, list) for page in pages), "Incomplete PR history")
         matches = [pr for page in pages for pr in page]
         require(len(matches) <= 1, "Ambiguous draft history")
@@ -107,21 +158,44 @@ def publish(change, action, remote):
     if matches:
         pr = matches[0]
     else:
-        new = dict(head=qualified if source != target else branch, base=change["base"],
-                   title=change["title"], body=change["body"], draft=True)
+        new = dict(
+            head=qualified if source != target else branch,
+            base=change["base"],
+            title=change["title"],
+            body=change["body"],
+            draft=True,
+        )
         if source != target:
             new["head_repo"] = source.split("/")[1]
-        pr = json.loads(command("gh", "api", endpoint, "--hostname", "github.com", "--input", "-",
-                                data=json.dumps(new)))
+        pr = json.loads(
+            command(
+                "gh",
+                "api",
+                endpoint,
+                "--hostname",
+                "github.com",
+                "--input",
+                "-",
+                data=json.dumps(new),
+            )
+        )
     number = pr["number"]
     require(type(number) is int and number > 0, "Invalid draft number")
     saved = json.loads(command("gh", "api", f"{endpoint}/{number}", "--hostname", "github.com"))
     url = f"https://github.com/{target}/pull/{number}"
-    require(saved["html_url"] == url and saved["draft"] is True and saved["state"] == "open"
-            and saved["head"]["repo"]["full_name"] == source and saved["head"]["ref"] == branch
-            and saved["head"]["sha"] == sha and saved["base"]["repo"]["full_name"] == target
-            and saved["base"]["ref"] == change["base"] and saved["title"] == change["title"]
-            and saved["body"] == change["body"], "Unverified draft. Stop before Jira linking or review.")
+    require(
+        saved["html_url"] == url
+        and saved["draft"] is True
+        and saved["state"] == "open"
+        and saved["head"]["repo"]["full_name"] == source
+        and saved["head"]["ref"] == branch
+        and saved["head"]["sha"] == sha
+        and saved["base"]["repo"]["full_name"] == target
+        and saved["base"]["ref"] == change["base"]
+        and saved["title"] == change["title"]
+        and saved["body"] == change["body"],
+        "Unverified draft. Stop before Jira linking or review.",
+    )
     return dict(url=url, head=sha, issue=change["issue"])
 
 
@@ -133,12 +207,18 @@ def main():
     change = json.load(sys.stdin)
     remote = verify(change)
     preview = dict(change=change, push_url=remote)
+
     def approval(action):
-        return hashlib.sha256(json.dumps(dict(preview, action=action), sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps(dict(preview, action=action), sort_keys=True).encode()
+        ).hexdigest()
 
     if args.action == "preview":
         return dict(**preview, digest=approval("draft"), push_digest=approval("push"))
-    require(args.approved_digest == approval(args.action), "Changed or missing preview. Obtain fresh approval.")
+    require(
+        args.approved_digest == approval(args.action),
+        "Changed or missing preview. Obtain fresh approval.",
+    )
     return publish(change, args.action, remote)
 
 

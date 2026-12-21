@@ -1,4 +1,5 @@
 """Release a primary only on verified upstream evidence."""
+
 import json
 import re
 
@@ -17,8 +18,10 @@ def eligible(view, path, config, files):
     for edge in node["item"]["depends_on"]:
         condition, identity = edge.split(":")
         source = issues[identity]
-        gates.setdefault(identity, dict(condition=condition, target=source["item"]["target"],
-                                        base=source["item"]["base"]))
+        gates.setdefault(
+            identity,
+            dict(condition=condition, target=source["item"]["target"], base=source["item"]["base"]),
+        )
     if node["stage"] == "prerequisite" and node["status"] != "queued":
         return False
     node.update(stage="prerequisite", status="queued")
@@ -28,7 +31,9 @@ def eligible(view, path, config, files):
         if not all("issue" in issues[upstream] for upstream in gates):
             save()
             return False
-        node["prerequisites"] = {issues[k]["issue"]["key"]: value["condition"] for k, value in gates.items()}
+        node["prerequisites"] = {
+            issues[k]["issue"]["key"]: value["condition"] for k, value in gates.items()
+        }
         integration.run_step(gateway.connect(config), node, node, "links", files, save)
         if "linked" not in node:
             return False
@@ -67,12 +72,16 @@ def observe(repo, path, config, record, files, view_for):
     workspace = gateway.connect(config)
     consumer = root["issues"][waiting[0][0]]
     from . import checks
+
     gateway.inspect(workspace, consumer["sandbox"], "coding")
     source = checks.Source(gateway.inside(workspace, consumer["sandbox"]), record)
     actual = source.api(source.root + "/pulls/" + source.number)
     draft = record["draft"]
-    if (actual["html_url"] != url or actual["base"]["repo"]["full_name"] != draft["destination"]
-            or actual["base"]["ref"] != draft["base"]):
+    if (
+        actual["html_url"] != url
+        or actual["base"]["repo"]["full_name"] != draft["destination"]
+        or actual["base"]["ref"] != draft["base"]
+    ):
         raise ValueError("Unexpected dependency PR")
     if actual["state"] == "open":
         return False
@@ -95,6 +104,7 @@ def observe(repo, path, config, record, files, view_for):
         node = json.loads(data)
         if node["revision"] != record["revision"]:
             from . import controls
+
             files = controls.snapshot(repo, node)
         gate = node["gates"][upstream]
         if gate.get("closed") or gate.get("merge") or node["stage"] != "prerequisite":

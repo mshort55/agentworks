@@ -2,15 +2,16 @@
 """Controlled GitHub, Actions, OpenShell and model responses."""
 
 import json
-import runner as actions_runner
-import worker_service
-import time
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from pathlib import Path
+
+import runner as actions_runner
+import worker_service
 
 root = Path(sys.argv[0]).absolute().parent
 home = Path.home()
@@ -178,7 +179,7 @@ def dispatch(checkout, key):
 if name in ("openshell", "codex") and (
     (root / "delivery").exists() or (root / "delivery-job").exists()
 ):
-    import service  # noqa: F401 - dispatch the controlled service on import
+    import service
 
 if name == "gh":
     if args[0] == "dispatch":
@@ -190,6 +191,7 @@ if name == "gh":
     assert "AGENTWORKS_AUDIT_TOKEN" not in os.environ
     if "/contents/setup/evidence/" in args[1]:
         import base64
+
         import permissions_fixture
 
         state = json.loads((root / ".config/agentworks/installation-11.json").read_bytes())
@@ -352,7 +354,7 @@ if name == "gh":
         sys.exit(1)
     # Delivery regressions can dispatch concurrent, interrupted or replayed jobs.
     if (root / "delivery").exists() and ("/actions/runs/" in path or "/contents/requests/" in path):
-        import service  # noqa: F401 - dispatch the controlled service on import
+        import service
     if "/actions/runs/" in path and path.endswith("/jobs"):
         reply(actions_runner.running(json.loads((root / "run").read_bytes()), failure))
     if "/actions/runs/" in path:

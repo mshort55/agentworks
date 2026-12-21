@@ -1,13 +1,13 @@
 """Run independent contributions together. Only Actions advances the shared ref."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import json
 import re
 import subprocess
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import delivery, gateway, results, review
 from .github import api
-
 
 STATUS = """Use $org-issues and Jira MCP only for the named verified issue.
 Read status and visibility before any transition. Never close. Skip a redundant
@@ -67,13 +67,17 @@ clean HEAD. Continue while new evidence narrows the cause. If blocked, propose o
 attributed decision brief on the verified issue with evidence and alternatives,
 wait with its proposed discussion URL. Return key, status, start, tested (exact
 SHA) and checks (command to passed).""",
-    "transition": STATUS + """Move only the integrated child to Review, never
+    "transition": STATUS
+    + """Move only the integrated child to Review, never
 Code Review. Return key and status.""",
 }
-GOALS["resolve"] = GOALS["contribute"] + """
+GOALS["resolve"] = (
+    GOALS["contribute"]
+    + """
 You are a fresh integration agent. Resolve the recorded conflict using both
 sides and approved scope only. If ambiguous leave the integration ref unchanged
 and ask as above. Test the resolution. Do not hand the conflict back."""
+)
 ERRORS = (ValueError, TypeError, OSError, KeyError, subprocess.CalledProcessError)
 
 
@@ -87,7 +91,9 @@ def status(node, evidence, expected):
     if "warning" in evidence:
         results.required(evidence, "warning")
     key = node["issue"]["key"]
-    if evidence["key"] != key or (evidence["status"] != expected and key not in evidence.get("warning", "")):
+    if evidence["key"] != key or (
+        evidence["status"] != expected and key not in evidence.get("warning", "")
+    ):
         raise ValueError("Unverified Jira transition")
 
 
@@ -101,24 +107,38 @@ def perform(workspace, record, node, stage, files):
 Verify the root cause and include cause and before (redacted failure evidence)."""
     task = dict(node, stage=stage, goal=goal)
     if worker:
-        task.update(primary=record["issue"], contributions=[
-            dict(item=c["item"], tested=c["integrated"]) for c in record["children"].values()
-            if "integrated" in c])
+        task.update(
+            primary=record["issue"],
+            contributions=[
+                dict(item=c["item"], tested=c["integrated"])
+                for c in record["children"].values()
+                if "integrated" in c
+            ],
+        )
     session = dict(directory=node.get("directory"), thread=node.get("thread"))
     if not session["thread"]:
         session.pop("thread")
     try:
-        raw = gateway.execute(workspace, task, files, retained=record["sandbox"],
-                              session=session if worker else None)
+        raw = gateway.execute(
+            workspace, task, files, retained=record["sandbox"], session=session if worker else None
+        )
         return results.current(task, raw), session.get("thread")
     except gateway.Interrupted:
         return None, None
 
 
 def begin(node, stage):
-    node.update(status="running", operation=stage, execution=uuid.uuid4().hex, attempt=review.attempt())
-    node["history"].append(dict(at=results.timestamp(), stage=stage, started=node["execution"],
-                                recovery=node.get("recovery", False)))
+    node.update(
+        status="running", operation=stage, execution=uuid.uuid4().hex, attempt=review.attempt()
+    )
+    node["history"].append(
+        dict(
+            at=results.timestamp(),
+            stage=stage,
+            started=node["execution"],
+            recovery=node.get("recovery", False),
+        )
+    )
 
 
 def finish(node, response):
@@ -135,14 +155,20 @@ def finish(node, response):
         if "error" in task:
             node["error"] = task["error"]
         discussion = result["evidence"].get("discussion", "")
-        if re.fullmatch(r"https://[^/]+/browse/" + node["issue"]["key"] + r"(?:[?#]\S+)?", discussion):
+        if re.fullmatch(
+            r"https://[^/]+/browse/" + node["issue"]["key"] + r"(?:[?#]\S+)?", discussion
+        ):
             node["blocker"]["discussion"] = discussion
         return
     evidence = result["evidence"]
     if result["outcome"] == "conflict" and node["operation"] == "contribute":
         results.only(evidence, "key", "start", "files")
-        if (evidence.get("key") != node["issue"]["key"] or evidence.get("start") != node["start"]
-                or not results.strings(evidence.get("files")) or not evidence["files"]):
+        if (
+            evidence.get("key") != node["issue"]["key"]
+            or evidence.get("start") != node["start"]
+            or not results.strings(evidence.get("files"))
+            or not evidence["files"]
+        ):
             raise ValueError("Unverified conflict")
         node["conflict"] = evidence
         node.pop("thread", None)
@@ -180,7 +206,16 @@ def finish(node, response):
         else:
             raise ValueError("Unsupported replacement decision")
     elif node["operation"] == "release":
-        results.only(evidence, "key", "merge", "version", "package", "command", "contains_change", "installed")
+        results.only(
+            evidence,
+            "key",
+            "merge",
+            "version",
+            "package",
+            "command",
+            "contains_change",
+            "installed",
+        )
         results.required(evidence, "version", "package", "command")
         results.confirmed(evidence, "contains_change", "installed")
         gate = node["gates"][node["upstream"]]
@@ -196,9 +231,11 @@ def finish(node, response):
         results.required(evidence, *fields)
         status(node, evidence, "In Progress")
         results.required(evidence, "start", "push_remote")
-        if (not re.fullmatch("[0-9a-f]{40}", evidence["start"])
-                or not re.fullmatch(r"[\w.][\w.-]*", evidence["push_remote"])
-                or node["item"].get("push_remote", evidence["push_remote"]) != evidence["push_remote"]):
+        if (
+            not re.fullmatch("[0-9a-f]{40}", evidence["start"])
+            or not re.fullmatch(r"[\w.][\w.-]*", evidence["push_remote"])
+            or node["item"].get("push_remote", evidence["push_remote"]) != evidence["push_remote"]
+        ):
             raise ValueError("Invalid integration checkout")
         node["prepare"] = evidence
     elif node["operation"] == "regression":
@@ -209,7 +246,10 @@ def finish(node, response):
     elif node["operation"] == "links":
         results.only(evidence, "key", "prerequisites", "links_verified", "disclosure_verified")
         results.confirmed(evidence, "links_verified", "disclosure_verified")
-        if (evidence["key"] != node["issue"]["key"] or evidence["prerequisites"] != node["prerequisites"]):
+        if (
+            evidence["key"] != node["issue"]["key"]
+            or evidence["prerequisites"] != node["prerequisites"]
+        ):
             raise ValueError("Unverified Blocks links")
         node["linked"] = evidence
     elif node["operation"] == "transition":
@@ -217,7 +257,10 @@ def finish(node, response):
         status(node, evidence, "Review")
         node.update(transition=evidence, stage="integrated")
     node["history"].append(dict(at=results.timestamp(), result=result))
-    node.update(status="complete" if node["stage"] in ("dropped", "integrated") else "queued", recovery=False)
+    node.update(
+        status="complete" if node["stage"] in ("dropped", "integrated") else "queued",
+        recovery=False,
+    )
 
 
 def run_step(workspace, record, node, stage, files, save):
@@ -237,8 +280,11 @@ def advance_ref(child, read, ref, save):
     value = child["candidate"]
     start, tested = value["start"], value["tested"]
     directory = child["directory"]
-    if (read(directory, "rev-parse", "HEAD") != tested or read(directory, "status", "--porcelain")
-            or read(directory, "branch", "--show-current") != directory):
+    if (
+        read(directory, "rev-parse", "HEAD") != tested
+        or read(directory, "status", "--porcelain")
+        or read(directory, "branch", "--show-current") != directory
+    ):
         raise ValueError("Incorrect or dirty child checkout")
     read(directory, "merge-base", "--is-ancestor", start, tested)
     tip = read("product", "rev-parse", ref)
@@ -298,9 +344,15 @@ def combine(repo, path, config, files):
         branch = item["branch"]
         ref = "refs/heads/" + branch
         if not record.get("prepare"):
-            if not any(child.get("issue") and child["status"] == "queued" and
-                       all("integrated" in children[edge.split(":")[1]] for edge in child["item"]["depends_on"])
-                       for child in children.values()):
+            if not any(
+                child.get("issue")
+                and child["status"] == "queued"
+                and all(
+                    "integrated" in children[edge.split(":")[1]]
+                    for edge in child["item"]["depends_on"]
+                )
+                for child in children.values()
+            ):
                 return
             run_step(workspace, record, record, "prepare", files, save)
         if record["status"] != "queued":
@@ -339,13 +391,23 @@ def combine(repo, path, config, files):
                 node["start"] = read("product", "rev-parse", ref)
                 if not node.get("directory"):
                     directory = "child-" + uuid.uuid4().hex
-                    read("product", "worktree", "add", "-qb", directory, "../" + directory, node["start"])
+                    read(
+                        "product",
+                        "worktree",
+                        "add",
+                        "-qb",
+                        directory,
+                        "../" + directory,
+                        node["start"],
+                    )
                     node["directory"] = directory
                 begin(node, "resolve" if node.get("conflict") else "contribute")
             save()
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                pending = {pool.submit(perform, workspace, record, node, node["operation"], files): node
-                           for node in batch}
+                pending = {
+                    pool.submit(perform, workspace, record, node, node["operation"], files): node
+                    for node in batch
+                }
                 for job in as_completed(pending):
                     node = pending[job]
                     try:
@@ -354,20 +416,30 @@ def combine(repo, path, config, files):
                         if "candidate" in node:
                             advance_ref(node, read, ref, save)
                     except ERRORS as exc:
-                        node.update(status="failed", error=f"Contribution: {exc}. Inspect before Retry.")
+                        node.update(
+                            status="failed", error=f"Contribution: {exc}. Inspect before Retry."
+                        )
                     save()
         if all(child.get("transition") for child in children.values()):
             read("product", "switch", branch)
             head = read("product", "rev-parse", ref)
             for child in children.values():
                 read("product", "merge-base", "--is-ancestor", child["integrated"]["tested"], head)
-            latest = next((c["integrated"] for c in children.values()
-                           if c["integrated"]["tested"] == head), None)
+            latest = next(
+                (c["integrated"] for c in children.values() if c["integrated"]["tested"] == head),
+                None,
+            )
             if not latest:
                 raise ValueError("Unverified integration head")
-            record["implementation"] = dict(record["prepare"], tested=head, branch=branch, checks=latest["checks"],
-                                             base=item["base"], destination=item["target"],
-                                             push_target=item["push_target"])
+            record["implementation"] = dict(
+                record["prepare"],
+                tested=head,
+                branch=branch,
+                checks=latest["checks"],
+                base=item["base"],
+                destination=item["target"],
+                push_target=item["push_target"],
+            )
             if item["type"] == "Bug":
                 run_step(workspace, record, record, "regression", files, save)
                 if record["status"] != "queued":

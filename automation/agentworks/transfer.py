@@ -1,12 +1,13 @@
 """Coordinate a one-use OpenShell service. Only the sandboxes handle Git data."""
-from contextlib import contextmanager
-from hashlib import sha256
+
 import json
-from pathlib import Path
 import re
 import secrets
 import select
 import subprocess
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
 
 from . import gateway, git_transfer, hosted, openshell, ownership, sandbox, targets
 from .github import Repository
@@ -14,7 +15,9 @@ from .github import Repository
 
 def require(condition):
     if not condition:
-        raise ValueError("Unverified private transfer. Inspect retained work and service access before Retry.")
+        raise ValueError(
+            "Unverified private transfer. Inspect retained work and service access before Retry."
+        )
 
 
 def host(config, source):
@@ -25,23 +28,46 @@ def host(config, source):
 
 
 def route(config, permission):
-    endpoint = dict(host=host(config, permission["source"]), port=443, protocol="rest",
-                    enforcement="enforce", rules=[dict(allow=dict(method="GET", path="/pack"))])
+    endpoint = dict(
+        host=host(config, permission["source"]),
+        port=443,
+        protocol="rest",
+        enforcement="enforce",
+        rules=[dict(allow=dict(method="GET", path="/pack"))],
+    )
     target = permission["push_target"]
-    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", target)
-            and not set(target.split("/")) & {".", ".."})
-    rules = [dict(allow=dict(method=method, path=f"/{target}.git/{path}"))
-             for method, path in (("GET", "info/refs"), ("POST", "git-receive-pack"), ("POST", "git-upload-pack"))]
+    require(
+        re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", target)
+        and not set(target.split("/")) & {".", ".."}
+    )
+    rules = [
+        dict(allow=dict(method=method, path=f"/{target}.git/{path}"))
+        for method, path in (
+            ("GET", "info/refs"),
+            ("POST", "git-receive-pack"),
+            ("POST", "git-upload-pack"),
+        )
+    ]
     remote = dict(host="github.com", port=443, protocol="rest", enforcement="enforce", rules=rules)
-    return dict(transfer=dict(name="transfer", endpoints=[endpoint], binaries=[dict(path="/usr/bin/python3.12")]),
-                publish=dict(name="publish", endpoints=[remote], binaries=[dict(path="/usr/lib/git-core/git-remote-http")]))
+    return dict(
+        transfer=dict(
+            name="transfer", endpoints=[endpoint], binaries=[dict(path="/usr/bin/python3.12")]
+        ),
+        publish=dict(
+            name="publish",
+            endpoints=[remote],
+            binaries=[dict(path="/usr/lib/git-core/git-remote-http")],
+        ),
+    )
 
 
 def phase(workspace, name):
     actual = sandbox.get(workspace, name)
     claim = ownership.verify(workspace, name, actual)
-    require(claim["role"] == actual["labels"]["role"] == "coding"
-            and actual["annotations"]["image"] == workspace.config["image"])
+    require(
+        claim["role"] == actual["labels"]["role"] == "coding"
+        and actual["annotations"]["image"] == workspace.config["image"]
+    )
     return actual["phase"]
 
 
@@ -51,14 +77,19 @@ def stop(workspace, name):
             openshell.run(*workspace.command, "stop", name)
             require(phase(workspace, name) == "Stopped")
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, hosted.Blocked):
-        raise ValueError("Cannot verify coding sandbox termination. Inspect retained work before Retry.") from None
+        raise ValueError(
+            "Cannot verify coding sandbox termination. Inspect retained work before Retry."
+        ) from None
 
 
 def services(workspace, name):
     raw = openshell.run(*workspace.command[:-1], "service", "list", name, "-o", "json")
     value = json.loads(raw, object_pairs_hook=openshell.unique)
-    require(value.keys() == {"services", "next_page_token"} and value["next_page_token"] == ""
-            and isinstance(value["services"], list))
+    require(
+        value.keys() == {"services", "next_page_token"}
+        and value["next_page_token"] == ""
+        and isinstance(value["services"], list)
+    )
     return value["services"]
 
 
@@ -97,24 +128,41 @@ def worker(workspace, name, operation):
 
 
 def request(permission):
-    return {key: permission[key] for key in
-            ("branch", "push_target", "push_remote", "start", "expected", "tested", "signing_required", "signer")}
+    return {
+        key: permission[key]
+        for key in (
+            "branch",
+            "push_target",
+            "push_remote",
+            "start",
+            "expected",
+            "tested",
+            "signing_required",
+            "signer",
+        )
+    }
 
 
 @contextmanager
 def exporter(workspace, name, permission, token):
     command = worker(workspace, name, "export")
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+    with subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as proc:
         try:
             req = dict(request(permission), verifier=sha256(token.encode()).hexdigest())
             proc.stdin.write(json.dumps(req).encode())
             proc.stdin.close()
             require(select.select([proc.stdout], [], [], 120)[0])
             value = json.loads(proc.stdout.readline(256), object_pairs_hook=openshell.unique)
-            require(value.keys() == {"port", "size", "digest"}
-                    and type(value["port"]) is int and 1024 <= value["port"] <= 65535
-                    and type(value["size"]) is int and 0 < value["size"] <= git_transfer.LIMIT
-                    and re.fullmatch("[0-9a-f]{64}", value["digest"]))
+            require(
+                value.keys() == {"port", "size", "digest"}
+                and type(value["port"]) is int
+                and 1024 <= value["port"] <= 65535
+                and type(value["size"]) is int
+                and 0 < value["size"] <= git_transfer.LIMIT
+                and re.fullmatch("[0-9a-f]{64}", value["digest"])
+            )
             yield value
             require(proc.wait(timeout=30) == 0)
         finally:
@@ -127,8 +175,13 @@ def handoff(workspace, permission, publisher_name):
     try:
         dest = ownership.lookup(workspace, publisher_name)
         source = ownership.lookup(workspace, name)
-        require(dest["role"] == "publisher" and source["role"] == "coding"
-                and dest["id"] and source["id"] and dest["id"] != source["id"])
+        require(
+            dest["role"] == "publisher"
+            and source["role"] == "coding"
+            and dest["id"]
+            and source["id"]
+            and dest["id"] != source["id"]
+        )
         stop(workspace, name)
         origin = host(workspace.config, name)
         token = secrets.token_hex(32)
@@ -138,23 +191,60 @@ def handoff(workspace, permission, publisher_name):
             require(not services(workspace, name))
             with exporter(workspace, name, permission, token) as data:
                 url = "https://" + origin + "/"
-                endpoint = dict(service="git", workspace=workspace.config["workspace"], sandbox=name,
-                                authorization_mode="bearer_passthrough", url=url, application_url=url,
-                                gateway_url="", target_port=data["port"])
+                endpoint = dict(
+                    service="git",
+                    workspace=workspace.config["workspace"],
+                    sandbox=name,
+                    authorization_mode="bearer_passthrough",
+                    url=url,
+                    application_url=url,
+                    gateway_url="",
+                    target_port=data["port"],
+                )
                 record(workspace, name, None, endpoint)
                 require(phase(workspace, name) == "Ready")
-                openshell.run(*workspace.command[:-1], "service", "expose", name, str(data["port"]), "git",
-                              "--authorization-mode", "bearer-passthrough")
+                openshell.run(
+                    *workspace.command[:-1],
+                    "service",
+                    "expose",
+                    name,
+                    str(data["port"]),
+                    "git",
+                    "--authorization-mode",
+                    "bearer-passthrough",
+                )
                 require(services(workspace, name) == [endpoint])
-                payload = dict(request(permission), host=origin, token=token, size=data["size"], digest=data["digest"])
-                result = subprocess.run(worker(workspace, publisher_name, "receive"), input=json.dumps(payload),
-                                        check=True, timeout=120, capture_output=True, text=True)
+                payload = dict(
+                    request(permission),
+                    host=origin,
+                    token=token,
+                    size=data["size"],
+                    digest=data["digest"],
+                )
+                result = subprocess.run(
+                    worker(workspace, publisher_name, "receive"),
+                    input=json.dumps(payload),
+                    check=True,
+                    timeout=120,
+                    capture_output=True,
+                    text=True,
+                )
                 require(result.stdout == permission["tested"] + "\n")
         finally:
             stop(workspace, name)
             cleanup(workspace, name)
-    except (OSError, subprocess.SubprocessError, TypeError, AttributeError, KeyError, hosted.Blocked, ValueError):
-        raise ValueError("Cannot verify tested commit transfer or cleanup. Inspect retained work before Retry.") from None
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        hosted.Blocked,
+        ValueError,
+    ):
+        raise ValueError(
+            "Cannot verify tested commit transfer or cleanup. Inspect retained work before Retry."
+        ) from None
 
 
 def push(workspace, permission, publisher_name):
@@ -162,8 +252,13 @@ def push(workspace, permission, publisher_name):
     try:
         require(phase(workspace, permission["source"]) == "Stopped")
         require(not services(workspace, permission["source"]))
-        result = subprocess.run(worker(workspace, publisher_name, "push"), input=json.dumps(request(permission)),
-                                timeout=180, capture_output=True, text=True)
+        result = subprocess.run(
+            worker(workspace, publisher_name, "push"),
+            input=json.dumps(request(permission)),
+            timeout=180,
+            capture_output=True,
+            text=True,
+        )
         if result.returncode == 77:
             return None
         if result.returncode and "401 expired" in result.stderr:

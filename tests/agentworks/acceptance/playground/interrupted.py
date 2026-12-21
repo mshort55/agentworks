@@ -2,8 +2,8 @@
 
 import base64
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 path = Path(sys.argv[1])
 db = json.loads(path.read_text())

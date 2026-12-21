@@ -1,13 +1,16 @@
 """All private repository access goes through the authenticated gh CLI."""
+
 import base64
 import json
 import os
 import subprocess
 
-
 # Only gh and a separately verified restored coordinator receive these credentials.
-TOKENS = {k: os.environ.pop(k) for k in ("GH_TOKEN", "AGENTWORKS_AUDIT_TOKEN")
-          if os.getenv("GITHUB_EVENT_NAME") and k in os.environ}
+TOKENS = {
+    k: os.environ.pop(k)
+    for k in ("GH_TOKEN", "AGENTWORKS_AUDIT_TOKEN")
+    if os.getenv("GITHUB_EVENT_NAME") and k in os.environ
+}
 
 
 def api(path, method="GET", body=None, *, pages=False, optional=False, audit=False):
@@ -22,14 +25,23 @@ def api(path, method="GET", body=None, *, pages=False, optional=False, audit=Fal
         command += ["--input", "-"]
     if pages:
         command += ["--paginate", "--slurp"]
-    p = subprocess.run(command, text=True, capture_output=True, env=env,
-                       input=json.dumps(body) if body is not None else "")
+    p = subprocess.run(
+        command,
+        text=True,
+        capture_output=True,
+        env=env,
+        input=json.dumps(body) if body is not None else "",
+    )
     if p.returncode:
         if optional and "(HTTP 404)" in p.stderr:
             return None
         raise RuntimeError(f"{method} {path} failed: {p.stderr.strip()}")
     result = json.loads(p.stdout) if p.stdout else None
-    if pages and (not isinstance(result, list) or not result or not all(isinstance(page, list) for page in result)):
+    if pages and (
+        not isinstance(result, list)
+        or not result
+        or not all(isinstance(page, list) for page in result)
+    ):
         raise ValueError("Incomplete GitHub result")
     return [item for page in result for item in page] if pages else result
 
@@ -42,8 +54,12 @@ class Repository:
 
     def verify(self):
         info = api(self.root)
-        if (info["owner"]["login"] != self.owner or info["owner"]["type"] != "User"
-                or info["private"] is not True or info["fork"]):
+        if (
+            info["owner"]["login"] != self.owner
+            or info["owner"]["type"] != "User"
+            or info["private"] is not True
+            or info["fork"]
+        ):
             raise ValueError("Expected a standalone private repository owned by the developer")
         self.branch = info["default_branch"]
         for user in api(self.root + "/collaborators", pages=True, audit=True):

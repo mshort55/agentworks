@@ -1,10 +1,10 @@
 """Controlled worker replies for the two-repository delivery exercise."""
 
-from pathlib import Path
 import json
 import subprocess
+from pathlib import Path
 
-from bug_worker import HOME, PRODUCT, git, log, DISCLOSURE
+from bug_worker import DISCLOSURE, HOME, PRODUCT, git, log
 
 
 def prepare(item):
@@ -30,7 +30,7 @@ def tests(item):
             raise ValueError("Unchecked fixture command")
         subprocess.run(command.split(), cwd=PRODUCT, check=True)
     log("tested", head=git("rev-parse", "HEAD"), commands=item["required_checks"])
-    return {c: "passed" for c in item["required_checks"]}
+    return dict.fromkeys(item["required_checks"], "passed")
 
 
 def respond(task):
@@ -79,8 +79,8 @@ def respond(task):
             regression="python3 -m unittest test_pages.Pagination.test_page_count",
         )
     if stage == "release" and (HOME / "packages" / "tool-1.4.2").exists():
-        from hashlib import sha256
         import shutil
+        from hashlib import sha256
 
         package = HOME / "packages" / "tool-1.4.2"
         installed = Path("tool")

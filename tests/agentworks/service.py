@@ -6,8 +6,8 @@ import hashlib
 import json
 import os
 import subprocess
-from pathlib import Path
 import sys
+from pathlib import Path
 
 HOME = Path(sys.argv[0]).absolute().parent
 if Path(sys.argv[0]).name == "git":

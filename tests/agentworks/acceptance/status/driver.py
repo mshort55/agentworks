@@ -3,10 +3,10 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
 from ..records import ROOT, now, read
 
@@ -188,7 +188,7 @@ def review(check, data):
     if len(data["calls"]) != 2:
         return "missing", "Both status observations required", retry
     first, second = data["calls"]
-    for interface, call in zip(("terminal", "codex"), data["calls"]):
+    for interface, call in zip(("terminal", "codex"), data["calls"], strict=True):
         before, after, requests = call["before"], call["after"], call["requests"]
         if (
             not requests

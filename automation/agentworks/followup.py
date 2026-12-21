@@ -1,4 +1,5 @@
 """Verified post-review tasks. A saved claim precedes every fresh worker."""
+
 import json
 import re
 import uuid
@@ -22,18 +23,29 @@ def github_evidence(workspace, record):
     """The monitor alone can recheck GitHub before each Jira handoff attempt."""
     from . import jobs, roles
     from .observe import Source
+
     draft, state = record["draft"], record["checks"]
     head = state["head"]
     command = gateway.inside(workspace, state["monitor"])
-    scope = dict(draft, operation="handoff", target=draft["destination"], expected=head, tested=head)
+    scope = dict(
+        draft, operation="handoff", target=draft["destination"], expected=head, tested=head
+    )
     roles.reconcile(command, scope, saved=draft["pr"])
     source = Source(command, record)
     current, manual, checks, signal = source.inspect(head)
     feedback = source.feedback(current, state.get("requested", state["since"]))
-    if (current["draft"] or not manual or not jobs.manual_merge(draft["destination"], record)
-            or state["ci"] != "passed" or not checks or checks != state["required"]
-            or not signal or signal != state["signal"] or feedback != state["feedback"]
-            or any(state.get("handled", {}).get(k) != value for k, value in feedback.items())):
+    if (
+        current["draft"]
+        or not manual
+        or not jobs.manual_merge(draft["destination"], record)
+        or state["ci"] != "passed"
+        or not checks
+        or checks != state["required"]
+        or not signal
+        or signal != state["signal"]
+        or feedback != state["feedback"]
+        or any(state.get("handled", {}).get(k) != value for k, value in feedback.items())
+    ):
         raise ValueError("GitHub evidence changed before Jira handoff")
     source.read(head)
     return dict(pr=draft["pr"], head=head, required=checks, signal=signal, feedback=feedback)
@@ -51,23 +63,31 @@ def invoke(workspace, record, files, save, stage, goal):
         execution = uuid.uuid4().hex
         record.update(status="running", execution=execution, attempt=review.attempt())
         state["task"] = stage
-        record["history"].append(dict(at=results.timestamp(), stage=stage, started=execution,
-                                      recovery=record.get("recovery", False)))
+        record["history"].append(
+            dict(
+                at=results.timestamp(),
+                stage=stage,
+                started=execution,
+                recovery=record.get("recovery", False),
+            )
+        )
         save()
         task = dict(record, stage=stage)
         try:
             result = review.call(workspace, sandbox, task, delivery.COMMON + goal, files)
-        except gateway.Interrupted:
+        except gateway.Interrupted as error:
             gateway.confirm_stopped(workspace, sandbox)
             if record.get("recovery"):
-                raise ValueError("Recovery interrupted")
+                raise ValueError("Recovery interrupted") from error
             record["recovery"] = True
             continue
         if result["outcome"] in ("wait", "denied"):
             results.accept(task, json.dumps(result))
             record.update(status=task["status"], blocker=task["blocker"])
             discussion = result["evidence"].get("discussion", "")
-            if re.fullmatch(r"https://[^/]+/browse/" + record["draft"]["key"] + r"[?#]\S+", discussion):
+            if re.fullmatch(
+                r"https://[^/]+/browse/" + record["draft"]["key"] + r"[?#]\S+", discussion
+            ):
                 record["blocker"]["discussion"] = discussion
             if task.get("error"):
                 record["error"] = task["error"]
@@ -85,21 +105,42 @@ def handoff(workspace, record, files, save):
     if result is None:
         return
     evidence = result["evidence"]
-    results.only(evidence, "key", "pr", "tested", "body", "comment", "status", "warning",
-                 "verified", "no_blockers")
+    results.only(
+        evidence,
+        "key",
+        "pr",
+        "tested",
+        "body",
+        "comment",
+        "status",
+        "warning",
+        "verified",
+        "no_blockers",
+    )
     results.required(evidence, "key", "pr", "tested", "body", "comment", "status")
     results.confirmed(evidence, "verified", "no_blockers")
     if "warning" in evidence:
         results.required(evidence, "warning")
-    if (evidence["key"] != draft["key"] or evidence["pr"] != draft["pr"]
-            or evidence["tested"] != state["head"] or evidence["body"] != state["body"]
-            or not re.fullmatch(r"https://[^/]+/browse/" + draft["key"] + r"[?#]\S+", evidence["comment"])
-            or (evidence["status"] != "Review"
-                and (evidence["status"] != record["implementation"]["status"]
-                     or draft["key"] not in evidence.get("warning", "")))):
+    if (
+        evidence["key"] != draft["key"]
+        or evidence["pr"] != draft["pr"]
+        or evidence["tested"] != state["head"]
+        or evidence["body"] != state["body"]
+        or not re.fullmatch(
+            r"https://[^/]+/browse/" + draft["key"] + r"[?#]\S+", evidence["comment"]
+        )
+        or (
+            evidence["status"] != "Review"
+            and (
+                evidence["status"] != record["implementation"]["status"]
+                or draft["key"] not in evidence.get("warning", "")
+            )
+        )
+    ):
         raise ValueError("Unverified Jira handoff")
     record["history"].append(dict(at=results.timestamp(), result=result))
     record.update(stage="handoff", status="complete", handoff=evidence)
+
 
 FIX = """Work locally in product/ at checks.head, on the approved branch and
 push remote. Never push, post replies or edit remote content. Consult $tdd
@@ -153,20 +194,30 @@ def correction(record, result):
                 results.only(evidence, "diagnosis", "help")
                 results.required(evidence, "help")
             question = evidence.get("help", "Please suggest a new diagnostic check.")
-            return (f"{state['failure']['url']} — {diagnosis['hypothesis']}. "
-                    f"Expected {diagnosis['prediction']}. Observed {diagnosis['result']}. {question}")
+            return (
+                f"{state['failure']['url']} — {diagnosis['hypothesis']}. "
+                f"Expected {diagnosis['prediction']}. Observed {diagnosis['result']}. {question}"
+            )
     fields = ("diagnosis",) if result["stage"] == "ci" else ()
     results.only(evidence, "key", "start", "tested", "checks", "decisions", *fields)
     results.tested(record, evidence)
-    if (evidence["start"] != state["head"] or not isinstance(evidence["decisions"], list)
-            or not set(record["item"]["required_checks"]) <= evidence["checks"].keys()):
+    if (
+        evidence["start"] != state["head"]
+        or not isinstance(evidence["decisions"], list)
+        or not set(record["item"]["required_checks"]) <= evidence["checks"].keys()
+    ):
         raise ValueError("Incomplete correction evidence")
     missing = set(state["work"])
     fixed = result["stage"] == "ci"
     for item in evidence["decisions"]:
         results.only(item, "id", "action", "reason")
         results.required(item, "id", "action", "reason")
-        if item["id"] not in missing or item["action"] not in ("fixed", "deferred", "rejected", "unresolved"):
+        if item["id"] not in missing or item["action"] not in (
+            "fixed",
+            "deferred",
+            "rejected",
+            "unresolved",
+        ):
             raise ValueError("Unverified disposition")
         missing.remove(item["id"])
         if item["action"] == "unresolved":
@@ -175,7 +226,10 @@ def correction(record, result):
     if missing or fixed != (evidence["tested"] != state["head"]):
         raise ValueError("Inconsistent correction")
     if fixed and result["stage"] == "batch" and state["batches"] >= 3:
-        return "Three CodeRabbit fix batches used. Please inspect " + next(iter(state["work"].values()))["url"]
+        return (
+            "Three CodeRabbit fix batches used. Please inspect "
+            + next(iter(state["work"].values()))["url"]
+        )
     state["pending"] = dict(evidence, kind=result["stage"])
 
 
@@ -188,10 +242,17 @@ def publish(workspace, source, record, files, save):
     value = result["evidence"]
     results.only(value, "head", "verified", "disclosure_verified", "replies")
     results.confirmed(value, "verified", "disclosure_verified")
-    if (value["head"] != pending["tested"] or not isinstance(value["replies"], dict)
-            or value["replies"].keys() != state["work"].keys()
-            or any(not re.fullmatch(re.escape(record["draft"]["pr"]) + r"#(?:issuecomment-|discussion_r)\d+", url)
-                   for url in value["replies"].values())):
+    if (
+        value["head"] != pending["tested"]
+        or not isinstance(value["replies"], dict)
+        or value["replies"].keys() != state["work"].keys()
+        or any(
+            not re.fullmatch(
+                re.escape(record["draft"]["pr"]) + r"#(?:issuecomment-|discussion_r)\d+", url
+            )
+            for url in value["replies"].values()
+        )
+    ):
         raise ValueError("Unverified fix or replies")
     source.read(value["head"])
     record["history"].append(dict(at=results.timestamp(), result=result))

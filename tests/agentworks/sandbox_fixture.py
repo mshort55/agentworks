@@ -1,18 +1,18 @@
 """Controlled OpenShell CLI for setup, delivery and recovery jobs."""
 
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import uuid
+from hashlib import sha256
+from pathlib import Path
 
-from provider_fixture import TOKENS
-import worker_fixture
 import transfer_service
+import worker_fixture
+from provider_fixture import TOKENS
 
 
 def reply(value):
@@ -105,10 +105,13 @@ def handle(root, args, config, failure, *, delivery):
         (box / "prior").write_text("untouched")
         reply(dict(id="foreign", name=name, workspace=config["workspace"], annotations={}))
     if not box.exists():
-        if failure == "unaccounted" and (root / "run").exists():
-            # A stopped job has no sandbox receipt and gateway reads are unavailable.
-            if json.loads((root / "run").read_bytes()).get("status") == "completed":
-                raise SystemExit(7)
+        # A stopped job has no sandbox receipt and gateway reads are unavailable.
+        if (
+            failure == "unaccounted"
+            and (root / "run").exists()
+            and json.loads((root / "run").read_bytes()).get("status") == "completed"
+        ):
+            raise SystemExit(7)
         raise SystemExit("NotFound")
     transfer_service.handle(root, cmd, config, box)
     metadata = json.loads((box / "metadata").read_bytes())
@@ -120,9 +123,9 @@ def handle(root, args, config, failure, *, delivery):
             (root / "fail-cleanup").exists()
             and (root / "draft.json").exists()
             and (box / "role").read_text() == "coding"
+            and json.loads((root / "draft.json").read_bytes()).get("comments")
         ):
-            if json.loads((root / "draft.json").read_bytes()).get("comments"):
-                raise SystemExit(1)
+            raise SystemExit(1)
         assignment = (
             json.loads((box / "assignment.json").read_bytes())
             if (box / "assignment.json").exists()

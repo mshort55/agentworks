@@ -1,11 +1,13 @@
 """Development entry points. The installed CLI has no Invoke dependency."""
 
 import sys
+import tomllib
 
 from invoke import Exit, task
 
+from tools import ROOT, selection, staging
 from tools import install as installer
-from tools import selection, staging
+from tools.imports import IMPORTED_PATHS
 from tools.organization import pin
 
 
@@ -68,6 +70,9 @@ def test(ctx, case=""):
 
 @task
 def lint(ctx):
-    """Check development code without executing tests."""
-    ctx.run("ruff check tasks.py tools tests")
-    ctx.run("ruff format --check tasks.py tools tests")
+    """Check all first-party Python, including tests, without executing tests."""
+    ruff = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["ruff"]
+    if set(ruff.get("extend-exclude", [])) != set(IMPORTED_PATHS):
+        raise Exit("Sync Ruff extend-exclude in pyproject.toml with tools.imports.IMPORTED_PATHS.")
+    ctx.run("ruff check .")
+    ctx.run("ruff format --check .")

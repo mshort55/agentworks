@@ -1,18 +1,18 @@
 """Exercise the terminal and installed Actions entry points with disposable services."""
 
 import atexit
-from functools import cache
 import json
-from skill_inputs import expected as expected_inputs
-from hashlib import sha256
 import re
 import shutil
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-import runner
+from functools import cache
+from hashlib import sha256
+from pathlib import Path
 
+import runner
+from skill_inputs import expected as expected_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -1,16 +1,17 @@
 """Standalone developer entry point. Keep source checkouts untouched."""
+
 import argparse
 import base64
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import uuid
+from pathlib import Path
 
 from . import controls, release, targets, watchers
-from .intake import identifier, matching_receipt, reservation, validation_id
 from .github import Repository, api
+from .intake import identifier, matching_receipt, reservation, validation_id
 
 
 def authorize():
@@ -25,6 +26,7 @@ def authorize():
 
 def setup(args):
     from . import hosted
+
     return hosted.setup(args, authorize)
 
 
@@ -38,7 +40,9 @@ def capture(args):
         files[path] = base64.b64encode(Path(path).read_bytes()).decode()
     selection = dict(files=files, plans=sorted(set(args.plan)), targets=sorted(set(args.target)))
     if any(v is not None for v in (args.playground_run, args.base, args.scenario)):
-        selection["playground"] = dict(run=args.playground_run, scenario=args.scenario, base=args.base)
+        selection["playground"] = dict(
+            run=args.playground_run, scenario=args.scenario, base=args.base
+        )
     return selection
 
 
@@ -47,7 +51,10 @@ def submit(args):
     run = identifier(selection)
     validation = args.operation == "validate"
     if validation:
-        print("Validation uploads only selected files to a private Actions report. No delivery.", file=sys.stderr)
+        print(
+            "Validation uploads only selected files to a private Actions report. No delivery.",
+            file=sys.stderr,
+        )
     if hasattr(args, "run"):
         repo, _ = authorize()
         original, data = read_run(repo, args)
@@ -63,8 +70,12 @@ def submit(args):
         if args.revision is not None and args.revision != record["revision"]:
             raise ValueError("Revision changed. Inspect status and obtain fresh approval.")
     if not args.yes:
-        summary = dict(files=list(selection["files"]), plans=selection["plans"],
-                       targets=selection["targets"], digest=run)
+        summary = dict(
+            files=list(selection["files"]),
+            plans=selection["plans"],
+            targets=selection["targets"],
+            digest=run,
+        )
         if "playground" in selection:
             summary["playground"] = selection["playground"]
         if hasattr(args, "run"):
@@ -88,7 +99,9 @@ def submit(args):
             if record is None:
                 repo.create_once(report, json.dumps(queued).encode())
             elif record != queued:
-                raise ValueError("Missing validation request. Inspect the saved report before retrying.")
+                raise ValueError(
+                    "Missing validation request. Inspect the saved report before retrying."
+                )
             repo.create_once(path, json.dumps(request).encode())
         elif saved != request or not matching_receipt(record, key, pin, False):
             raise ValueError("Inspect the conflicting private validation request and report.")
@@ -100,8 +113,14 @@ def submit(args):
             if record["release"] != pin:
                 raise ValueError("Restore the original installation before revising")
             destinations = targets.approve(config, pin, run, selection)
-            request = dict(operation="revise", destinations=destinations, run=original, revision=record["revision"],
-                           release=record["release"], selection=selection)
+            request = dict(
+                operation="revise",
+                destinations=destinations,
+                run=original,
+                revision=record["revision"],
+                release=record["release"],
+                selection=selection,
+            )
             repo.put("requests/" + uuid.uuid4().hex + ".json", json.dumps(request).encode())
         print(repo.link(original))
         return
@@ -111,9 +130,13 @@ def submit(args):
     prior = saved_record(repo, path)
     record = saved_record(repo, state)
     if prior is not None:
-        if (prior.get("selection") != selection or prior.get("operation") != "submit"
-                or set(prior) != {"operation", "selection", "release", "destinations"}
-                or not prior["destinations"] or not matching_receipt(record, run, prior["release"], True)):
+        if (
+            prior.get("selection") != selection
+            or prior.get("operation") != "submit"
+            or set(prior) != {"operation", "selection", "release", "destinations"}
+            or not prior["destinations"]
+            or not matching_receipt(record, run, prior["release"], True)
+        ):
             raise ValueError("Conflicting private submission. Inspect the saved request and run.")
         print(repo.link(run))
         return
@@ -130,6 +153,7 @@ def submit(args):
 
 def saved_record(repo, path):
     from .openshell import unique
+
     raw, _ = repo.read(path)
     if raw is None:
         return None
@@ -165,8 +189,11 @@ def status(args):
     tree = api(repo.root + "/git/trees/" + repo.branch + "?recursive=1")
     if tree.get("truncated"):
         raise ValueError("Incomplete private revision history")
-    conflicts = [json.loads(repo.read(item["path"])[0]) for item in tree["tree"]
-                 if re.fullmatch(rf"conflicts/{run}/[0-9a-f]{{40}}[.]json", item["path"])]
+    conflicts = [
+        json.loads(repo.read(item["path"])[0])
+        for item in tree["tree"]
+        if re.fullmatch(rf"conflicts/{run}/[0-9a-f]{{40}}[.]json", item["path"])
+    ]
     if conflicts:
         receipt["conflicts"] = conflicts
     print(json.dumps(receipt, indent=2))
@@ -174,6 +201,7 @@ def status(args):
 
 def control_repository():
     from . import installation, jobs, readiness
+
     repo, _ = authorize()
     config = json.loads(repo.read("factory.json")[0] or "{}")
     installation.validate_config(config)
@@ -189,15 +217,21 @@ def control(args):
     run, data = read_run(repo, args)
     if "revision" not in (record := json.loads(data)):
         raise ValueError("Wait for the run to start")
-    request = dict(operation=args.operation, run=run, revision=record["revision"],
-                   notification=args.notification)
+    request = dict(
+        operation=args.operation,
+        run=run,
+        revision=record["revision"],
+        notification=args.notification,
+    )
     if not args.notification:
         node, _, _ = controls.locate(record, args.issue)
         request.update(target=args.issue, execution=node.get("execution"))
         if args.operation == "resume" and node["status"] == "waiting":
             private = node.get("blocker", {}).get("discussion") == record["url"]
             if private != bool(args.answer and args.answer.strip()):
-                raise ValueError("Use --answer for a private question only. Otherwise reply in the linked discussion.")
+                raise ValueError(
+                    "Use --answer for a private question only. Otherwise reply in the linked discussion."
+                )
             request["answer"] = args.answer
     repo.put("requests/" + uuid.uuid4().hex + ".json", json.dumps(request).encode())
     print(repo.link(run))
@@ -215,8 +249,13 @@ def check_pr(args):
     repo = control_repository()
     for _, record in watchers.watches(repo):
         if record["draft"]["pr"] == args.pr:
-            request = dict(operation="check-pr", run=record["run"], pr=args.pr,
-                           revision=record["revision"], execution=record["execution"])
+            request = dict(
+                operation="check-pr",
+                run=record["run"],
+                pr=args.pr,
+                revision=record["revision"],
+                execution=record["execution"],
+            )
             repo.put("requests/" + uuid.uuid4().hex + ".json", json.dumps(request).encode())
             print(repo.link(record["run"]))
             return
@@ -228,6 +267,7 @@ class Parser(argparse.ArgumentParser):
         if sys.argv[1:2] == ["setup"]:
             if "--json" in sys.argv:
                 from . import hosted
+
                 result = hosted.report()
                 hosted.block(result, "arguments")
                 print(json.dumps(result))
@@ -284,9 +324,11 @@ def main():
     args = parser.parse_args()
     args.admin_secret = os.environ.pop("OPENSHELL_OIDC_CLIENT_SECRET", None)
     from . import providers
+
     args.provider_secrets = providers.secrets()
     args.worker_secret = os.environ.pop("AGENTWORKS_WORKER_CLIENT_SECRET", None)
     from . import hosted
+
     try:
         args.handler(args)
     except hosted.Blocked as exc:

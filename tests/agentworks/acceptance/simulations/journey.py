@@ -1,19 +1,19 @@
 """Drive one submission from concurrent child work through an installed release."""
 
-from base64 import b64decode
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import json
 import secrets
 import shutil
 import subprocess
 import time
 import traceback
+from base64 import b64decode
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 
+from ..records import now, read, write
 from .fixtures import archive
-from ..records import read, write, now
 
 
 def run():
@@ -420,8 +420,7 @@ def review(check, data):
             or pr["destination"] != node["item"]["target"]
             or pr["branch"] != node["item"]["branch"]
             or pr["comments"] != [node["review"]["body"]]
-            or name != "library"
-            and promoted["tested"] != pr["head"]
+            or (name != "library" and promoted["tested"] != pr["head"])
             or issue["links"] != [pr["pr"]]
             or issue["comments"] != [node["handoff"]["body"]]
             or data["tips"][name] != pr["head"]

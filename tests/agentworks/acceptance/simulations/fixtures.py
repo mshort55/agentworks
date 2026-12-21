@@ -1,15 +1,15 @@
 """Adapt individual regression scenarios, keeping observations before teardown."""
 
+import base64
+import json
+import shutil
+import subprocess
+import traceback
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
 from importlib import import_module
-import base64
-import json
 from pathlib import Path
-import subprocess
-import shutil
-import traceback
 
 from ..records import ROOT, now, read
 from ..staging import install
@@ -341,6 +341,7 @@ def observe(name, setup=False):
 
 def gather(check, shared):
     from skill_inputs import expected
+
     from .proof import inventory_digest
 
     selection = expected()

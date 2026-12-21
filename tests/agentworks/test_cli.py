@@ -1,11 +1,11 @@
 """Preview and authorized setup through the same command used by the Automated skill."""
 
 import json
-from hashlib import sha256
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from hashlib import sha256
+from pathlib import Path
 
 from test_factory import ROOT
 

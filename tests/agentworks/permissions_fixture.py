@@ -1,8 +1,8 @@
 """Synthetic protected variable for an independently reviewed installation."""
 
-from hashlib import sha256
 import json
 import os
+from hashlib import sha256
 
 
 def digest(value):
@@ -68,7 +68,7 @@ def controls(root, state, failure):
             checks[role] = dict(
                 scope=digest(scope),
                 allowed=role,
-                denied={op: "refused" for op in denials},
+                denied=dict.fromkeys(denials, "refused"),
                 isolation="enforced",
                 cleanup="removed",
                 observed=now - 10,

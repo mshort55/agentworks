@@ -1,21 +1,21 @@
 """Interaction cases at the CLI and installed GitHub Actions entry points."""
 
-import json
 import hashlib
+import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import time
+from pathlib import Path
 
 import guided_codex
-from test_controls import SupersededAlert
-from test_guided import Publication, CHECK
-from test_upgrade import Upgrade
-
 import pagination
 from test_checks import Checks
+from test_controls import SupersededAlert
+from test_guided import CHECK, Publication
 from test_parallel import Parallel, ticket
+from test_upgrade import Upgrade
+
 from ..records import ROOT, read, write
 
 

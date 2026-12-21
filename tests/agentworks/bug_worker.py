@@ -1,11 +1,11 @@
 """Controlled service responses for a single Bug. Never contact a live account."""
 
 import json
-from skill_inputs import role
 import subprocess
 from pathlib import Path
 
 import pagination as bug
+from skill_inputs import role
 
 HOME = Path.home()
 PRODUCT = Path("product")

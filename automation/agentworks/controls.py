@@ -1,10 +1,11 @@
 """Bind developer requests to one run, applicable snapshot and waiting operation."""
+
 import json
-from pathlib import Path
 import re
 import subprocess
 import tempfile
 import uuid
+from pathlib import Path
 
 from . import gateway, notifications, ownership, release, results, review
 from .intake import identifier
@@ -15,15 +16,22 @@ def snapshot(repo, record):
     request = json.loads(repo.read(f"requests/{name}.json?ref={record['revision']}")[0])
     digest = identifier(request["selection"])
     expected = request.get("run") or digest
-    if (digest != record.get("digest", record["run"]) or request["release"] != record["release"]
-            or expected != record["run"] or request.get("destinations") != record.get("destinations")):
+    if (
+        digest != record.get("digest", record["run"])
+        or request["release"] != record["release"]
+        or expected != record["run"]
+        or request.get("destinations") != record.get("destinations")
+    ):
         raise ValueError("Unverified approved snapshot")
     return request["selection"]["files"]
 
 
 def locate(root, target):
     if "issues" not in root or (root["stage"] == "validate" and target is None):
-        if target and target not in (root.get("item", {}).get("id"), root.get("issue", {}).get("key")):
+        if target and target not in (
+            root.get("item", {}).get("id"),
+            root.get("issue", {}).get("key"),
+        ):
             raise ValueError("Unknown target")
         return root, None, None
     for identity, primary in root["issues"].items():
@@ -45,6 +53,7 @@ def dispatch(repo, config, request, commit):
     if request["revision"] != root["revision"] and not replay:
         if request["operation"] == "revise":
             from . import revisions
+
             revisions.conflict(repo, request, commit, root)
         return
     if root.get("delivery_enabled") is not True:
@@ -53,7 +62,10 @@ def dispatch(repo, config, request, commit):
     if request.get("notification"):
         return notifications.sync(repo, path, request["notification"])
     from . import jobs, readiness
-    if not jobs.restoring(current) and (request["operation"] != "interrupted-validation" or not root.get("recovery")):
+
+    if not jobs.restoring(current) and (
+        request["operation"] != "interrupted-validation" or not root.get("recovery")
+    ):
         readiness.verify(repo, config, current)
     if root["release"] != current:
         with tempfile.TemporaryDirectory() as directory:
@@ -69,18 +81,30 @@ request, binding = json.load(sys.stdin)
 with jobs.authorized(config, binding):
     controls.dispatch(repo, config, request, sys.argv[1])
 """
-            subprocess.run(["python3", "-I", "-S", "-B", "-c", command, commit], input=json.dumps([request, binding]),
-                           text=True, cwd=directory, check=True,
-                           env=jobs.restored_environment())
+            subprocess.run(
+                ["python3", "-I", "-S", "-B", "-c", command, commit],
+                input=json.dumps([request, binding]),
+                text=True,
+                cwd=directory,
+                check=True,
+                env=jobs.restored_environment(),
+            )
         return
     if request["operation"] == "interrupted-validation":
         from . import actions
+
         data, token = repo.read(path)
         node = json.loads(data)
-        if (node["stage"] != "validate" or node["status"] != "running"
-                or node.get("attempt") != request["attempt"] or node["execution"] != request["execution"]):
+        if (
+            node["stage"] != "validate"
+            or node["status"] != "running"
+            or node.get("attempt") != request["attempt"]
+            or node["execution"] != request["execution"]
+        ):
             return
-        node["history"].append(dict(at=results.timestamp(), error="Previous validation job stopped"))
+        node["history"].append(
+            dict(at=results.timestamp(), error="Previous validation job stopped")
+        )
         if node.get("recovery"):
             node.update(status="failed", error="Validation recovery interrupted. Use Retry.")
             repo.put(path, json.dumps(node).encode(), token)
@@ -90,6 +114,7 @@ with jobs.authorized(config, binding):
             actions.validate(repo, path, config, node, snapshot(repo, node), token)
     elif request["operation"] == "revise":
         from . import revisions
+
         revisions.replace(repo, config, request, commit, path)
     elif request["operation"] == "review-pr":
         manual(repo, config, request, root, path)
@@ -100,6 +125,7 @@ with jobs.authorized(config, binding):
 
 def recover(repo, config, request, root, path):
     from . import actions, portfolio
+
     target = request.get("target")
     _, primary, child = locate(root, target)
     current = portfolio.IssueRepository(repo, path, primary) if primary else repo
@@ -108,8 +134,9 @@ def recover(repo, config, request, root, path):
     data, token = current.read(path)
     node = json.loads(data)
     retry = request["operation"] == "retry"
-    if (node["status"] != ("failed" if retry else "waiting")
-            or node.get("execution") != request.get("execution")):
+    if node["status"] != ("failed" if retry else "waiting") or node.get("execution") != request.get(
+        "execution"
+    ):
         return
     files = snapshot(repo, node)
     if node.get("cancellation", {}).get("cleanup") == "uncertain":
@@ -121,6 +148,7 @@ def recover(repo, config, request, root, path):
         node["cancellation"]["cleanup"] = "stopped"
     if node["stage"] == "removed" or node.get("question"):
         from . import revisions
+
         if retry:
             return revisions.ask(repo, path, primary, gateway.connect(config), files)
         if node["stage"] == "removed":
@@ -141,10 +169,22 @@ def recover(repo, config, request, root, path):
             elif choice != "create separately":
                 return
         node.pop("question", None)
-        node.setdefault("clarifications", []).append(dict(revision=node["revision"],
-            at=results.timestamp(), answer=answer, discussion=node["blocker"]["discussion"]))
-    node["history"].append(dict(at=results.timestamp(), operation=request["operation"],
-                                error=node.pop("error", ""), blocker=node.pop("blocker", None)))
+        node.setdefault("clarifications", []).append(
+            dict(
+                revision=node["revision"],
+                at=results.timestamp(),
+                answer=answer,
+                discussion=node["blocker"]["discussion"],
+            )
+        )
+    node["history"].append(
+        dict(
+            at=results.timestamp(),
+            operation=request["operation"],
+            error=node.pop("error", ""),
+            blocker=node.pop("blocker", None),
+        )
+    )
     node.update(status="queued", recovery=retry or node.get("recovery", False))
     if retry and node["stage"] == "checks" and "pending" not in node["checks"]:
         node["checks"]["recheck"] = None
@@ -153,6 +193,7 @@ def recover(repo, config, request, root, path):
         return actions.validate(repo, path, config, node, files, token)
     if node["stage"] in ("release", "closed-dependency"):
         from . import integration
+
         save = current.saver(node, token)
         integration.run_step(gateway.connect(config), node, node, node["operation"], files, save)
         if node["status"] != "queued":
@@ -175,6 +216,7 @@ def recover(repo, config, request, root, path):
 def restore_draft(workspace, node):
     """A lost checkout can only be recovered from the exact tested remote ref."""
     from . import delivery
+
     if review.stopped(workspace, node["sandbox"]):
         return
     sandbox = ownership.reserve(workspace, node["execution"], "coding")
@@ -182,16 +224,37 @@ def restore_draft(workspace, node):
     try:
         command = gateway.inside(workspace, sandbox)
         item = node["implementation"]
-        subprocess.run(command + ["gh", "repo", "clone", item["push_target"], "product",
-                                   "--", "--single-branch", "--branch", item["branch"]], check=True)
+        subprocess.run(
+            command
+            + [
+                "gh",
+                "repo",
+                "clone",
+                item["push_target"],
+                "product",
+                "--",
+                "--single-branch",
+                "--branch",
+                item["branch"],
+            ],
+            check=True,
+        )
         if item["push_remote"] != "origin":
-            subprocess.run(command + ["git", "-C", "product", "remote", "rename", "origin",
-                                       item["push_remote"]], check=True)
-        delivery.confirm_checkout(workspace, sandbox, node["verification"], dict(node, restored_from_remote=True))
+            subprocess.run(
+                command
+                + ["git", "-C", "product", "remote", "rename", "origin", item["push_remote"]],
+                check=True,
+            )
+        delivery.confirm_checkout(
+            workspace, sandbox, node["verification"], dict(node, restored_from_remote=True)
+        )
         node.update(sandbox=sandbox, restored_from_remote=True)
     except (ValueError, subprocess.CalledProcessError):
-        node.update(status="failed", error="Missing checkout. Unpublished work unavailable. "
-                    "Could not confirm the tested remote commit. Inspect before Retry.")
+        node.update(
+            status="failed",
+            error="Missing checkout. Unpublished work unavailable. "
+            "Could not confirm the tested remote commit. Inspect before Retry.",
+        )
         gateway.remove(workspace, sandbox)
 
 
@@ -200,13 +263,18 @@ def recheck(config, request, node, files):
     if discussion == node["url"]:
         results.required(request, "answer")
         return request["answer"]
-    task = dict(node, stage="answer", execution=uuid.uuid4().hex, status="running",
-                goal="No writes. Recheck the single linked discussion and relevant evidence "
-                     "once via Jira MCP or gh. Verify the developer's identity, current head, "
-                     "visibility and sufficiency within approved scope. Return JSON copying run, "
-                     "revision, execution and stage. Return outcome wait and empty evidence if "
-                     "unresolved. Otherwise complete with evidence answer, discussion and verified true. "
-                     "For an existing PR include head, its verified current commit SHA.")
+    task = dict(
+        node,
+        stage="answer",
+        execution=uuid.uuid4().hex,
+        status="running",
+        goal="No writes. Recheck the single linked discussion and relevant evidence "
+        "once via Jira MCP or gh. Verify the developer's identity, current head, "
+        "visibility and sufficiency within approved scope. Return JSON copying run, "
+        "revision, execution and stage. Return outcome wait and empty evidence if "
+        "unresolved. Otherwise complete with evidence answer, discussion and verified true. "
+        "For an existing PR include head, its verified current commit SHA.",
+    )
     result = results.current(task, gateway.execute(gateway.connect(config), task, files))
     if result["outcome"] == "complete":
         evidence = result["evidence"]
@@ -224,14 +292,21 @@ def recheck(config, request, node, files):
 
 
 def published(node, pr, owner):
-    return (node.get("github") == owner and node.get("draft", {}).get("pr") == pr
-            and any(row.get("result", {}).get("stage") == "draft"
-                    and row["result"].get("outcome") == "complete"
-                    and row["result"]["evidence"]["pr"] == pr for row in node["history"]))
+    return (
+        node.get("github") == owner
+        and node.get("draft", {}).get("pr") == pr
+        and any(
+            row.get("result", {}).get("stage") == "draft"
+            and row["result"].get("outcome") == "complete"
+            and row["result"]["evidence"]["pr"] == pr
+            for row in node["history"]
+        )
+    )
 
 
 def review_request(repo, pr, full):
     from . import watchers
+
     for _, root in watchers.runs(repo):
         for name, node in root.get("issues", {None: root}).items():
             if not published(node, pr, repo.owner):
@@ -242,14 +317,23 @@ def review_request(repo, pr, full):
             if active.get("active") or node["stage"] != "handoff":
                 print(active.get("stage", node["stage"]), active.get("url", node["url"]))
                 return
-            return dict(operation="review-pr", pr=pr, full=full, target=name, run=node["run"],
-                        revision=root["revision"], execution=node["execution"])
+            return dict(
+                operation="review-pr",
+                pr=pr,
+                full=full,
+                target=name,
+                run=node["run"],
+                revision=root["revision"],
+                execution=node["execution"],
+            )
     raise ValueError("No factory publication found. Use local code-review.")
 
 
 def manual(repo, config, request, root, path):
     import time
+
     from . import checks, portfolio, watchers
+
     _, primary, child = locate(root, request["target"])
     current = portfolio.IssueRepository(repo, path, primary) if primary else repo
     raw, token = current.read(path)
@@ -274,9 +358,13 @@ def manual(repo, config, request, root, path):
         finally:
             gateway.remove(workspace, sandbox)
         previous = node.pop("checks")
-        node["history"].append(dict(at=results.timestamp(), checks=previous, review=node.pop("review")))
+        node["history"].append(
+            dict(at=results.timestamp(), checks=previous, review=node.pop("review"))
+        )
         node["manual"] = dict(handoff=node.pop("handoff"), full=request["full"])
-        node.update(stage="review", status="queued", recovery=False, draft=dict(node["draft"], head=head))
+        node.update(
+            stage="review", status="queued", recovery=False, draft=dict(node["draft"], head=head)
+        )
         current.put(path, json.dumps(node).encode(), token)
         notifications.sync(repo, path)
         review.advance(current, path, config, files, claimed=True)
@@ -284,8 +372,12 @@ def manual(repo, config, request, root, path):
         node = json.loads(data)
         if node["stage"] != "checks":
             return
-        node["checks"] = dict(head=node["review"]["tested"], since=time.time(),
-                              batches=previous["batches"], retries=previous["retries"])
+        node["checks"] = dict(
+            head=node["review"]["tested"],
+            since=time.time(),
+            batches=previous["batches"],
+            retries=previous["retries"],
+        )
         current.put(path, json.dumps(node).encode(), token)
     try:
         checks.advance(current, path, config, files)

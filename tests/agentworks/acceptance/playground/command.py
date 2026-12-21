@@ -1,18 +1,18 @@
 """Explicit, least-scope Playground coordination independent of Automated setup."""
 
 import argparse
-from hashlib import sha256
+import json
 import os
+import re
+import subprocess
+import sys
+from hashlib import sha256
 from pathlib import Path
 from secrets import token_bytes
-import json
-import re
-import sys
-import subprocess
 from uuid import uuid4
 
-from .claims import STEPS, SCENARIOS, update
-from .github import API, REPO, gh, identity, provision, load, require, save, current_checks, pulls
+from .claims import SCENARIOS, STEPS, update
+from .github import API, REPO, current_checks, gh, identity, load, provision, pulls, require, save
 
 
 def inspection(record):

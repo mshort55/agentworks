@@ -1,11 +1,11 @@
 """Exercise the Guided publication commands with a disposable fork and GitHub double."""
 
 import json
-from pathlib import Path
-import subprocess
 import shutil
+import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 import pagination as bug
 
@@ -140,7 +140,7 @@ class Publication(unittest.TestCase):
             ("children", ["ENG-12"]),
             ("head", "a" * 40),
         ):
-            old = self.preview[name] if name in self.preview else None
+            old = self.preview.get(name)
             self.preview[name] = value
             self.call("draft", approved, ok=False)
             if old is None:

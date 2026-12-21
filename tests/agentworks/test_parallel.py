@@ -1,6 +1,7 @@
 """Exercise approved plans through the installed workflow and offline services."""
 
 import json
+
 from test_delivery import DeliveryFixture
 
 
@@ -171,8 +172,8 @@ class Parallel(DeliveryFixture):
         self.assertEqual(2, len(self.events("implement")))
 
     def two_repos(self):
-        import subprocess
         import shutil
+        import subprocess
 
         site = self.home / "site"
         shutil.copytree(self.product, site)

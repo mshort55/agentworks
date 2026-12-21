@@ -1,8 +1,8 @@
 """Disposable OpenShell workspace. All token values are synthetic."""
 
-from hashlib import sha256
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 
 BINARIES = {

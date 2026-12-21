@@ -1,11 +1,11 @@
 """Scripted native worker responses in disposable Git clones."""
 
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
-from bug_worker import check, commit, MODE, HOME, PRODUCT, JIRA, git, log
 import pagination as bug
+from bug_worker import HOME, JIRA, MODE, PRODUCT, check, commit, git, log
 
 
 def review(task):

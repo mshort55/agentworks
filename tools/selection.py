@@ -12,6 +12,7 @@ CASES = frozenset(
         "tests.test_organization.Organization.test_rebuild",
         "tests.test_imports.Imports.test_regeneration",
         "tests.test_imports.Imports.test_distribution",
+        "tests.test_imports.Imports.test_lint_scope",
         "tests.test_entries.Entries.test_routing",
         "tests.agentworks.test_verifier.Selection.test_bound_inputs",
         "tests.test_entries.Entries.test_onboarding",

@@ -1,11 +1,13 @@
 """Manage workspace-scoped OpenShell profiles and provider instances."""
-from hashlib import sha256
+
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
 import tempfile
+from contextlib import suppress
+from hashlib import sha256
+from pathlib import Path
 
 from . import openshell
 from .hosted import Blocked, require
@@ -15,15 +17,20 @@ INSTANCES = ("github-read", "github-write", "jira-read", "jira-write", "openai")
 
 
 def secrets():
-    return {name: os.environ.pop("AGENTWORKS_" + name.upper().replace("-", "_") + "_TOKEN", "")
-            for name in INSTANCES}
+    return {
+        name: os.environ.pop("AGENTWORKS_" + name.upper().replace("-", "_") + "_TOKEN", "")
+        for name in INSTANCES
+    }
 
 
 def credentials(args, actual):
     values = [v for v in args.provider_secrets.values() if v]
-    require(all(v == v.strip() and v not in (args.admin_secret, args.worker_secret) for v in values)
-            and len(set(values)) == len(values)
-            and all(args.provider_secrets[n] for n in INSTANCES if n not in actual), "providers")
+    require(
+        all(v == v.strip() and v not in (args.admin_secret, args.worker_secret) for v in values)
+        and len(set(values)) == len(values)
+        and all(args.provider_secrets[n] for n in INSTANCES if n not in actual),
+        "providers",
+    )
 
 
 def preflight(args):
@@ -42,22 +49,50 @@ def approved_profiles():
     profiles = json.loads(raw, object_pairs_hook=openshell.unique)
     require(profiles.keys() == KEYS.keys(), "providers")
     for service, profile in profiles.items():
-        credential, = profile["credentials"]
-        require(profile["id"] == "aw-" + service
-                and set(profile) <= {"id", "display_name", "description", "category",
-                                     "credentials", "binaries", "endpoints", "inference_capable"}
-                and credential["env_vars"] == [KEYS[service]] and credential["required"] is True
-                and credential.get("query_param", "") == ""
-                and set(credential) <= {"name", "required", "description", "env_vars",
-                                        "auth_style", "header_name", "query_param"},
-                "providers")
+        (credential,) = profile["credentials"]
+        require(
+            profile["id"] == "aw-" + service
+            and set(profile)
+            <= {
+                "id",
+                "display_name",
+                "description",
+                "category",
+                "credentials",
+                "binaries",
+                "endpoints",
+                "inference_capable",
+            }
+            and credential["env_vars"] == [KEYS[service]]
+            and credential["required"] is True
+            and credential.get("query_param", "") == ""
+            and set(credential)
+            <= {
+                "name",
+                "required",
+                "description",
+                "env_vars",
+                "auth_style",
+                "header_name",
+                "query_param",
+            },
+            "providers",
+        )
     return profiles
 
 
 def ensure(args, config, admin_env, state, save, result):
     try:
         return reconcile(args, config, admin_env, state, save, result)
-    except (Blocked, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (
+        Blocked,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+    ):
         raise Blocked("providers") from None
 
 
@@ -76,18 +111,28 @@ def reconcile(args, config, admin_env, state, save, result):
 
 
 def validate(proof, *, partial=False):
-    require(isinstance(proof, dict) and set(proof) <= set(INSTANCES)
-            and (partial or len(proof) == len(INSTANCES)), "providers")
+    require(
+        isinstance(proof, dict)
+        and set(proof) <= set(INSTANCES)
+        and (partial or len(proof) == len(INSTANCES)),
+        "providers",
+    )
     profiles = {}
     ids = set()
     for name, item in proof.items():
         profile = "aw-" + name.split("-")[0]
-        require(isinstance(item, dict) and set(item) == {"id", "version", "profile", "profile_version", "digest"}
-                and item["profile"] == profile and isinstance(item["id"], str)
-                and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", item["id"]) and item["id"] not in ids
-                and isinstance(item["digest"], str) and re.fullmatch("[a-f0-9]{64}", item["digest"])
-                and all(type(v) is int and v > 0 for v in (item["version"], item["profile_version"])),
-                "providers")
+        require(
+            isinstance(item, dict)
+            and set(item) == {"id", "version", "profile", "profile_version", "digest"}
+            and item["profile"] == profile
+            and isinstance(item["id"], str)
+            and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", item["id"])
+            and item["id"] not in ids
+            and isinstance(item["digest"], str)
+            and re.fullmatch("[a-f0-9]{64}", item["digest"])
+            and all(type(v) is int and v > 0 for v in (item["version"], item["profile_version"])),
+            "providers",
+        )
         ids.add(item["id"])
         pin = (item["digest"], item["profile_version"])
         require(profiles.setdefault(profile, pin) == pin, "providers")
@@ -98,7 +143,9 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
     from .provision import pages
 
     def inventory():
-        raw = openshell.run(*command, "profile", "list", "--type", "provider", "-o", "json", env=admin_env)
+        raw = openshell.run(
+            *command, "profile", "list", "--type", "provider", "-o", "json", env=admin_env
+        )
         catalog = json.loads(raw, object_pairs_hook=openshell.unique)
         require(isinstance(catalog, list), "providers")
         pins = {}
@@ -108,9 +155,15 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
                 require(name not in digests, "providers")
                 continue
             version = row.pop("resource_version")
-            require(row.pop("scope") == "workspace" and row.pop("source") == "user"
-                    and name not in pins and type(version) is int and version > 0
-                    and digest(row) == digests[name], "providers")
+            require(
+                row.pop("scope") == "workspace"
+                and row.pop("source") == "user"
+                and name not in pins
+                and type(version) is int
+                and version > 0
+                and digest(row) == digests[name],
+                "providers",
+            )
             pins[name] = version
         return pins
 
@@ -120,11 +173,23 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
             name = row["name"]
             service = name.split("-")[0]
             profile = "aw-" + service
-            require(name in INSTANCES and name not in proof and row["type"] == profile
-                    and row["labels"] == {"agentworks": owner} and row["workspace"] == args.workspace
-                    and row["credential_keys"] == [KEYS[service]] and not row.get("config_keys"), "providers")
-            proof[name] = dict(id=row["id"], version=row["resource_version"],
-                               profile=profile, profile_version=versions[profile], digest=digests[profile])
+            require(
+                name in INSTANCES
+                and name not in proof
+                and row["type"] == profile
+                and row["labels"] == {"agentworks": owner}
+                and row["workspace"] == args.workspace
+                and row["credential_keys"] == [KEYS[service]]
+                and not row.get("config_keys"),
+                "providers",
+            )
+            proof[name] = dict(
+                id=row["id"],
+                version=row["resource_version"],
+                profile=profile,
+                profile_version=versions[profile],
+                digest=digests[profile],
+            )
         validate(proof, partial=True)
         return proof
 
@@ -147,20 +212,24 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
     require(progress["digests"] == digests, "providers")
     for key, current in (("profiles", versions), ("instances", actual)):
         prior = progress[key]
-        require(prior.items() <= current.items() and current.keys() - prior.keys() <= {progress.get("pending")},
-                "providers")
+        require(
+            prior.items() <= current.items()
+            and current.keys() - prior.keys() <= {progress.get("pending")},
+            "providers",
+        )
     credentials(args, actual)
     result["steps"]["providers"] = "create"
     if args.plan:
         return actual
 
     def write(name, *cmd, env=admin_env):
-        state["provider_progress"] = dict(profiles=versions, instances=actual, digests=digests, pending=name)
+        state["provider_progress"] = dict(
+            profiles=versions, instances=actual, digests=digests, pending=name
+        )
         save()
-        try:
+        # Resolve from a fresh listing even if the acknowledgement was lost.
+        with suppress(OSError, ValueError, subprocess.SubprocessError):
             openshell.run(*command, *cmd, env=env)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass  # Resolve from a fresh listing even if the acknowledgement was lost.
 
     for service, profile in profiles.items():
         name = profile["id"]
@@ -173,10 +242,24 @@ def apply(args, command, admin_env, owner, directory, profiles, state, save, res
         if name not in actual:
             service = name.split("-")[0]
             key = KEYS[service]
-            write(name, "provider", "create", "--name", name, "--type", profiles[service]["id"],
-                  "--label", "agentworks=" + owner, "--credential", key, env=admin_env | {key: args.provider_secrets[name]})
+            write(
+                name,
+                "provider",
+                "create",
+                "--name",
+                name,
+                "--type",
+                profiles[service]["id"],
+                "--label",
+                "agentworks=" + owner,
+                "--credential",
+                key,
+                env=admin_env | {key: args.provider_secrets[name]},
+            )
             updated = instances()
-            require(updated == actual | {name: updated[name]} and inventory() == versions, "providers")
+            require(
+                updated == actual | {name: updated[name]} and inventory() == versions, "providers"
+            )
             actual = updated
     validate(actual)
     state["providers"] = actual

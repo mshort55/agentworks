@@ -5,8 +5,8 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 path = Path(os.environ["PLAYGROUND_DOUBLE"])
 args = sys.argv[1:]
@@ -18,7 +18,7 @@ repo = "dev/agentworks-playground"
 
 
 def fail(n):
-    print("gh: simulated error (HTTP %s)" % n, file=sys.stderr)
+    print(f"gh: simulated error (HTTP {n})", file=sys.stderr)
     sys.exit(1)
 
 

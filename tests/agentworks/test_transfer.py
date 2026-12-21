@@ -57,6 +57,7 @@ class ServiceWorker(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
+
         import pagination
 
         temp = tempfile.TemporaryDirectory()
@@ -81,8 +82,8 @@ class ServiceWorker(unittest.TestCase):
         ).strip()
 
     def export(self, *, request=None, **changes):
-        from hashlib import sha256
         import sys
+        from hashlib import sha256
 
         value = dict(
             tested=self.git("rev-parse", "HEAD"),

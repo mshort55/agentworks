@@ -1,7 +1,7 @@
 """Controlled observations only. No live access from the catalog."""
 
-from pathlib import Path
 import tempfile
+from pathlib import Path
 
 from . import repeat
 from .claims import SCENARIOS

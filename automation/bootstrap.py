@@ -1,10 +1,11 @@
 """Executed by the pinned workflow in an isolated interpreter before loading the release."""
-from hashlib import sha256
+
 import json
 import os
-from pathlib import Path
 import runpy
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 paths = [Path(name) for name in ("factory.json", "worker.json", "bootstrap.py")]
 for folder in ("agentworks", ".github"):

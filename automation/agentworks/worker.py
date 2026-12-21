@@ -1,48 +1,74 @@
 """Worker pins and Codex registration shared by setup and delivery."""
+
 import base64
-from hashlib import sha256
 import json
 import re
-from pathlib import Path
 import subprocess
+from hashlib import sha256
+from pathlib import Path
 
 from . import image, release
-from .openshell import unique
 from .hosted import Blocked, require
+from .openshell import unique
 
 # OpenShell supplies a placeholder. The MCP launcher maps it only in the
 # isolated Python process. Never put a value for either token in config.
 GITHUB = ["/usr/bin/python3", "-I", "/sandbox/github_gate.py"]
 MCP = dict(command="/opt/jira/bin/python", args=["-I", "/opt/jira/mcp.py"], cwd="/opt/jira")
-BINDING = dict(**MCP, credential={"JIRA_API_TOKEN": "JIRA_ACCESS_TOKEN"},
-               settings=["JIRA_SERVER_URL", "JIRA_EMAIL"],
-               env={"PYTHON_DOTENV_DISABLED": "1", "JIRA_VERIFY_SSL": "true"})
+BINDING = dict(
+    **MCP,
+    credential={"JIRA_API_TOKEN": "JIRA_ACCESS_TOKEN"},
+    settings=["JIRA_SERVER_URL", "JIRA_EMAIL"],
+    env={"PYTHON_DOTENV_DISABLED": "1", "JIRA_VERIFY_SSL": "true"},
+)
 
 
 def validate_jira(config):
-    require(re.fullmatch(r"https://[a-zA-Z0-9.-]+", config.get("jira_site", ""))
-            and re.fullmatch(r"[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+", config.get("jira_email", "")), "registration")
+    require(
+        re.fullmatch(r"https://[a-zA-Z0-9.-]+", config.get("jira_site", ""))
+        and re.fullmatch(r"[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+", config.get("jira_email", "")),
+        "registration",
+    )
 
 
 def identity(config, name, role="read-only"):
     from .sandbox import attachments
+
     bindings = dict(openai="codex")
-    permissions = dict(github="none", jira="none", protected="read", network="allowlist",
-                       checkout="write" if role == "coding" else "read")
+    permissions = dict(
+        github="none",
+        jira="none",
+        protected="read",
+        network="allowlist",
+        checkout="write" if role == "coding" else "read",
+    )
     for provider in attachments(role):
         if provider != "openai":
             service, access = provider.split("-")
             bindings[service] = BINDING if service == "jira" else "gh"
             permissions[service] = "scoped" if access == "write" else "read"
-    return dict(name=name, image=config["image"], codex=config["codex"], tools=config["tools"],
-                policy=config["policy"], role=role, sandbox=config["sandbox"],
-                bindings=bindings, permissions=permissions)
+    return dict(
+        name=name,
+        image=config["image"],
+        codex=config["codex"],
+        tools=config["tools"],
+        policy=config["policy"],
+        role=role,
+        sandbox=config["sandbox"],
+        bindings=bindings,
+        permissions=permissions,
+    )
 
 
 def inventory(data):
-    return dict(skills=sorted(release.WORKER), matt=release.MATT,
-                files={name: sha256(base64.b64decode(value, validate=True)).hexdigest()
-                       for name, value in data.items()})
+    return dict(
+        skills=sorted(release.WORKER),
+        matt=release.MATT,
+        files={
+            name: sha256(base64.b64decode(value, validate=True)).hexdigest()
+            for name, value in data.items()
+        },
+    )
 
 
 CHECK = """# verify agentworks Worker
@@ -72,8 +98,14 @@ print(json.dumps(dict(tools=tools, codex=version("codex", "--version"),
 def verify(run, env, config, data, permission=None, *, delivery=False):
     def read(reason, *args):
         try:
-            p = subprocess.run(run + list(args), stdin=subprocess.DEVNULL,
-                               text=True, capture_output=True, env=env, timeout=60)
+            p = subprocess.run(
+                run + list(args),
+                stdin=subprocess.DEVNULL,
+                text=True,
+                capture_output=True,
+                env=env,
+                timeout=60,
+            )
             require(p.returncode == 0, reason)
             value = json.loads(p.stdout, object_pairs_hook=unique)
             require(isinstance(value, dict), reason)
@@ -81,20 +113,44 @@ def verify(run, env, config, data, permission=None, *, delivery=False):
         except (ValueError, OSError, subprocess.SubprocessError):
             raise Blocked(reason) from None
 
-    require(sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == release.WORKER_SHA256, "worker")
+    require(
+        sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == release.WORKER_SHA256,
+        "worker",
+    )
     observed = read("worker", "python3", "-I", "-c", CHECK)
-    require(observed == dict(tools=config["tools"], codex=config["codex"], build=image.tag(config["inputs"])), "worker")
+    require(
+        observed
+        == dict(tools=config["tools"], codex=config["codex"], build=image.tag(config["inputs"])),
+        "worker",
+    )
     value = read("registration", "codex", "mcp", "get", "jira", "--json")
     enabled, tools, transport = server(config, permission, delivery)
-    require(value.get("enabled") is enabled and value.get("enabled_tools") == tools
-            and not value.get("disabled_tools") and value.get("name") == "jira"
-            and value.get("transport") == transport, "registration")
+    require(
+        value.get("enabled") is enabled
+        and value.get("enabled_tools") == tools
+        and not value.get("disabled_tools")
+        and value.get("name") == "jira"
+        and value.get("transport") == transport,
+        "registration",
+    )
     if permission and not enabled:
         value = read("registration", "codex", "mcp", "get", "github", "--json")
-        require(value["name"] == "github" and value["enabled"] is True
-                and value["enabled_tools"] == ["github"] and not value.get("disabled_tools")
-                and value["transport"] == dict(command=GITHUB[0], args=GITHUB[1:], cwd="/sandbox",
-                                               type="stdio", env=None, env_vars=["GH_TOKEN"]), "registration")
+        require(
+            value["name"] == "github"
+            and value["enabled"] is True
+            and value["enabled_tools"] == ["github"]
+            and not value.get("disabled_tools")
+            and value["transport"]
+            == dict(
+                command=GITHUB[0],
+                args=GITHUB[1:],
+                cwd="/sandbox",
+                type="stdio",
+                env=None,
+                env_vars=["GH_TOKEN"],
+            ),
+            "registration",
+        )
 
 
 def payload():
@@ -120,10 +176,22 @@ def server(config, permission, delivery):
     tools = READ.copy() if delivery else ["get_projects"]
     if permission:
         require(permission["site"] == config["jira_site"], "registration")
-        tools.extend(["search_users", "get_project_versions", "get_project_components",
-                      "get_link_types", "debug_issue_fields", *permission["tools"]])
+        tools.extend(
+            [
+                "search_users",
+                "get_project_versions",
+                "get_project_components",
+                "get_link_types",
+                "debug_issue_fields",
+                *permission["tools"],
+            ]
+        )
     settings = dict(JIRA_SERVER_URL=config["jira_site"], JIRA_EMAIL=config["jira_email"])
-    launcher = MCP if not permission else dict(command="python3", args=["-I", "/sandbox/jira_gate.py", "serve"], cwd="/sandbox")
+    launcher = (
+        MCP
+        if not permission
+        else dict(command="python3", args=["-I", "/sandbox/jira_gate.py", "serve"], cwd="/sandbox")
+    )
     return enabled, tools, dict(launcher, type="stdio", env=settings, env_vars=["JIRA_API_TOKEN"])
 
 
@@ -131,10 +199,10 @@ def registration(permission, config, *, delivery=True):
     enabled, tools, transport = server(config, permission, delivery)
     flag = json.dumps(enabled)
     entry = f"""[mcp_servers.jira]
-command = "{transport['command']}"
-args = {json.dumps(transport['args'])}
-cwd = "{transport['cwd']}"
-env_vars = {json.dumps(transport['env_vars'])}
+command = "{transport["command"]}"
+args = {json.dumps(transport["args"])}
+cwd = "{transport["cwd"]}"
+env_vars = {json.dumps(transport["env_vars"])}
 enabled = {flag}
 required = {flag}
 enabled_tools = {json.dumps(tools)}
@@ -142,8 +210,12 @@ startup_timeout_sec = 60
 """
     if enabled:
         entry += "[mcp_servers.jira.env]\n"
-        entry += "".join(f'{key} = {json.dumps(value)}\n' for key, value in transport["env"].items())
-        entry += "".join(f'[mcp_servers.jira.tools.{tool}]\napproval_mode = "approve"\n' for tool in tools)
+        entry += "".join(
+            f"{key} = {json.dumps(value)}\n" for key, value in transport["env"].items()
+        )
+        entry += "".join(
+            f'[mcp_servers.jira.tools.{tool}]\napproval_mode = "approve"\n' for tool in tools
+        )
     if permission and not enabled:
         entry += f"""
 [mcp_servers.github]

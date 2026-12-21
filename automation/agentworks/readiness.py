@@ -1,14 +1,14 @@
 """A setup request and two independently claimed jobs per installation attempt."""
-from hashlib import sha256
+
 import json
 import re
 import subprocess
 import time
 import uuid
+from hashlib import sha256
 
 from . import hosted, ownership, permissions, sandbox, watchers
 from .hosted import require
-
 
 CURRENT = "setup/current.json"
 
@@ -19,11 +19,16 @@ def latest(repo):
         return {}, sha
     request = json.loads(data)
     fields = {"version", "operation", "installation", "release", "access", "execution", "controls"}
-    require(set(request) == fields and request["version"] == 2 and request["operation"] == "setup"
-            and permissions.digest(request["controls"])
-            and re.fullmatch("[a-f0-9]{32}", request["execution"])
-            and re.fullmatch("[a-f0-9]{64}", request["release"])
-            and re.fullmatch("[a-f0-9]{64}", request["access"]), "evidence")
+    require(
+        set(request) == fields
+        and request["version"] == 2
+        and request["operation"] == "setup"
+        and permissions.digest(request["controls"])
+        and re.fullmatch("[a-f0-9]{32}", request["execution"])
+        and re.fullmatch("[a-f0-9]{64}", request["release"])
+        and re.fullmatch("[a-f0-9]{64}", request["access"]),
+        "evidence",
+    )
     return request, sha
 
 
@@ -32,7 +37,10 @@ def renewal(repo, request, failed=None):
     path = f"setup/renewals/{original}.json"
     raw, sha = repo.read(path)
     prior = json.loads(raw or "[]")
-    require(isinstance(prior, list) and all(re.fullmatch("[a-f0-9]{32}", key) for key in prior), "evidence")
+    require(
+        isinstance(prior, list) and all(re.fullmatch("[a-f0-9]{32}", key) for key in prior),
+        "evidence",
+    )
     key = sha256(f"renew:{original}:{len(prior)}".encode()).hexdigest()[:32]
     if failed:
         require(key == failed, "evidence")
@@ -46,8 +54,11 @@ def waiting(repo):
         return False
     key = request["execution"]
     first = repo.read(f"setup/{key}.json")[0]
-    return (first and json.loads(first)["state"] == "observed" and
-            not repo.read(f"setup/{renewal(repo, request)}.json")[0])
+    return (
+        first
+        and json.loads(first)["state"] == "observed"
+        and not repo.read(f"setup/{renewal(repo, request)}.json")[0]
+    )
 
 
 def start(repo, info, config, request, binding):
@@ -56,8 +67,12 @@ def start(repo, info, config, request, binding):
     if not current or (request and current != request):
         return
     key = current["execution"]
-    require(current["installation"] == config["installation"] and current["release"] == binding["release"]
-            and json.loads(repo.read(f"requests/{key}.json")[0]) == current, "workflow")
+    require(
+        current["installation"] == config["installation"]
+        and current["release"] == binding["release"]
+        and json.loads(repo.read(f"requests/{key}.json")[0]) == current,
+        "workflow",
+    )
     result = hosted.report()
     hosted.installation(repo, info, config, current["release"], result)
     if not request:
@@ -90,7 +105,10 @@ def dispatch(repo, current):
     try:
         repo.put(key, content)
     except RuntimeError:
-        require(repo.read(key)[0] == content and repo.read(f"setup/{current['execution']}.json")[0], "workflow")
+        require(
+            repo.read(key)[0] == content and repo.read(f"setup/{current['execution']}.json")[0],
+            "workflow",
+        )
 
 
 def cleanup(workspace, job, *, plan=False):
@@ -99,10 +117,13 @@ def cleanup(workspace, job, *, plan=False):
     proof = job["proof"]
     saved.update(sandbox="uncertain", access="uncertain")
     try:
-        worker, = ownership.reservations(workspace.config, proof["execution"])
+        (worker,) = ownership.reservations(workspace.config, proof["execution"])
         name = worker["name"]
-        if (proof.get("sandbox", name) != name or worker["role"] != "read-only"
-                or not worker["attempted"]):
+        if (
+            proof.get("sandbox", name) != name
+            or worker["role"] != "read-only"
+            or not worker["attempted"]
+        ):
             return
         if plan:
             if sandbox.get(workspace, name) is not None:
@@ -127,8 +148,14 @@ def reconcile(repo, workspace, checked):
         return False
     job.pop("blocker")
     job["capabilities"]["github"] = "observed"
-    job.update(state="observed", responsible="actions", next_action="Inspect both hosted probes.",
-               action="wait", first_incomplete="renewal", reason="expiry")
+    job.update(
+        state="observed",
+        responsible="actions",
+        next_action="Inspect both hosted probes.",
+        action="wait",
+        first_incomplete="renewal",
+        reason="expiry",
+    )
     repo.put(path, json.dumps(job).encode(), sha)
     watchers.schedule(repo)
     return True
@@ -139,22 +166,35 @@ def interrupted_probe(repo, workspace, current, key, plan):
     config = workspace.config
     from .github import api
     from .provision import WORKFLOWS
+
     raw = repo.read(f"setup/claims/{key}.json")[0]
     if not raw:
         return False
     claim = json.loads(raw)
     event = "push" if key == current["execution"] else "schedule"
-    require(claim["event"] == event and claim["workflow"] == WORKFLOWS[event]
-            and claim["release"] == current["release"] and claim["installation"] == current["installation"]
-            and re.fullmatch(r"[1-9]\d*/attempts/[1-9]\d*", claim["attempt"])
-            and re.fullmatch("[a-f0-9]{40}", claim["revision"]), "evidence")
+    require(
+        claim["event"] == event
+        and claim["workflow"] == WORKFLOWS[event]
+        and claim["release"] == current["release"]
+        and claim["installation"] == current["installation"]
+        and re.fullmatch(r"[1-9]\d*/attempts/[1-9]\d*", claim["attempt"])
+        and re.fullmatch("[a-f0-9]{40}", claim["revision"]),
+        "evidence",
+    )
     job = api(repo.root + "/actions/runs/" + claim["attempt"])
-    require(f"{job['id']}/attempts/{job['run_attempt']}" == claim["attempt"]
-            and job["head_sha"] == claim["revision"] and job["head_branch"] == repo.branch
-            and job["event"] == event and job["path"] == WORKFLOWS[event]
-            and job["repository"]["id"] == config["repository_id"]
-            and all(job[k]["id"] == config["owner_id"] and job[k]["login"] == repo.owner
-                    for k in ("actor", "triggering_actor")), "workflow")
+    require(
+        f"{job['id']}/attempts/{job['run_attempt']}" == claim["attempt"]
+        and job["head_sha"] == claim["revision"]
+        and job["head_branch"] == repo.branch
+        and job["event"] == event
+        and job["path"] == WORKFLOWS[event]
+        and job["repository"]["id"] == config["repository_id"]
+        and all(
+            job[k]["id"] == config["owner_id"] and job[k]["login"] == repo.owner
+            for k in ("actor", "triggering_actor")
+        ),
+        "workflow",
+    )
     if job["status"] != "completed" or repo.read(f"setup/{key}.json")[0]:
         return False
     require(job["conclusion"] in ("cancelled", "failure", "timed_out"), "evidence")
@@ -163,7 +203,9 @@ def interrupted_probe(repo, workspace, current, key, plan):
         reserved = ownership.reservations(config, key)
     except (ValueError, KeyError, TypeError):
         raise hosted.Blocked("cleanup") from None
-    if not reserved or len(reserved) == 1 and reserved[0]["role"] == "read-only" and not reserved[0]["attempted"]:
+    if not reserved or (
+        len(reserved) == 1 and reserved[0]["role"] == "read-only" and not reserved[0]["attempted"]
+    ):
         return True
     stopped = dict(proof=dict(claim, execution=key), cleanup={})
     cleanup(workspace, stopped, plan=plan)
@@ -173,8 +215,13 @@ def interrupted_probe(repo, workspace, current, key, plan):
 
 def inspect(repo, config, result, access, plan, workspace):
     current, sha = latest(repo)
-    scope = dict(version=2, operation="setup", installation=config["installation"],
-                 release=result["release"], access=access)
+    scope = dict(
+        version=2,
+        operation="setup",
+        installation=config["installation"],
+        release=result["release"],
+        access=access,
+    )
     checks, evidence = permissions.inspect(repo, config, result["release"])
     if not all(checks[key]["status"] == "verified" for key in permissions.PROBE):
         result["checks"] = checks
@@ -189,8 +236,12 @@ def inspect(repo, config, result, access, plan, workspace):
             checked = status(repo, config, result, current)
             require(checked["state"] == "pending", "evidence")
             if plan:
-                checked.update(action="command", next_action="agentworks setup --json", responsible="developer",
-                               reason="missing-request")
+                checked.update(
+                    action="command",
+                    next_action="agentworks setup --json",
+                    responsible="developer",
+                    reason="missing-request",
+                )
                 return checked
             progress(repo, checked)
             dispatch(repo, current)
@@ -201,8 +252,12 @@ def inspect(repo, config, result, access, plan, workspace):
             key = renewal(repo, current) if checked["jobs"] else current["execution"]
             if interrupted_probe(repo, workspace, current, key, plan):
                 if plan:
-                    checked.update(action="command", reason="interrupted", responsible="developer",
-                                   next_action="agentworks setup --json")
+                    checked.update(
+                        action="command",
+                        reason="interrupted",
+                        responsible="developer",
+                        next_action="agentworks setup --json",
+                    )
                     return checked
                 # Replace only the stopped claim via the same conditional writes as a failed probe.
                 checked.update(state="blocked", reason="interrupted", proof=dict(execution=key))
@@ -223,8 +278,14 @@ def inspect(repo, config, result, access, plan, workspace):
             progress(repo, checked)
             return checked
     if plan:
-        result.update(state="planned", responsible="developer", next_action="agentworks setup --json",
-                      first_incomplete="probe", reason="stale" if current else "unrun", action="command")
+        result.update(
+            state="planned",
+            responsible="developer",
+            next_action="agentworks setup --json",
+            first_incomplete="probe",
+            reason="stale" if current else "unrun",
+            action="command",
+        )
         return result
     current = dict(scope, execution=uuid.uuid4().hex)
     content = json.dumps(current).encode()
@@ -238,29 +299,54 @@ def status(repo, config, result, current):
     execution = current["execution"]
     first = hosted.receipt(repo, config, result.copy(), execution)
     link = f"https://github.com/{repo.name}/blob/{repo.branch}/setup/attempts/{execution}.json"
-    report = dict(first, capabilities=first["capabilities"].copy(), warnings=result["warnings"].copy(),
-                  link=link, jobs=[], laptop_offline="unobserved", attempt=execution,
-                  version=current["version"], access_review=current["access"])
+    report = dict(
+        first,
+        capabilities=first["capabilities"].copy(),
+        warnings=result["warnings"].copy(),
+        link=link,
+        jobs=[],
+        laptop_offline="unobserved",
+        attempt=execution,
+        version=current["version"],
+        access_review=current["access"],
+    )
     report["capabilities"].update(targets="pending", demonstrated_writes="unproven")
-    report["usage"] = dict(probe_seconds=0, watches=f"https://github.com/{repo.name}/tree/{repo.branch}/usage")
+    report["usage"] = dict(
+        probe_seconds=0, watches=f"https://github.com/{repo.name}/tree/{repo.branch}/usage"
+    )
     for key in (execution, renewal(repo, current)):
         job = first if key == execution else hosted.receipt(repo, config, result.copy(), key)
         if job["state"] == "blocked":
             return dict(job, execution=execution, attempt=execution, link=link, jobs=report["jobs"])
         if job["state"] == "pending":
             if key != execution:
-                report.update(responsible="actions", first_incomplete="renewal", action="wait",
-                              reason="expiry", next_action="Wait for a fresh job after the first credential expires.")
+                report.update(
+                    responsible="actions",
+                    first_incomplete="renewal",
+                    action="wait",
+                    reason="expiry",
+                    next_action="Wait for a fresh job after the first credential expires.",
+                )
             return report
         proof = job["proof"]
         require(sandbox.digest(proof["scope"]) == current.get("controls"), "evidence")
         report["usage"]["probe_seconds"] += proof["seconds"]
-        report["jobs"].append(dict(attempt=proof["attempt"], access=proof["access"],
-                                   expires=proof["expires"], seconds=proof["seconds"],
-                                   cleanup=job["cleanup"], link=job["link"]))
+        report["jobs"].append(
+            dict(
+                attempt=proof["attempt"],
+                access=proof["access"],
+                expires=proof["expires"],
+                seconds=proof["seconds"],
+                cleanup=job["cleanup"],
+                link=job["link"],
+            )
+        )
     one, two = report["jobs"]
-    require(one["expires"] < two["access"] and
-            one["attempt"].split("/")[0] != two["attempt"].split("/")[0], "evidence")
+    require(
+        one["expires"] < two["access"]
+        and one["attempt"].split("/")[0] != two["attempt"].split("/")[0],
+        "evidence",
+    )
     qualify(repo, config, report)
     return report
 
@@ -272,53 +358,89 @@ def qualify(repo, config, report):
     # A second hosted attempt alone says nothing about the laptop's connection.
     offline = evidence.get("offline")
     second = report["jobs"][1]
-    if (bound and isinstance(offline, dict)
-            and set(offline) == {"execution", "attempt", "start", "end", "readback"}
-            and offline["execution"] == report["execution"] and offline["attempt"] == second["attempt"]
-            and type(offline["start"]) is type(offline["end"]) is int
-            and 0 < offline["start"] <= second["access"] < second["access"] + second["seconds"]
-            <= offline["end"] <= time.time() and permissions.digest(offline["readback"])):
+    if (
+        bound
+        and isinstance(offline, dict)
+        and set(offline) == {"execution", "attempt", "start", "end", "readback"}
+        and offline["execution"] == report["execution"]
+        and offline["attempt"] == second["attempt"]
+        and type(offline["start"]) is type(offline["end"]) is int
+        and 0
+        < offline["start"]
+        <= second["access"]
+        < second["access"] + second["seconds"]
+        <= offline["end"]
+        <= time.time()
+        and permissions.digest(offline["readback"])
+    ):
         report.update(laptop_offline="observed", offline_observation=offline)
     validation = bound and all(checks[k]["status"] == "verified" for k in permissions.COMMON)
     delivery = validation and all(checks[k]["status"] == "verified" for k in permissions.DELIVERY)
     remedy = hosted.REMEDIES["qualification"]
-    report["capabilities"].update(validation="available" if validation else "blocked",
-                                  delivery="ready" if delivery else "blocked", targets="pending")
+    report["capabilities"].update(
+        validation="available" if validation else "blocked",
+        delivery="ready" if delivery else "blocked",
+        targets="pending",
+    )
     for name, available in (("validation", validation), ("delivery", delivery)):
-        checks[name] = dict(status=report["capabilities"][name],
-                            responsible="developer" if available else "administrator",
-                            next_action="Select approved files and targets." if available else remedy,
-                            proof=list(permissions.COMMON if name == "validation" else permissions.DELIVERY))
+        checks[name] = dict(
+            status=report["capabilities"][name],
+            responsible="developer" if available else "administrator",
+            next_action="Select approved files and targets." if available else remedy,
+            proof=list(permissions.COMMON if name == "validation" else permissions.DELIVERY),
+        )
     if not validation:
         hosted.block(report, "qualification")
     elif not delivery:
-        report.update(state="validation", responsible="administrator", action="decision",
-                      first_incomplete="delivery", reason="qualification", next_action=remedy)
+        report.update(
+            state="validation",
+            responsible="administrator",
+            action="decision",
+            first_incomplete="delivery",
+            reason="qualification",
+            next_action=remedy,
+        )
     else:
-        report.update(state="ready", responsible="developer", action="command",
-                      first_incomplete="targets", reason="pending",
-                      next_action="Ready for first submission. Select targets for verification.")
+        report.update(
+            state="ready",
+            responsible="developer",
+            action="command",
+            first_incomplete="targets",
+            reason="pending",
+            next_action="Ready for first submission. Select targets for verification.",
+        )
 
 
 def verify(repo, config, pin, *, delivery=True):
     """Check the current attempt and independently matched controls on both sides of dispatch."""
     current, _ = latest(repo)
-    require(current and current["installation"] == config["installation"] and current["release"] == pin,
-            "installation")
-    require(current == json.loads(repo.read(f"requests/{current['execution']}.json")[0]), "evidence")
+    require(
+        current and current["installation"] == config["installation"] and current["release"] == pin,
+        "installation",
+    )
+    require(
+        current == json.loads(repo.read(f"requests/{current['execution']}.json")[0]), "evidence"
+    )
     result = hosted.report()
     hosted.installation(repo, repo.verify(), config, pin, result)
     ready = status(repo, config, result, current)["capabilities"]
-    require(ready["validation"] == "available" and (not delivery or ready["delivery"] == "ready"),
-            "qualification")
+    require(
+        ready["validation"] == "available" and (not delivery or ready["delivery"] == "ready"),
+        "qualification",
+    )
 
 
 MENTION = "setup/mention.json"
 
 
 def notify(repo, result, opt_in):
-    status = result["notification"] = dict(post="skipped", closure="skipped", receipt="unverified",
-        settings="https://github.com/settings/notifications", retest="agentworks setup --test-mention")
+    status = result["notification"] = dict(
+        post="skipped",
+        closure="skipped",
+        receipt="unverified",
+        settings="https://github.com/settings/notifications",
+        retest="agentworks setup --test-mention",
+    )
     try:
         raw, sha = repo.read(MENTION)
         if opt_in and result["state"] != "blocked" and raw:
@@ -326,19 +448,31 @@ def notify(repo, result, opt_in):
             event = previous["execution"]
             require(re.fullmatch("[0-9a-f]{32}", event), "evidence")
             saved = json.loads(repo.read(f"setup/mentions/{event}.json")[0] or "{}")
-            if saved.get("post") not in ("verified", "denied") or saved.get("closure") != "verified":
+            if (
+                saved.get("post") not in ("verified", "denied")
+                or saved.get("closure") != "verified"
+            ):
                 # Spend this opt-in on the outstanding event. Only Actions may repair closure.
                 opt_in = False
                 if not repo.read(f"requests/{event}.json")[0] and not saved:
                     repo.create_once(f"requests/{event}.json", raw)
                 else:
-                    check = dict(operation="reconcile-mention", execution=uuid.uuid4().hex,
-                                 release=result["release"], setup=result["execution"], previous=event)
+                    check = dict(
+                        operation="reconcile-mention",
+                        execution=uuid.uuid4().hex,
+                        release=result["release"],
+                        setup=result["execution"],
+                        previous=event,
+                    )
                     repo.put(f"requests/{check['execution']}.json", json.dumps(check).encode())
         if opt_in and result["state"] != "blocked":
             event = uuid.uuid4().hex
-            request = dict(operation="test-mention", execution=event, release=result["release"],
-                           setup=result["execution"])
+            request = dict(
+                operation="test-mention",
+                execution=event,
+                release=result["release"],
+                setup=result["execution"],
+            )
             raw = json.dumps(request).encode()
             repo.put(MENTION, raw, sha)
             repo.put(f"requests/{event}.json", raw)
@@ -360,13 +494,20 @@ def notify(repo, result, opt_in):
 
 def mention(repo, request, pin):
     from . import notifications
+
     current, _ = latest(repo)
-    if (not current or request["setup"] != current["execution"]
-            or pin != request["release"] or pin != current["release"]):
+    if (
+        not current
+        or request["setup"] != current["execution"]
+        or pin != request["release"]
+        or pin != current["release"]
+    ):
         return
     saved = json.loads(repo.read(MENTION)[0])
     if request["operation"] == "reconcile-mention":
-        if saved["execution"] == request["previous"] and re.fullmatch("[0-9a-f]{32}", saved["execution"]):
+        if saved["execution"] == request["previous"] and re.fullmatch(
+            "[0-9a-f]{32}", saved["execution"]
+        ):
             notifications.test_mention(repo, saved, reconcile=True)
     elif saved == request:
         notifications.test_mention(repo, request)

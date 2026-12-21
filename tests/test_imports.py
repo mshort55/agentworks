@@ -8,11 +8,40 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.imports import CALLS, SETUP_REFERENCES, SKILLS, WORKER
+from tools.imports import CALLS, IMPORTED_PATHS, SETUP_REFERENCES, SKILLS, WORKER
 from tools.imports.generate import NOTICE, ROOT, generate, validate
 
 
 class Imports(unittest.TestCase):
+    def test_lint_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
+            owned = {
+                "automation/agentworks/cli.py",
+                "bin/agentworks",
+                "bin/verify-agentworks",
+                "skills/agentworks-setup/interview.py",
+                "skills/agentworks-guided/publish.py",
+                "tasks.py",
+                "tests/agentworks/test_cli.py",
+                "tools/imports/generate.py",
+            }
+            for name in owned:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("value = 1\n")
+            imported = [f"{folder}/nested/helper.py" for folder in IMPORTED_PATHS]
+            for name in imported:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("invalid upstream Python!\n")
+            files = subprocess.check_output(
+                ["ruff", "check", "--show-files", ".", *imported], cwd=root, text=True
+            )
+            self.assertEqual({str(Path(f).relative_to(root)) for f in files.splitlines()}, owned)
+            subprocess.run(["ruff", "format", "--check", ".", *imported], cwd=root, check=True)
+
     def test_distribution(self):
         from tools.staging import copy_skill, verify_imports
 

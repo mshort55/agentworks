@@ -14,9 +14,41 @@ dev = ["invoke>=2.2,<3", "ruff>=0.11,<1"]
 
 [tool.ruff]
 line-length = 100
+include = ["*.py", "*.pyi", "*.pyw", "*.ipynb", "bin/agentworks", "bin/verify-agentworks"]
+force-exclude = true
+# Keep direct Ruff and editor runs in sync with tools.imports.IMPORTED_PATHS.
+extend-exclude = [
+    "skills/agentworks-setup/templates",
+    "skills/code-review",
+    "skills/codebase-design",
+    "skills/diagnosing-bugs",
+    "skills/domain-modeling",
+    "skills/grill-me",
+    "skills/grill-with-docs",
+    "skills/grilling",
+    "skills/handoff",
+    "skills/improve-codebase-architecture",
+    "skills/pr",
+    "skills/prototype",
+    "skills/research",
+    "skills/retro",
+    "skills/tdd",
+    "skills/to-questionnaire",
+    "skills/to-spec",
+    "skills/to-tickets",
+    "skills/triage",
+    "skills/wait-what",
+    "skills/wayfinder",
+    "skills/wizard",
+    "skills/writing-for-agents",
+    "tools/imports/templates",
+]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
-
-[tool.ruff.format]
-exclude = ["tests/agentworks"]
+select = [
+    "E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "PIE", "RUF",
+    "PGH", "C4", "A", "DTZ", "PLE", "ANN401",
+]
+ignore = ["C408", "RUF005"]
+# OpenShell error output and ranges in agent instructions.
+allowed-confusables = ["×", "–"]

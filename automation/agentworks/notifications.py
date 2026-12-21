@@ -1,8 +1,8 @@
 """Actions-authored private run issue. Notification failures never block work."""
+
 import json
 
 from .github import api
-
 
 DISCLOSURE = "Co-authored with agentworks AI agents."
 
@@ -17,23 +17,34 @@ def open_run(repo, record, *, first):
     uncertain = not first
     for attempt in range(2):
         try:
-            matches = [i for i in api(path + "?state=all", pages=True)
-                       if "pull_request" not in i and i["title"] == title]
+            matches = [
+                i
+                for i in api(path + "?state=all", pages=True)
+                if "pull_request" not in i and i["title"] == title
+            ]
             if not matches and not uncertain:
                 uncertain = True
                 number = api(path, "POST", dict(title=title, body=body))["number"]
                 matches = [api(f"{path}/{number}")]
-            if (len(matches) != 1 or matches[0]["title"] != title
-                    or matches[0]["body"] != body
-                    or matches[0]["user"]["login"] != "github-actions[bot]"):
+            if (
+                len(matches) != 1
+                or matches[0]["title"] != title
+                or matches[0]["body"] != body
+                or matches[0]["user"]["login"] != "github-actions[bot]"
+            ):
                 raise ValueError("Issue creation uncertain. Inspect before Retry.")
             notice.update(url=matches[0]["html_url"], number=matches[0]["number"])
             return
         except ERRORS as exc:
             denied = any(x in str(exc) for x in ("HTTP 401", "HTTP 403"))
             if attempt or denied or not isinstance(exc, RuntimeError):
-                notice.update(operation="create", destination=repo.name, uncertain=uncertain and not denied,
-                              error=str(exc), needed="Inspect Issues and permissions, then Retry")
+                notice.update(
+                    operation="create",
+                    destination=repo.name,
+                    uncertain=uncertain and not denied,
+                    error=str(exc),
+                    needed="Inspect Issues and permissions, then Retry",
+                )
                 return
 
 
@@ -45,8 +56,14 @@ def mention(repo, issue, event, action, uncertain=False):
     body = f"{DISCLOSURE}\n\n@{repo.owner} {action}\n\n<!-- agentworks:{event} -->"
 
     def find():
-        return next((row["html_url"] for row in api(path, pages=True)
-                     if row["user"]["login"] == "github-actions[bot]" and row["body"] == body), None)
+        return next(
+            (
+                row["html_url"]
+                for row in api(path, pages=True)
+                if row["user"]["login"] == "github-actions[bot]" and row["body"] == body
+            ),
+            None,
+        )
 
     url = find()
     if not url and not uncertain:
@@ -81,8 +98,13 @@ def test_mention(repo, request, *, reconcile=False):
         number = status["number"] = issue["number"]
         for recovery in (False, True):
             try:
-                mention(repo, number, event, "agentworks test mention. Confirm receipt locally.",
-                        uncertain=bool(data) or recovery or reconcile)
+                mention(
+                    repo,
+                    number,
+                    event,
+                    "agentworks test mention. Confirm receipt locally.",
+                    uncertain=bool(data) or recovery or reconcile,
+                )
                 status["post"] = "verified"
                 break
             except ERRORS as exc:
@@ -102,6 +124,7 @@ def test_mention(repo, request, *, reconcile=False):
 def events(record):
     """Use stable discussion and commit evidence across retries."""
     from hashlib import sha256
+
     primaries = list(record.get("issues", {"": record}).values())
     if "issues" in record and record["stage"] == "validate":
         primaries.append(record)
@@ -111,14 +134,23 @@ def events(record):
                 discussion = node["handoff"]["comment"]
                 action = "Ready for final review"
                 identity = node["draft"]["pr"] + node["handoff"]["tested"]
-            elif node["status"] in ("failed", "waiting") and (
-                    "blocker" in node or "error" in node):
+            elif node["status"] in ("failed", "waiting") and ("blocker" in node or "error" in node):
                 blocker = node.get("blocker", {})
                 discussion = blocker.get("discussion", record["url"])
-                action = ("Restore access or inspect failure and Retry" if node["status"] == "failed"
-                          else "Decision needed. Respond here, then Resume")
-                identity = json.dumps([node["revision"], node.get("item", {}).get("id"),
-                                       node["stage"], discussion, blocker.get("reason", node.get("error"))])
+                action = (
+                    "Restore access or inspect failure and Retry"
+                    if node["status"] == "failed"
+                    else "Decision needed. Respond here, then Resume"
+                )
+                identity = json.dumps(
+                    [
+                        node["revision"],
+                        node.get("item", {}).get("id"),
+                        node["stage"],
+                        discussion,
+                        blocker.get("reason", node.get("error")),
+                    ]
+                )
             else:
                 continue
             yield sha256(identity.encode()).hexdigest(), dict(action=action, discussion=discussion)
@@ -127,6 +159,7 @@ def events(record):
 def sync(repo, path, retry=None):
     """Serialize one issue's operations. Never retry unrelated work."""
     from .review import attempt
+
     while True:
         data, sha = repo.read(path)
         root = json.loads(data)
@@ -135,12 +168,17 @@ def sync(repo, path, retry=None):
         notice = root["notification"]
         failures = notice.setdefault("failures", {})
         sent = notice.setdefault("sent", {})
-        if owner := notice.get("writer"):
-            if api(repo.root + "/actions/runs/" + owner)["status"] != "completed":
-                return
-        pending = {k: v for k, v in events(root) if k not in sent and k not in failures
-                   and k not in notice.get("superseded", {})}
-        finished = root["stage"] != "validate" and all(n["stage"] in ("handoff", "dropped") for n in root.get("issues", {"": root}).values())
+        owner = notice.get("writer")
+        if owner and api(repo.root + "/actions/runs/" + owner)["status"] != "completed":
+            return
+        pending = {
+            k: v
+            for k, v in events(root)
+            if k not in sent and k not in failures and k not in notice.get("superseded", {})
+        }
+        finished = root["stage"] != "validate" and all(
+            n["stage"] in ("handoff", "dropped") for n in root.get("issues", {"": root}).values()
+        )
         desired = "closed" if finished else "open"
         if retry:
             if retry == "create" and "error" in notice:
@@ -157,11 +195,18 @@ def sync(repo, path, retry=None):
             if finished:
                 pending["closed"] = {}
             for name, detail in pending.items():
-                failures[name] = dict(detail, operation=name, destination=repo.name,
-                                      error="Missing run issue", needed=f"Retry create, then --notification {name}")
+                failures[name] = dict(
+                    detail,
+                    operation=name,
+                    destination=repo.name,
+                    error="Missing run issue",
+                    needed=f"Retry create, then --notification {name}",
+                )
             repo.put(path, json.dumps(root).encode(), sha)
             return
-        elif desired == "open" and notice.get("state", "open") != desired and desired not in failures:
+        elif (
+            desired == "open" and notice.get("state", "open") != desired and desired not in failures
+        ):
             event, detail = desired, {}
         elif pending:
             event, detail = next(iter(pending.items()))
@@ -195,7 +240,9 @@ def sync(repo, path, retry=None):
                         notice["state"] = event
                     else:
                         current = json.loads(repo.read(path)[0])
-                        if current["revision"] != root["revision"] or event in current["notification"].get("superseded", {}):
+                        if current["revision"] != root["revision"] or event in current[
+                            "notification"
+                        ].get("superseded", {}):
                             return
                         action = detail["action"] + " " + detail["discussion"]
                         sent[event] = mention(repo, notice["number"], event, action, uncertain)
@@ -205,15 +252,24 @@ def sync(repo, path, retry=None):
                     denied = any(code in str(exc) for code in ("HTTP 401", "HTTP 403"))
                     uncertain |= not denied and ("POST " in str(exc) or "uncertain" in str(exc))
                     if index or denied or not isinstance(exc, RuntimeError):
-                        failures[event] = dict(detail, operation=event, error=str(exc), uncertain=uncertain,
-                                               destination=notice["url"], needed="Inspect issue and retry --notification " + event)
+                        failures[event] = dict(
+                            detail,
+                            operation=event,
+                            error=str(exc),
+                            uncertain=uncertain,
+                            destination=notice["url"],
+                            needed="Inspect issue and retry --notification " + event,
+                        )
                         break
         notice.pop("writer")
         notice.pop("pending")
         while True:
             raw, sha = repo.read(path)
             latest = json.loads(raw)
-            if latest["revision"] != root["revision"] or latest["notification"].get("writer") != attempt():
+            if (
+                latest["revision"] != root["revision"]
+                or latest["notification"].get("writer") != attempt()
+            ):
                 return
             latest["notification"] = notice
             try:

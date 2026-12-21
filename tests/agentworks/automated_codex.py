@@ -2,14 +2,14 @@
 
 import json
 import os
-from pathlib import Path
 import shlex
+from pathlib import Path
 
 import guided_codex
-from acceptance import loopback
 import pagination
 import test_parallel
-from test_factory import FactoryFixture, ROOT
+from acceptance import loopback
+from test_factory import ROOT, FactoryFixture
 
 
 class Automated(FactoryFixture):

@@ -1,18 +1,19 @@
 """Run a single parent-directed review of the verified draft."""
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+
 import base64
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
-from urllib.parse import urlsplit
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import delivery, gateway, ownership, release, results
-from .notifications import DISCLOSURE
 from .github import api
+from .notifications import DISCLOSURE
 
 AXES = ("Spec", "Standards")
 PREPARE = """You are the review parent. Use $code-review once, on product/ at
@@ -84,43 +85,75 @@ def checkout(workspace, sandbox, draft, *, readonly=False, recover=False):
     gateway.create(workspace, sandbox, "read-only" if readonly else "coding")
     run = gateway.inside(workspace, sandbox)
     subprocess.run(run + ["gh", "repo", "clone", draft["destination"], "product"], check=True)
-    subprocess.run(run + ["sh", "-c", 'cd product && exec gh pr checkout "$1" --detach', "gh", draft["pr"]], check=True)
+    subprocess.run(
+        run + ["sh", "-c", 'cd product && exec gh pr checkout "$1" --detach', "gh", draft["pr"]],
+        check=True,
+    )
     head = subprocess.check_output(run + ["git", "-C", "product", "rev-parse", "HEAD"], text=True)
     if not recover and head.strip() != draft["head"]:
         raise ValueError("PR moved before review")
 
 
 def pair(workspace, record, assignment, files):
-    results.only(assignment, "scope", "base", "reviewed", "issues", "standards",
-                 "diff_verified", "link_verified")
+    results.only(
+        assignment,
+        "scope",
+        "base",
+        "reviewed",
+        "issues",
+        "standards",
+        "diff_verified",
+        "link_verified",
+    )
     results.required(assignment, "scope", "base", "reviewed")
     results.confirmed(assignment, "diff_verified", "link_verified")
     git = gateway.inside(workspace, record["review_sandbox"]) + ["git", "-C", "product"]
     target = "refs/remotes/origin/" + record["draft"]["base"]
     head = record["draft"]["head"]
     base = subprocess.check_output(git + ["merge-base", "--all", target, head], text=True).strip()
-    if (assignment["reviewed"] != head
-            or not re.fullmatch("[0-9a-f]{40}", base) or assignment["base"] != base
-            or not subprocess.check_output(git + ["diff", "--name-only", "-z", base, head, "--"])
-            or not results.strings(assignment["issues"])
-            or sorted(assignment["issues"]) != sorted([record["draft"]["key"]] + [
-                child["issue"]["key"] for child in record.get("children", {}).values()])
-            or not any(assignment["scope"].strip().encode() == base64.b64decode(data).strip()
-                       for data in files.values())
-            or not results.strings(assignment["standards"])):
+    if (
+        assignment["reviewed"] != head
+        or not re.fullmatch("[0-9a-f]{40}", base)
+        or assignment["base"] != base
+        or not subprocess.check_output(git + ["diff", "--name-only", "-z", base, head, "--"])
+        or not results.strings(assignment["issues"])
+        or sorted(assignment["issues"])
+        != sorted(
+            [record["draft"]["key"]]
+            + [child["issue"]["key"] for child in record.get("children", {}).values()]
+        )
+        or not any(
+            assignment["scope"].strip().encode() == base64.b64decode(data).strip()
+            for data in files.values()
+        )
+        or not results.strings(assignment["standards"])
+    ):
         raise ValueError("Review assignment mismatch")
     if manual := record.get("manual"):
         if not manual["full"]:
             previous = manual["handoff"]["tested"]
-            if not subprocess.run(git + ["merge-base", "--is-ancestor", previous, head],
-                                  capture_output=True).returncode:
+            if not subprocess.run(
+                git + ["merge-base", "--is-ancestor", previous, head], capture_output=True
+            ).returncode:
                 assignment["base"] = previous
             else:
-                manual["fallback"] = "Reviewed the whole PR because the handoff commit is unavailable or no longer an ancestor."
+                manual["fallback"] = (
+                    "Reviewed the whole PR because the handoff commit is unavailable or no longer an ancestor."
+                )
         manual["base"] = assignment["base"]
     rules = set(assignment["standards"])
-    tracked = subprocess.check_output(git + ["--literal-pathspecs", "ls-tree", "-rz", "--name-only",
-                                              head, "--", *sorted(rules | {"AGENTS.md"})])
+    tracked = subprocess.check_output(
+        git
+        + [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            head,
+            "--",
+            *sorted(rules | {"AGENTS.md"}),
+        ]
+    )
     if set(tracked.split(b"\0")[:-1]) != {path.encode() for path in rules}:
         raise ValueError("Review standards do not match the draft")
     skill = json.loads(Path("worker.json").read_bytes())["code-review/SKILL.md"]
@@ -140,15 +173,18 @@ def pair(workspace, record, assignment, files):
             result = call(workspace, sandbox, task, goal, files if axis == "Spec" else None)
             report = result["evidence"]
             results.only(report, "reviewed", "findings")
-            if (result["outcome"] != "complete" or report.get("reviewed") != assignment["reviewed"]
-                    or not results.strings(report.get("findings"))):
+            if (
+                result["outcome"] != "complete"
+                or report.get("reviewed") != assignment["reviewed"]
+                or not results.strings(report.get("findings"))
+            ):
                 raise ValueError(f"Invalid {axis} report")
             return result
         finally:
             gateway.remove(workspace, sandbox)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        return dict(zip(AXES, pool.map(launch, AXES)))
+        return dict(zip(AXES, pool.map(launch, AXES), strict=True))
 
 
 def assess(record, evidence):
@@ -156,12 +192,18 @@ def assess(record, evidence):
     results.only(evidence, "reviewed", "key", "start", "tested", "checks", "decisions")
     results.tested(record, evidence)
     decisions = evidence["decisions"]
-    if (evidence["reviewed"] != review["reviewed"] or evidence["start"] != review.get("remote", review["reviewed"])
-            or not isinstance(decisions, list)
-            or not set(record["item"]["required_checks"]) <= evidence["checks"].keys()):
+    if (
+        evidence["reviewed"] != review["reviewed"]
+        or evidence["start"] != review.get("remote", review["reviewed"])
+        or not isinstance(decisions, list)
+        or not set(record["item"]["required_checks"]) <= evidence["checks"].keys()
+    ):
         raise ValueError("Unverified findings, checks or commit")
-    missing = {(axis, i) for axis, result in review["reports"].items()
-               for i in range(len(result["evidence"]["findings"]))}
+    missing = {
+        (axis, i)
+        for axis, result in review["reports"].items()
+        for i in range(len(result["evidence"]["findings"]))
+    }
     lines = [DISCLOSURE, "", review["reviewed"] + " — Both reviewers found no issues."]
     if missing or evidence["tested"] != review["reviewed"]:
         lines[2] = f"Reviewed {review['reviewed']}. Tested {evidence['tested']}."
@@ -170,8 +212,11 @@ def assess(record, evidence):
         results.only(decision, "axis", "index", "finding", "action", "reason", "attempts")
         results.required(decision, "axis", "finding", "action", "reason")
         axis, index = decision["axis"], decision["index"]
-        if (decision["action"] not in ("fixed", "deferred", "unresolved", "resolved", "rejected")
-                or type(index) is not int or (axis, index) not in missing):
+        if (
+            decision["action"] not in ("fixed", "deferred", "unresolved", "resolved", "rejected")
+            or type(index) is not int
+            or (axis, index) not in missing
+        ):
             raise ValueError("Unexpected disposition")
         missing.remove((axis, index))
         if decision["action"] in ("fixed", "unresolved") or "attempts" in decision:
@@ -180,7 +225,9 @@ def assess(record, evidence):
             for step in decision["attempts"]:
                 results.only(step, "prediction", "result")
                 results.required(step, "prediction", "result")
-        lines.append(f"- {axis} — {decision['finding']} — {decision['action']}. {decision['reason']}")
+        lines.append(
+            f"- {axis} — {decision['finding']} — {decision['action']}. {decision['reason']}"
+        )
     fixed = any(d["action"] == "fixed" for d in decisions)
     if fixed != (evidence["tested"] != evidence["start"]):
         raise ValueError("Changed commit inconsistent with dispositions")
@@ -188,8 +235,14 @@ def assess(record, evidence):
         raise ValueError("Missing disposition or duplicate disclosure")
     if record.get("manual"):
         manual = record["manual"]
-        lines.append(manual.get("fallback") or ("Whole PR review." if manual["full"]
-                     else "Changes since handoff " + manual["base"] + "."))
+        lines.append(
+            manual.get("fallback")
+            or (
+                "Whole PR review."
+                if manual["full"]
+                else "Changes since handoff " + manual["base"] + "."
+            )
+        )
     review.update(evidence, body="\n".join(lines), pending=True)
 
 
@@ -218,8 +271,12 @@ even for a clean pair. Never rely on checks from before developer edits."""
         if stage == "assess" and result["outcome"] == "wait" and "remote" in record["review"]:
             key = record["draft"]["key"]
             link = urlsplit(evidence.get("discussion", ""))
-            if (link.scheme == "https" and link.hostname and not link.username
-                    and link.path.rstrip("/").endswith("/browse/" + key)):
+            if (
+                link.scheme == "https"
+                and link.hostname
+                and not link.username
+                and link.path.rstrip("/").endswith("/browse/" + key)
+            ):
                 record["blocker"]["discussion"] = evidence["discussion"]
             else:
                 record["blocker"]["needed"] = f"Verify the discussion on {key} before resuming."
@@ -236,19 +293,32 @@ even for a clean pair. Never rely on checks from before developer edits."""
         review = record["review"]
         results.only(evidence, "head")
         head = evidence["head"]
-        if (not re.fullmatch("[0-9a-f]{40}", head)
-                or head in (review["tested"], review["start"])):
+        if not re.fullmatch("[0-9a-f]{40}", head) or head in (review["tested"], review["start"]):
             raise ValueError("Unexpected PR head")
         review.update(remote=head, pending=False)
         record["stage"] = "assess"
     elif stage == "review-post" and result["outcome"] == "complete":
         review = record["review"]
-        results.only(evidence, "comment", "head", "body", "disclosure_verified",
-                     "description_verified", "findings_verified")
-        results.confirmed(evidence, "disclosure_verified", "description_verified", "findings_verified")
-        if (not re.fullmatch(re.escape(record["draft"]["pr"]) + r"#issuecomment-[1-9]\d*", evidence["comment"])
-                or evidence["comment"] != review.get("comment", evidence["comment"])
-                or evidence["head"] != review["tested"] or evidence["body"] != review["body"]):
+        results.only(
+            evidence,
+            "comment",
+            "head",
+            "body",
+            "disclosure_verified",
+            "description_verified",
+            "findings_verified",
+        )
+        results.confirmed(
+            evidence, "disclosure_verified", "description_verified", "findings_verified"
+        )
+        if (
+            not re.fullmatch(
+                re.escape(record["draft"]["pr"]) + r"#issuecomment-[1-9]\d*", evidence["comment"]
+            )
+            or evidence["comment"] != review.get("comment", evidence["comment"])
+            or evidence["head"] != review["tested"]
+            or evidence["body"] != review["body"]
+        ):
             raise ValueError("Unverified review comment")
         review.update(comment=evidence["comment"], pending=False)
         record["stage"] = "review-cleanup"
@@ -275,15 +345,23 @@ def writer(repo, record, workspace):
     data, sha = repo.read(path)
     owner = json.loads(data) if data else {}
     if owner.get("active"):
-        if (owner["run"] != record["run"]
-                or api(repo.root + "/actions/runs/" + owner["attempt"])["status"] != "completed"):
+        if (
+            owner["run"] != record["run"]
+            or api(repo.root + "/actions/runs/" + owner["attempt"])["status"] != "completed"
+        ):
             yield owner
             return
         # Only a resumption of the same run may reconcile an abandoned claim.
         if record.get("review_sandbox"):
             stopped(workspace, record["review_sandbox"])
-    claim = dict(active=True, run=record["run"], url=record["url"], stage=record["stage"],
-                 attempt=attempt(), token=uuid.uuid4().hex)
+    claim = dict(
+        active=True,
+        run=record["run"],
+        url=record["url"],
+        stage=record["stage"],
+        attempt=attempt(),
+        token=uuid.uuid4().hex,
+    )
     try:
         repo.put(path, json.dumps(claim).encode(), sha)
     except RuntimeError as error:
@@ -295,6 +373,7 @@ def writer(repo, record, workspace):
     if json.loads(saved) != claim:
         raise ValueError("Could not verify PR writer")
     from .portfolio import Superseded
+
     def release_claim():
         if repo.read(path)[1] == sha:
             repo.put(path, json.dumps(dict(claim, active=False)).encode(), sha)
@@ -326,7 +405,7 @@ def advance(repo, path, config, files, *, retry=False, claimed=False):
     if not retry and record["status"] in ("failed", "waiting"):
         return
     workspace = gateway.connect(config)
-    with (nullcontext() if claimed else writer(repo, record, workspace)) as active:
+    with nullcontext() if claimed else writer(repo, record, workspace) as active:
         if active:
             if active["run"] != record["run"]:
                 record.update(status="busy", writer=active)
@@ -354,17 +433,26 @@ def advance(repo, path, config, files, *, retry=False, claimed=False):
     # Keep cleanup replayable until the writer has actually been released.
     review = record["review"]
     if any(d["action"] == "unresolved" for d in review["decisions"]):
-        record.update(stage="assess", replacement=True, status="waiting", blocker=dict(reason="Unresolved review findings",
-                      discussion=review["comment"], needed="Developer decision",
-                      affected=[record["draft"]["key"]]))
+        record.update(
+            stage="assess",
+            replacement=True,
+            status="waiting",
+            blocker=dict(
+                reason="Unresolved review findings",
+                discussion=review["comment"],
+                needed="Developer decision",
+                affected=[record["draft"]["key"]],
+            ),
+        )
     else:
         record["stage"] = "checks"
     repo.put(path, json.dumps(record).encode(), sha)
 
 
 def interrupt(record):
-    record["history"].append(dict(at=results.timestamp(), stage=record["stage"],
-                                  error="Review worker interrupted"))
+    record["history"].append(
+        dict(at=results.timestamp(), stage=record["stage"], error="Review worker interrupted")
+    )
     if record["recovery"]:
         record.update(status="failed", error="Review recovery interrupted. Use Retry.")
     else:
@@ -388,10 +476,15 @@ def run_parent(repo, path, config, files, workspace):
         execution = uuid.uuid4().hex
         if record["stage"] == "review" or record.get("replacement"):
             record["review_sandbox"] = ownership.reserve(workspace, execution, "coding")
-        record.update(status="running", execution=execution,
-                      attempt=attempt())
-        record["history"].append(dict(at=results.timestamp(), started=execution, stage=record["stage"],
-                                      recovery=record["recovery"]))
+        record.update(status="running", execution=execution, attempt=attempt())
+        record["history"].append(
+            dict(
+                at=results.timestamp(),
+                started=execution,
+                stage=record["stage"],
+                recovery=record["recovery"],
+            )
+        )
         claim = json.dumps(record).encode()
         repo.put(path, claim, sha)
         saved, sha = repo.read(path)

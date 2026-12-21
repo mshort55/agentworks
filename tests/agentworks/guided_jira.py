@@ -1,11 +1,10 @@
 """Single-issue Jira service double for the controlled Codex turn."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pagination as bug
-
 
 store = Path("jira.json")
 state = json.loads(store.read_text()) if store.exists() else dict(calls=[], comments=[], links=[])

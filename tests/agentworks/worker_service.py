@@ -1,8 +1,9 @@
 """Controlled OpenShell readback and scripted Codex events for offline workers."""
 
 import json
-from skill_inputs import role
 from hashlib import sha256
+
+from skill_inputs import role
 
 
 def registration(name="jira"):

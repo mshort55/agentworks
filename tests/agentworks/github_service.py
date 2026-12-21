@@ -1,8 +1,8 @@
 """Local gh API transport for publication worker tool calls and independent readback."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from urllib.parse import unquote
 
 
@@ -73,7 +73,7 @@ def gh():
             )
         return {}
     ((file, saved),) = matches
-    if path.endswith("/comments") or path.endswith("/replies"):
+    if path.endswith(("/comments", "/replies")):
         if data:
             if "/issues/" in path:
                 saved.setdefault("comments", []).append(data["body"])

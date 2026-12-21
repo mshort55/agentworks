@@ -2,7 +2,7 @@
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HOME = Path.home()
@@ -53,7 +53,7 @@ def respond(path, body):
                         user=dict(login="coderabbitai[bot]"),
                         html_url=draft["pr"] + "#review-9",
                         commit_id=settings.get("old_head", draft["head"]),
-                        submitted_at=datetime.fromtimestamp(time.time(), timezone.utc).isoformat(),
+                        submitted_at=datetime.fromtimestamp(time.time(), UTC).isoformat(),
                     )
                 ],
             ]
@@ -114,7 +114,7 @@ def respond(path, body):
         ci = settings.get("ci", "PENDING")
         if not draft["draft"]:
             ci = settings.get("promoted", "PENDING")
-        now = datetime.fromtimestamp(settings.get("at", time.time()), timezone.utc).isoformat()
+        now = datetime.fromtimestamp(settings.get("at", time.time()), UTC).isoformat()
         checks = [
             dict(
                 id="build",
@@ -145,7 +145,7 @@ def respond(path, body):
                 )
             ]
         if "check_start" in settings:
-            start = datetime.fromtimestamp(settings["check_start"], timezone.utc).isoformat()
+            start = datetime.fromtimestamp(settings["check_start"], UTC).isoformat()
             checks.append(
                 dict(
                     id=start,
@@ -175,7 +175,7 @@ def respond(path, body):
                 )
             )
         if "second" in settings:
-            start = datetime.fromtimestamp(settings["second"], timezone.utc).isoformat()
+            start = datetime.fromtimestamp(settings["second"], UTC).isoformat()
             checks.append(
                 dict(
                     checks[-1],

@@ -1,11 +1,11 @@
 """Submit tool requests to the publication worker and inspect the saved GitHub records."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 
 class GithubWorker(unittest.TestCase):

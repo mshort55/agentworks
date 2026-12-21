@@ -1,7 +1,7 @@
 """Synthetic local registration. Only the referenced registration should be used."""
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 
 
 def register(home, env, alias):

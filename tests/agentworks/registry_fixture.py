@@ -1,9 +1,9 @@
 """Disposable private registry. Only the Docker command sees tags and digests."""
 
-from hashlib import sha256
 import json
-from pathlib import Path
 import time
+from hashlib import sha256
+from pathlib import Path
 
 
 def approve(home, env, config, **changes):

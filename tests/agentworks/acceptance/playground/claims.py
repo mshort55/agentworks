@@ -1,11 +1,11 @@
 """Conditional updates. Every writer presents the current assignment attempt."""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from uuid import uuid4
 
-from .github import API, gh, automated, base, current_checks, pulls, require
+from .github import API, automated, base, current_checks, gh, pulls, require
 
 SCENARIOS = ("guided-api", "guided-ui", "automated-api", "automated-ui")
 SHARED = ("base", "setup", "notification")
@@ -139,8 +139,7 @@ def update(args, run):
         if run["only"]:
             require(
                 name in ("base", run["only"])
-                or name == "setup"
-                and run["only"].startswith("automated-"),
+                or (name == "setup" and run["only"].startswith("automated-")),
                 "Outside the approved quick check.",
             )
         require(lead and not item and args.writer, "Current lead must reserve a free assignment.")

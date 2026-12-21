@@ -1,21 +1,27 @@
 """Launch only owned, digest-pinned workers with explicit provider attachments."""
-from hashlib import sha256
+
 import json
 import secrets
-from pathlib import Path
 import subprocess
 import tempfile
+from contextlib import suppress
+from hashlib import sha256
+from pathlib import Path
 
 from . import openshell, providers, provision
 from .hosted import require
 
-
 # Deny network access except the rules composed by the pinned profiles.
-BASE = dict(version=1, filesystem_policy=dict(
-    include_workdir=True, read_only=["/usr", "/bin", "/lib", "/lib64", "/etc", "/opt", "/proc", "/dev/urandom"],
-    read_write=["/sandbox", "/tmp", "/dev/null"]),
+BASE = dict(
+    version=1,
+    filesystem_policy=dict(
+        include_workdir=True,
+        read_only=["/usr", "/bin", "/lib", "/lib64", "/etc", "/opt", "/proc", "/dev/urandom"],
+        read_write=["/sandbox", "/tmp", "/dev/null"],
+    ),
     landlock=dict(compatibility="hard_requirement"),
-    process=dict(run_as_user="sandbox", run_as_group="sandbox"))
+    process=dict(run_as_user="sandbox", run_as_group="sandbox"),
+)
 
 
 def attachments(role):
@@ -39,45 +45,74 @@ def policy(workspace, names, base):
     cmd = workspace.command[:-1]
     versions = {}
     rules = dict(base.get("network_policies", {}))
-    profiles = json.loads(openshell.run(*cmd, "profile", "list", "--type", "provider", "-o", "json"),
-                          object_pairs_hook=openshell.unique)
+    profiles = json.loads(
+        openshell.run(*cmd, "profile", "list", "--type", "provider", "-o", "json"),
+        object_pairs_hook=openshell.unique,
+    )
     for profile in profiles:
         selected = [name for name in names if pinned[name]["profile"] == profile["id"]]
         for name in selected:
-            require(name not in versions and profile.pop("scope") == "workspace"
-                    and profile.pop("source") == "user", "providers")
+            require(
+                name not in versions
+                and profile.pop("scope") == "workspace"
+                and profile.pop("source") == "user",
+                "providers",
+            )
             version = profile.pop("resource_version")
-            require(type(version) is int and version == pinned[name]["profile_version"]
-                    and digest(profile) == pinned[name]["digest"]
-                    and profile["endpoints"] and profile["binaries"], "providers")
+            require(
+                type(version) is int
+                and version == pinned[name]["profile_version"]
+                and digest(profile) == pinned[name]["digest"]
+                and profile["endpoints"]
+                and profile["binaries"],
+                "providers",
+            )
             versions[name] = version
             key = "_provider_" + name.replace("-", "_")
-            rules[key] = dict(name=key, endpoints=profile["endpoints"],
-                              binaries=[dict(path=path) for path in profile["binaries"]])
+            rules[key] = dict(
+                name=key,
+                endpoints=profile["endpoints"],
+                binaries=[dict(path=path) for path in profile["binaries"]],
+            )
     require(versions.keys() == set(names), "providers")
     seen = set()
     for item in provision.pages(cmd + ["provider", "list"], None, "providers", "providers"):
         name = item["name"]
         if name in names:
             pin = pinned[name]
-            require(name not in seen and item["id"] == pin["id"]
-                    and item["workspace"] == config["workspace"]
-                    and item["labels"] == {"agentworks": config["installation"]}
-                    and item["type"] == pin["profile"] and type(item["resource_version"]) is int
-                    and item["resource_version"] == pin["version"], "providers")
+            require(
+                name not in seen
+                and item["id"] == pin["id"]
+                and item["workspace"] == config["workspace"]
+                and item["labels"] == {"agentworks": config["installation"]}
+                and item["type"] == pin["profile"]
+                and type(item["resource_version"]) is int
+                and item["resource_version"] == pin["version"],
+                "providers",
+            )
             seen.add(name)
     require(seen == set(names), "providers")
     return dict(BASE, network_policies=rules)
 
 
 def get(workspace, name):
-    proc = subprocess.run(workspace.command + ["get", name, "-o", "json"], timeout=30,
-                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    proc = subprocess.run(
+        workspace.command + ["get", name, "-o", "json"],
+        timeout=30,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
     if proc.returncode == 1 and not proc.stdout.strip():
         # CLI error prose varies. Require complete, scoped absence evidence.
         rows = list(provision.pages(workspace.command + ["list"], None, "sandboxes", "worker"))
-        require(all(row["workspace"] == workspace.config["workspace"] and row["name"] != name
-                    for row in rows), "worker")
+        require(
+            all(
+                row["workspace"] == workspace.config["workspace"] and row["name"] != name
+                for row in rows
+            ),
+            "worker",
+        )
         return None
     require(proc.returncode == 0, "worker")
     value = json.loads(proc.stdout, object_pairs_hook=openshell.unique)
@@ -89,12 +124,14 @@ def creation_policy(workspace, role, permission):
     if role != "publisher":
         return BASE
     from .transfer import route
+
     require(permission and permission["kind"] == role, "worker")
     return dict(BASE, network_policies=route(workspace.config, permission))
 
 
 def launch(workspace, name, role, permission=None):
     from . import ownership
+
     names = attachments(role)
     base = creation_policy(workspace, role, permission)
     expected = policy(workspace, names, base)
@@ -109,19 +146,39 @@ def launch(workspace, name, role, permission=None):
         claim = ownership.start(workspace, name)
         require(claim["role"] == role, "worker")
         cmd = workspace.command + [
-            "create", "--detach", "--no-auto-providers", "--no-create-retry", "--no-tty",
-            "--name", name, "--from", config["image"], "--policy", str(path),
-            "--annotation", "agentworks=" + claim["marker"], "--label", "role=" + role,
-            "--annotation", "image=" + config["image"], "-o", "json"]
+            "create",
+            "--detach",
+            "--no-auto-providers",
+            "--no-create-retry",
+            "--no-tty",
+            "--name",
+            name,
+            "--from",
+            config["image"],
+            "--policy",
+            str(path),
+            "--annotation",
+            "agentworks=" + claim["marker"],
+            "--label",
+            "role=" + role,
+            "--annotation",
+            "image=" + config["image"],
+            "-o",
+            "json",
+        ]
         for provider in names:
             cmd.extend(["--provider", provider])
         try:
             try:
-                created = subprocess.run(cmd, capture_output=True, timeout=330, stdin=subprocess.DEVNULL)
+                created = subprocess.run(
+                    cmd, capture_output=True, timeout=330, stdin=subprocess.DEVNULL
+                )
             except subprocess.TimeoutExpired:
                 created = None
             if created and not created.returncode:
-                ownership.verify(workspace, name, json.loads(created.stdout, object_pairs_hook=openshell.unique))
+                ownership.verify(
+                    workspace, name, json.loads(created.stdout, object_pairs_hook=openshell.unique)
+                )
             claim = inspect(workspace, name, role, expected, permission)
             transport(workspace, name, role)
             return claim
@@ -150,18 +207,29 @@ raise SystemExit(43)
 
 def transport(workspace, name, role):
     from .gateway import inside
+
     run = inside(workspace, name)
-    cwd = subprocess.run(run + ["pwd", "-P"], timeout=30, capture_output=True, stdin=subprocess.DEVNULL)
+    cwd = subprocess.run(
+        run + ["pwd", "-P"], timeout=30, capture_output=True, stdin=subprocess.DEVNULL
+    )
     require(cwd.returncode == 0 and cwd.stdout == b"/sandbox\n", "worker")
     keys = [providers.KEYS[provider.split("-")[0]] for provider in attachments(role)]
     nonce = secrets.token_bytes(32)
-    probe = subprocess.run(run + ["python3", "-I", "-c", CHALLENGE, *keys], input=nonce,
-                           timeout=30, capture_output=True)
-    require(probe.returncode == 43 and probe.stdout == sha256(nonce).hexdigest().encode() + b"\n", "worker")
+    probe = subprocess.run(
+        run + ["python3", "-I", "-c", CHALLENGE, *keys],
+        input=nonce,
+        timeout=30,
+        capture_output=True,
+    )
+    require(
+        probe.returncode == 43 and probe.stdout == sha256(nonce).hexdigest().encode() + b"\n",
+        "worker",
+    )
 
 
 def inspect(workspace, name, role, expected=None, permission=None):
     from . import ownership
+
     names = attachments(role)
     base = creation_policy(workspace, role, permission)
     expected = expected or policy(workspace, names, base)
@@ -169,38 +237,60 @@ def inspect(workspace, name, role, expected=None, permission=None):
     require(actual is not None, "worker")
     if role == "coding" and actual["phase"] == "Stopped":
         from .transfer import resume
+
         resume(workspace, name)
         actual = get(workspace, name)
     claim = ownership.verify(workspace, name, actual)
     admission = actual["configuration_admission"]
-    require(claim["role"] == role and actual["labels"]["role"] == role
-            and actual["annotations"]["image"] == workspace.config["image"]
-            and actual["phase"] == "Ready" and admission["state"] == "accepted"
-            and actual["policy_source"] == "sandbox" and digest(actual["policy"]) == digest(expected),
-            "worker")
-    attached = list(provision.pages(workspace.command + ["provider", "list", name],
-                                    None, "providers", "worker"))
+    require(
+        claim["role"] == role
+        and actual["labels"]["role"] == role
+        and actual["annotations"]["image"] == workspace.config["image"]
+        and actual["phase"] == "Ready"
+        and admission["state"] == "accepted"
+        and actual["policy_source"] == "sandbox"
+        and digest(actual["policy"]) == digest(expected),
+        "worker",
+    )
+    attached = list(
+        provision.pages(workspace.command + ["provider", "list", name], None, "providers", "worker")
+    )
     require(sorted(row["name"] for row in attached) == sorted(names), "worker")
     for row in attached:
         service = row["name"].split("-")[0]
-        require(row["type"] == "aw-" + service and not row["config_keys"]
-                and row["credential_keys"] == [providers.KEYS[service]], "worker")
+        require(
+            row["type"] == "aw-" + service
+            and not row["config_keys"]
+            and row["credential_keys"] == [providers.KEYS[service]],
+            "worker",
+        )
     for mode, payload in (("--base", base), ("--full", expected)):
         raw = openshell.run(*workspace.command[:-1], "policy", "get", name, mode, "-o", "json")
         value = json.loads(raw, object_pairs_hook=openshell.unique)
-        versions = (value["version"], value["active_version"], actual["revision"], admission["policy_version"])
+        versions = (
+            value["version"],
+            value["active_version"],
+            actual["revision"],
+            admission["policy_version"],
+        )
         revisions = (admission["config_revision"], value["config_revision"])
-        require(all(type(n) is int and n > 0 for n in versions + revisions)
-                and len(set(versions)) == len(set(revisions)) == 1
-                and value["sandbox"] == name and value["scope"] == value["policy_source"] == "sandbox"
-                and value["status"] == "effective" and value["hash"]
-                and value["hash"] == admission["policy_hash"]
-                and digest(value["policy"]) == digest(payload), "worker")
+        require(
+            all(type(n) is int and n > 0 for n in versions + revisions)
+            and len(set(versions)) == len(set(revisions)) == 1
+            and value["sandbox"] == name
+            and value["scope"] == value["policy_source"] == "sandbox"
+            and value["status"] == "effective"
+            and value["hash"]
+            and value["hash"] == admission["policy_hash"]
+            and digest(value["policy"]) == digest(payload),
+            "worker",
+        )
     return claim
 
 
 def exists(workspace, name):
     from . import ownership
+
     actual = get(workspace, name)
     if actual is None:
         return False
@@ -210,8 +300,6 @@ def exists(workspace, name):
 
 def remove(workspace, name):
     if exists(workspace, name):
-        try:
+        with suppress(subprocess.SubprocessError):
             openshell.run(*workspace.command, "delete", name)
-        except subprocess.SubprocessError:
-            pass
         require(get(workspace, name) is None, "cleanup")

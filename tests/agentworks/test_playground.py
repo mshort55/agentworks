@@ -1,8 +1,8 @@
 """Exercise the public helper across independent clients with disposable services."""
 
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from acceptance.playground.rehearse import Laptops
 from acceptance.records import read

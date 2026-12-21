@@ -197,10 +197,10 @@ class Revisions(DeliveryFixture):
         return json.loads(self.cli("status", run["link"]))
 
     def test_competing_replacements_report_loser_and_ignore_replay(self):
-        from concurrent.futures import ThreadPoolExecutor
         import hashlib
         import shutil
         import subprocess
+        from concurrent.futures import ThreadPoolExecutor
 
         run = json.loads(
             self.cli("status", self.cli("submit", *self.selection, "--plan", "plan.txt").strip())

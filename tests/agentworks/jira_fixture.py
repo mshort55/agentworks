@@ -1,11 +1,11 @@
 """Run the pinned unmodified server from a disposable copy with loopback Jira."""
 
 import base64
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import shutil
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 def start(test, root):

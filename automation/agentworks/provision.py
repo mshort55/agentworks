@@ -1,8 +1,10 @@
 """Verify and reconcile an owned workspace on the developer's managed gateway."""
-from copy import copy
+
 import json
 import re
 import subprocess
+from contextlib import suppress
+from copy import copy
 
 from . import openshell, release
 from .hosted import Blocked, require
@@ -28,31 +30,62 @@ def pages(command, env, field, reason):
             raise Blocked(reason) from None
         except (ValueError, OSError, subprocess.SubprocessError):
             raise Blocked(reason) from None
-        require(isinstance(value, dict) and isinstance(value.get(field), list)
-                and all(isinstance(item, dict) for item in value[field]), reason)
+        require(
+            isinstance(value, dict)
+            and isinstance(value.get(field), list)
+            and all(isinstance(item, dict) for item in value[field]),
+            reason,
+        )
         yield from value[field]
         token = value.get("next_page_token")
         if token == "":
             return
-        require(isinstance(token, str) and token not in seen and len(seen) < 1000
-                and re.fullmatch("[A-Za-z0-9_+/=.:-]{1,4096}", token), reason)
+        require(
+            isinstance(token, str)
+            and token not in seen
+            and len(seen) < 1000
+            and re.fullmatch("[A-Za-z0-9_+/=.:-]{1,4096}", token),
+            reason,
+        )
         seen.add(token)
         page = ["--page-token", token]
 
 
 def access(binary, config, env, *, target=True):
     prefix = [binary, "--gateway", config["gateway"], "--workspace"]
-    visible = list(pages([binary, "--gateway", config["gateway"], "workspace", "list"],
-                         env, "workspaces", "admission"))
-    require(not visible or target and len(visible) == 1 and visible[0].get("name") == config["workspace"]
+    visible = list(
+        pages(
+            [binary, "--gateway", config["gateway"], "workspace", "list"],
+            env,
+            "workspaces",
+            "admission",
+        )
+    )
+    require(
+        not visible
+        or (
+            target
+            and len(visible) == 1
+            and visible[0].get("name") == config["workspace"]
             and visible[0].get("id") == config.get("workspace_id")
-            and visible[0].get("status") == "Active", "sharing")
+            and visible[0].get("status") == "Active"
+        ),
+        "sharing",
+    )
     if target:
         require(visible, "admission")
-        list(pages(prefix + [config["workspace"], "sandbox", "list"], env, "sandboxes", "admission"))
+        list(
+            pages(prefix + [config["workspace"], "sandbox", "list"], env, "sandboxes", "admission")
+        )
     try:
-        denied = subprocess.run(prefix + [config["denied_workspace"], "sandbox", "list", "-o", "json"],
-                                env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        denied = subprocess.run(
+            prefix + [config["denied_workspace"], "sandbox", "list", "-o", "json"],
+            env=env,
+            text=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
     except (OSError, subprocess.SubprocessError):
         raise Blocked("network") from None
     error = denied.stderr.strip()
@@ -64,22 +97,37 @@ def access(binary, config, env, *, target=True):
     error = re.sub(r"\n\s*[│|]\s*", " ", error)
     code = "The caller does not have permission to execute the specified operation"
     detail = "not a member of workspace '" + config["denied_workspace"] + "'"
-    status = re.fullmatch(r"Error:\s*[×x]\s*code: '([^']+)', message: " + r'"([^"]+)"(?:, metadata: .*)?', error)
+    status = re.fullmatch(
+        r"Error:\s*[×x]\s*code: '([^']+)', message: " + r'"([^"]+)"(?:, metadata: .*)?', error
+    )
     explicit = status and status[1] == code and status[2].split(";", 1)[0] == detail
-    require(denied.returncode == 1 and not denied.stdout.strip()
-            and (error == "PermissionDenied" or explicit), "admission")
+    require(
+        denied.returncode == 1
+        and not denied.stdout.strip()
+        and (error == "PermissionDenied" or explicit),
+        "admission",
+    )
 
 
 def workspaces(command, env, config, *, review=False):
     rows = {}
     for data in pages(command + ["workspace", "list"], env, "workspaces", "workspace"):
-        require(isinstance(data, dict) and isinstance(data.get("name"), str)
-                and data["name"] not in rows and isinstance(data.get("id"), str)
-                and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", data["id"]), "workspace")
+        require(
+            isinstance(data, dict)
+            and isinstance(data.get("name"), str)
+            and data["name"] not in rows
+            and isinstance(data.get("id"), str)
+            and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", data["id"]),
+            "workspace",
+        )
         rows[data["name"]] = data
     control = rows.get(config["denied_workspace"])
-    require(control and control.get("status") == "Active"
-            and control["id"] == config.get("denied_workspace_id", control["id"]), "workspace")
+    require(
+        control
+        and control.get("status") == "Active"
+        and control["id"] == config.get("denied_workspace_id", control["id"]),
+        "workspace",
+    )
     config["denied_workspace_id"] = control["id"]
     current = rows.get(config["workspace"])
     if not current:
@@ -90,24 +138,45 @@ def workspaces(command, env, config, *, review=False):
     if review and "workspace_mode" not in config and not labels:
         config["workspace_mode"] = "existing"
     managed = config.get("workspace_mode") == "managed"
-    require(isinstance(labels, dict) and (labels.get("agentworks-installation") == config["installation"]
-            if managed else not labels and config.get("workspace_mode") == "existing"), "workspace")
+    require(
+        isinstance(labels, dict)
+        and (
+            labels.get("agentworks-installation") == config["installation"]
+            if managed
+            else not labels and config.get("workspace_mode") == "existing"
+        ),
+        "workspace",
+    )
     version = current.get("resource_version")
-    require(type(version) is int and version > 0 and config.get("workspace_version", version) == version,
-            "workspace")
+    require(
+        type(version) is int
+        and version > 0
+        and config.get("workspace_version", version) == version,
+        "workspace",
+    )
     config["workspace_version"] = version
-    require(current.get("status") == "Active" and current["id"] != control["id"]
-            and current["id"] == config.get("workspace_id", current["id"]), "workspace")
+    require(
+        current.get("status") == "Active"
+        and current["id"] != control["id"]
+        and current["id"] == config.get("workspace_id", current["id"]),
+        "workspace",
+    )
     config["workspace_id"] = current["id"]
     return True
 
 
 def member(command, env, config):
-    members = list(pages(command + ["list", "--workspace", config["workspace"]], env, "members", "workspace"))
+    members = list(
+        pages(command + ["list", "--workspace", config["workspace"]], env, "members", "workspace")
+    )
     if not members:
         return False
-    require(len(members) == 1 and members[0].get("subject") == config["principal"]
-            and members[0].get("role") == "user", "sharing")
+    require(
+        len(members) == 1
+        and members[0].get("subject") == config["principal"]
+        and members[0].get("role") == "user",
+        "sharing",
+    )
     return True
 
 
@@ -117,9 +186,11 @@ def inspect(args, config, admin, result):
     granted = present and member(command + ["workspace", "member"], admin, config)
     require(granted or config["workspace_mode"] == "managed", "sharing")
     access(args.openshell, config, args.worker_env, target=granted)
-    result["steps"].update(workspace="verified" if present else "create",
-                           membership="verified" if granted else "grant" if present else "pending",
-                           admission="verified" if granted else "pending")
+    result["steps"].update(
+        workspace="verified" if present else "create",
+        membership="verified" if granted else "grant" if present else "pending",
+        admission="verified" if granted else "pending",
+    )
     return present, granted
 
 
@@ -128,15 +199,22 @@ def ensure(args, config, admin, state, save, result):
 
     def change(*cmd):
         save()
-        try:
+        # An interrupted response needs the same independent readback.
+        with suppress(OSError, subprocess.SubprocessError, ValueError):
             openshell.run(*command, *cmd, env=admin)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass  # An interrupted response needs the same independent readback.
 
     command = [args.openshell, "--gateway", args.gateway]
     if not workspaces(command, admin, config):
-        change("workspace", "create", "--name", args.workspace, "--label",
-               "agentworks-installation=" + config["installation"], "-o", "json")
+        change(
+            "workspace",
+            "create",
+            "--name",
+            args.workspace,
+            "--label",
+            "agentworks-installation=" + config["installation"],
+            "-o",
+            "json",
+        )
         require(workspaces(command, admin, config), "propagation")
         save()
     members = command + ["workspace", "member"]
@@ -146,8 +224,17 @@ def ensure(args, config, admin, state, save, result):
         preview = copy(args)
         preview.plan = True
         providers.ensure(preview, config, admin, state, save, result)
-        change("workspace", "member", "add", "--workspace", args.workspace,
-               "--subject", config["principal"], "--role", "user")
+        change(
+            "workspace",
+            "member",
+            "add",
+            "--workspace",
+            args.workspace,
+            "--subject",
+            config["principal"],
+            "--role",
+            "user",
+        )
         require(member(members, admin, config), "propagation")
     access(args.openshell, config, args.worker_env)
     config["providers"] = providers.ensure(args, config, admin, state, save, result)

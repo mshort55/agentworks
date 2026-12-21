@@ -2,10 +2,10 @@
 
 import http.client
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def event(home, operation, **data):

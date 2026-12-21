@@ -1,7 +1,7 @@
 """Simulate the immutable worker image in disposable sandbox executions."""
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 
 
 def handle(root, cmd, config, failure=""):

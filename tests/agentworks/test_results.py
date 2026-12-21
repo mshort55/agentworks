@@ -1,9 +1,9 @@
 """Replay recorded worker output through Actions coordination without an agent."""
 
 import json
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "automation"))
 from agentworks.results import accept

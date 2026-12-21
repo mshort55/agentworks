@@ -1,11 +1,11 @@
 """Two isolated laptops sharing only simulated service state."""
 
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from ..records import ROOT, now, read, write
 
@@ -31,7 +31,7 @@ class Laptops:
                 writes=[],
             ),
         )
-        from .github import files, VERSION
+        from .github import VERSION, files
 
         tree = []
         for name, value in files().items():

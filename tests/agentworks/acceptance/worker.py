@@ -25,49 +25,47 @@ def execute(path):
         raise ValueError("No live or blind dispatch through the worker.")
     shared = {}
     try:
-        for check in assignment["checks"]:
-            started = now()
-            try:
-                driver = import_module(f"acceptance.{check['area']}.driver")
-                if check["area"] == "local":
+        check = checks[0]
+        started = now()
+        try:
+            driver = import_module(f"acceptance.{check['area']}.driver")
+            if check["area"] == "local":
 
-                    def checkpoint(partial):
-                        write(
-                            path.parent / (check["id"] + ".json"),
-                            dict(
-                                version=1,
-                                run=assignment["run"],
-                                attempt=assignment["attempt"],
-                                check=check,
-                                started=started,
-                                observation=dict(partial, interrupted=True),
-                            ),
-                        )
+                def checkpoint(partial):
+                    write(
+                        path.parent / (check["id"] + ".json"),
+                        dict(
+                            version=1,
+                            run=assignment["run"],
+                            attempt=assignment["attempt"],
+                            check=check,
+                            started=started,
+                            observation=dict(partial, interrupted=True),
+                        ),
+                    )
 
-                    shared["checkpoint"] = checkpoint
-                observation = driver.run(check, shared)
-            except Exception as exc:
-                # stderr and exception messages can contain raw tool output.
-                import traceback
+                shared["checkpoint"] = checkpoint
+            observation = driver.run(check, shared)
+        except Exception as exc:
+            # stderr and exception messages can contain raw tool output.
+            import traceback
 
-                source = traceback.extract_tb(exc.__traceback__)[-1]
-                observation = dict(
-                    error=type(exc).__name__, source=f"{Path(source.filename).name}:{source.lineno}"
-                )
-            write(
-                path.parent / (check["id"] + ".json"),
-                dict(
-                    version=1,
-                    run=assignment["run"],
-                    attempt=assignment["attempt"],
-                    check=check,
-                    started=started,
-                    finished=now(),
-                    observation=observation,
-                ),
+            source = traceback.extract_tb(exc.__traceback__)[-1]
+            observation = dict(
+                error=type(exc).__name__, source=f"{Path(source.filename).name}:{source.lineno}"
             )
-            if "error" in observation:
-                break
+        write(
+            path.parent / (check["id"] + ".json"),
+            dict(
+                version=1,
+                run=assignment["run"],
+                attempt=assignment["attempt"],
+                check=check,
+                started=started,
+                finished=now(),
+                observation=observation,
+            ),
+        )
     finally:
         if "cleanup" in shared:
             shared["cleanup"]()

@@ -1,8 +1,9 @@
 """Observe controlled provider decisions through installed coordination and recovery jobs."""
 
 import json
-from test_delivery import DeliveryFixture
+
 import pagination as bug
+from test_delivery import DeliveryFixture
 
 
 class Roles(DeliveryFixture):

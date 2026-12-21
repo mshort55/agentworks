@@ -1,14 +1,14 @@
 """Opt-in native Codex probe for the same controlled implementation and publication."""
 
 import json
-from skill_inputs import role
 import os
-from pathlib import Path
 import shlex
 import shutil
 import sys
+from pathlib import Path
 
 from acceptance.loopback import run
+from skill_inputs import role
 
 
 def execute(args, task):

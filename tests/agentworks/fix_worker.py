@@ -2,8 +2,8 @@
 
 import json
 
-from bug_worker import HOME, PRODUCT, TEST, git, log, commit, check, DISCLOSURE
 import pagination as bug
+from bug_worker import DISCLOSURE, HOME, PRODUCT, TEST, check, commit, git, log
 
 
 def fix(task):

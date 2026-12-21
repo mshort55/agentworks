@@ -28,6 +28,11 @@ PRODUCTIVITY = (
     "writing-for-agents",
 )
 SKILLS = ENGINEERING + PRODUCTIVITY
+IMPORTED_PATHS = (
+    *(f"skills/{name}" for name in SKILLS),
+    "skills/agentworks-setup/templates",
+    "tools/imports/templates",
+)
 WORKER = ("code-review", "codebase-design", "diagnosing-bugs", "pr", "tdd", "writing-for-agents")
 CALLS = {
     "grill-me": ("grilling",),

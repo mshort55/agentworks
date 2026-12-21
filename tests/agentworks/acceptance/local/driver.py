@@ -1,13 +1,13 @@
 """Gather evidence from the disposable local installation without recording skill content."""
 
 import base64
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 from ..records import ROOT
 from ..staging import install
@@ -171,9 +171,10 @@ def onboarding(key, imports):
 def run(check, shared):
     sys.path.insert(0, str(ROOT))
     try:
-        from tools import imports, staging
         from skill_inputs import expected as inputs
+
         from automation.agentworks import release
+        from tools import imports, staging
 
         key = check["id"]
         names = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))

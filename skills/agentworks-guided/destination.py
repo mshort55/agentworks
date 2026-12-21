@@ -1,10 +1,15 @@
 """Check the single Git push destination for both tracks."""
+
 import re
 
 
 def push_url(git, remote, repository):
     url = git("remote", "get-url", "--push", "--all", remote)
-    if not re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
-                        + re.escape(repository) + r"(?:\.git)?", url):
+    if not re.fullmatch(
+        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+        + re.escape(repository)
+        + r"(?:\.git)?",
+        url,
+    ):
         raise ValueError("Unexpected push destination")
     return url

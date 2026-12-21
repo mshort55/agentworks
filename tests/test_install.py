@@ -280,6 +280,7 @@ class Install(unittest.TestCase):
 
     def test_coexistence(self):
         from contextlib import chdir
+
         from tests.agentworks.acceptance.loopback import run
 
         # Install a dedicated synthetic organization plugin first. The duplicate personal

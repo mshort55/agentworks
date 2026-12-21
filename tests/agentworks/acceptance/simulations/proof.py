@@ -46,7 +46,9 @@ def worker_pins(observations, initial):
         "reply": (["github-write", "openai"], "scoped", "none", "read"),
         "jira": (["jira-write", "openai"], "none", "scoped", "read"),
     }
-    baseline = [p["worker"] for p in observations["pins"] if p["stage"] == "validate"][0]
+    baseline = next((p["worker"] for p in observations["pins"] if p["stage"] == "validate"), None)
+    if baseline is None:
+        raise ValueError("Missing validation worker")
     skills = baseline["skills"]
     if inventory_digest(skills, baseline["files"]) != observations["expected_worker"]:
         return False
@@ -227,7 +229,9 @@ def interactions(name, cases):
         for case, stage, pushes in zip(
             cases, ("implement", "draft", "assess", "draft", "draft"), (0, 1, 1, 0, 0), strict=True
         ):
-            stopped = [c for c in case["calls"] if c["args"][:1] == ["status"]][0]
+            stopped = next((c for c in case["calls"] if c["args"][:1] == ["status"]), None)
+            if stopped is None:
+                raise ValueError("Missing status observation")
             failed, final = stopped["output"], runs(case)[0]
             before = case["events"][: stopped["event"]]
             retry = [c for c in case["calls"] if c["args"][:1] == ["retry"]]
@@ -236,8 +240,7 @@ def interactions(name, cases):
                 or failed["stage"] != stage
                 or stopped["writers"]
                 or case["writers"]
-                or stage != "assess"
-                and failed["sandbox"] not in stopped["retained"]
+                or (stage != "assess" and failed["sandbox"] not in stopped["retained"])
                 or sum(e["operation"] == "push" for e in before) != pushes
                 or len(retry) != 1
                 or retry[0]["args"] != ["retry", failed["link"]]
@@ -407,7 +410,8 @@ def original(name, cases):
         )
     if name == "commands.check-now":
         (v,) = cases
-        first, *later = status(v)
+        history = status(v)
+        first, *later = history
         dispatches = v["dispatches"]
         native = [c for c in v["calls"] if c["command"].endswith(":agentworks-automated")]
         return (
@@ -426,7 +430,9 @@ def original(name, cases):
                 and d["schedule"] == "active"
                 and result["review"] == first["review"]
                 and command["output"][0].strip() == first["link"]
-                for d, result, command, previous in zip(dispatches, later, native, [first, *later])
+                for d, result, command, previous in zip(
+                    dispatches, later, native, history[:-1], strict=True
+                )
             )
         )
     if name == "handoff.lost-receipt":

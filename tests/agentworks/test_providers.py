@@ -1,9 +1,9 @@
 """Observe native provider operations through setup and isolated CLI histories."""
 
 import json
-from pathlib import Path
 import subprocess
 import unittest
+from pathlib import Path
 
 import test_hosted
 

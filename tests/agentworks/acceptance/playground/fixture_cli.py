@@ -1,8 +1,8 @@
 """Internal entry point for the isolated Playground double."""
 
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from acceptance.playground.command import main

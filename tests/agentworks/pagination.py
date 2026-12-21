@@ -1,8 +1,8 @@
 """One reproducible Bug and independent checkouts for both delivery tracks."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 ISSUE = "ENG-42"
 TARGET = "team/app"

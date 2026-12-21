@@ -81,12 +81,12 @@ class Selection(unittest.TestCase):
             worker.assert_not_called()
 
     def test_bound_inputs(self):
+        import json
         from types import SimpleNamespace
 
-        from .acceptance import staging
-
-        import json
         from tools import organization
+
+        from .acceptance import staging
 
         example = (organization.ROOT / "organization.example.json").read_bytes()
         selected = organization.selection(json.loads(example))

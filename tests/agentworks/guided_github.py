@@ -2,9 +2,9 @@
 """File-backed gh api double that reads the actual head from a local bare repo."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pagination as bug
 

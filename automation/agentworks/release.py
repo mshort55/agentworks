@@ -1,19 +1,65 @@
 """Pin a self-contained release to the exact files installed by setup."""
+
 import base64
+import json
 import re
 from hashlib import sha1, sha256
-import json
 from pathlib import Path
 
-
-
 WORKFLOW = ".github/workflows/agentworks.yml"
-MODULES = ("__init__", "transfer", "git_transfer", "ownership", "permissions", "sandbox", "openshell", "targets", "roles", "github_gate", "jira_gate", "readiness", "actions", "hosted", "worker", "image", "jobs", "providers", "provision", "installation", "controls", "revisions", "dependencies", "integration", "portfolio", "cli", "delivery", "gateway", "github", "intake", "notifications", "release", "results", "review", "checks", "watchers", "followup")
+MODULES = (
+    "__init__",
+    "transfer",
+    "git_transfer",
+    "ownership",
+    "permissions",
+    "sandbox",
+    "openshell",
+    "targets",
+    "roles",
+    "github_gate",
+    "jira_gate",
+    "readiness",
+    "actions",
+    "hosted",
+    "worker",
+    "image",
+    "jobs",
+    "providers",
+    "provision",
+    "installation",
+    "controls",
+    "revisions",
+    "dependencies",
+    "integration",
+    "portfolio",
+    "cli",
+    "delivery",
+    "gateway",
+    "github",
+    "intake",
+    "notifications",
+    "release",
+    "results",
+    "review",
+    "checks",
+    "watchers",
+    "followup",
+)
 
 
 MATT = "1fffdf0c54d934d4cde43044cdf7477ec5284dfd"
-DIRECT = ("org-architecture", "code-review", "diagnosing-bugs", "pr", "tdd",
-          "writing-for-agents", "org-commits", "org-issues", "org-pull-requests")
+DIRECT = (
+    "org-architecture",
+    "code-review",
+    "diagnosing-bugs",
+    "pr",
+    "tdd",
+    "writing-for-agents",
+    "org-commits",
+    "org-issues",
+    "org-pull-requests",
+)
 WORKER = (*DIRECT, "codebase-design")
 WORKER_SHA256 = ""
 
@@ -46,8 +92,11 @@ def bundle(config, *, installed=False):
     package = Path(__file__).parent
     files = {"factory.json": json.dumps(config, sort_keys=True).encode()}
     files["bootstrap.py"] = (package.parent / "bootstrap.py").read_bytes()
-    files["worker.json"] = ((package.parent / "worker.json").read_bytes() if installed
-                            else worker(package.parents[1] / "skills"))
+    files["worker.json"] = (
+        (package.parent / "worker.json").read_bytes()
+        if installed
+        else worker(package.parents[1] / "skills")
+    )
     if sha256(files["worker.json"]).hexdigest() != WORKER_SHA256:
         raise ValueError("Restore the verified Worker bundle")
     for module in MODULES:
@@ -68,8 +117,10 @@ def bundle(config, *, installed=False):
 
 
 def manifest(files):
-    return {path: sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
-            for path, data in files.items()}
+    return {
+        path: sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        for path, data in files.items()
+    }
 
 
 def pin(files):
@@ -81,19 +132,25 @@ def verify_installation(repo, *, delivery):
     config, _ = repo.read("factory.json")
     if config:
         from . import hosted, installation, jobs, readiness
+
         config = json.loads(config)
         files = bundle(config)
         try:
             installation.validate_config(config)
-            hosted.require(repo.protected("AGENTWORKS_RELEASE_SHA256") == pin(files), "installation")
+            hosted.require(
+                repo.protected("AGENTWORKS_RELEASE_SHA256") == pin(files), "installation"
+            )
             jobs.app_review(repo, config, pin(files))
             expected = manifest(files)
             if installation.inventory(repo, expected) == expected:
                 from .cli import authorize
+
                 current, _ = readiness.latest(repo)
                 info = repo.verify()
                 access = installation.audit(repo, authorize, info)
-                hosted.require(current and current.get("access") == access and info["has_issues"], "access")
+                hosted.require(
+                    current and current.get("access") == access and info["has_issues"], "access"
+                )
                 installation.check_dispatch(repo)
                 readiness.verify(repo, config, pin(files), delivery=delivery)
                 return config, pin(files)
@@ -105,13 +162,17 @@ def verify_installation(repo, *, delivery):
 def restore(repo, record, directory):
     """Materialize only the verified runtime from the original private commit."""
     from . import jobs
+
     binding = jobs.restoration(repo, record)
     origin = record.get("origin", record["revision"])
     if not re.fullmatch(r"[a-f0-9]{40}", origin) or not isinstance(record["runtime"], list):
         raise ValueError("Unrecognized pinned runtime")
     files = {}
     for name in record["runtime"]:
-        if not re.fullmatch(r"agentworks/[a-z_]+\.py|\.github/workflows/[a-z-]+\.yml|(?:factory|worker)\.json|bootstrap\.py", name):
+        if not re.fullmatch(
+            r"agentworks/[a-z_]+\.py|\.github/workflows/[a-z-]+\.yml|(?:factory|worker)\.json|bootstrap\.py",
+            name,
+        ):
             raise ValueError("Unexpected runtime path")
         files[name] = repo.read(f"{name}?ref={origin}")[0]
         if files[name] is None:
@@ -119,11 +180,25 @@ def restore(repo, record, directory):
     if pin(files) != record["release"]:
         raise ValueError("Cannot restore pinned runtime")
     from .installation import validate_config
+
     original = json.loads(files["factory.json"])
     validate_config(original)
     current = json.loads(Path("factory.json").read_bytes())
-    for key in ("installation", "repository_id", "owner_id", "owner", "branch", "gateway_id",
-                "workspace_id", "principal", "client_id", "issuer", "audience", "providers", "sandbox"):
+    for key in (
+        "installation",
+        "repository_id",
+        "owner_id",
+        "owner",
+        "branch",
+        "gateway_id",
+        "workspace_id",
+        "principal",
+        "client_id",
+        "issuer",
+        "audience",
+        "providers",
+        "sandbox",
+    ):
         if current[key] != original[key]:
             raise ValueError("Restore the original worker authority before Retry.")
     for name, content in files.items():

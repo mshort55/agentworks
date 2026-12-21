@@ -1,15 +1,16 @@
 """Read current Guided PR evidence. This helper cannot authorize a write."""
-from hashlib import sha256
+
 import json
-from pathlib import Path
 import re
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 if __name__ == "__main__":
     # A normal invocation must leave the managed plugin inventory unchanged.
     sys.dont_write_bytecode = True
 
-from publish import command, CREDIT, issue_keys, require
+from publish import CREDIT, command, issue_keys, require
 
 
 def matching_reports(reports, head, scope):
@@ -22,19 +23,25 @@ def matching_reports(reports, head, scope):
         return False
     for report in reports.values():
         findings = report.get("findings")
-        if (report.get("pair") != pair or report.get("scope") != scope
-                or report.get("reviewed") != head or not isinstance(findings, list)
-                or not all(isinstance(f, str) and f.strip() for f in findings)):
+        if (
+            report.get("pair") != pair
+            or report.get("scope") != scope
+            or report.get("reviewed") != head
+            or not isinstance(findings, list)
+            or not all(isinstance(f, str) and f.strip() for f in findings)
+        ):
             return False
     return True
 
 
 def inspect(url, context):
     target = context["target"]
-    require(re.fullmatch(r"[\w-]+/[\w.-]+", target, re.ASCII)
-            and target.split("/")[1] not in (".", "..")
-            and re.fullmatch(re.escape(f"https://github.com/{target}/pull/") + r"[1-9]\d*", url),
-            "Confirm the PR URL and target")
+    require(
+        re.fullmatch(r"[\w-]+/[\w.-]+", target, re.ASCII)
+        and target.split("/")[1] not in (".", "..")
+        and re.fullmatch(re.escape(f"https://github.com/{target}/pull/") + r"[1-9]\d*", url),
+        "Confirm the PR URL and target",
+    )
     number = url.rsplit("/", 1)[1]
 
     def get(path, *args):
@@ -42,58 +49,99 @@ def inspect(url, context):
 
     pr = get(f"repos/{target}/pulls/{number}")
     prefix = CREDIT + ".\n\n"
-    require(pr["body"].startswith(prefix) and pr["body"].count(CREDIT) == 1,
-            "Confirm the PR disclosure before resuming")
+    require(
+        pr["body"].startswith(prefix) and pr["body"].count(CREDIT) == 1,
+        "Confirm the PR disclosure before resuming",
+    )
     head = pr["head"]["sha"]
-    require(pr["state"] == "open" and pr["html_url"] == url
-            and pr["base"]["repo"]["full_name"] == target and pr["base"]["ref"] == context["base"]
-            and pr["head"]["repo"]["full_name"] == context["source"]
-            and pr["head"]["ref"] == context["branch"]
-            and re.fullmatch("[0-9a-f]{40}", head)
-            and re.search(r"https://\S+/" + re.escape(context["issue"]) + r"\b", pr["body"]),
-            "Clarify the open PR, issue and destinations")
+    require(
+        pr["state"] == "open"
+        and pr["html_url"] == url
+        and pr["base"]["repo"]["full_name"] == target
+        and pr["base"]["ref"] == context["base"]
+        and pr["head"]["repo"]["full_name"] == context["source"]
+        and pr["head"]["ref"] == context["branch"]
+        and re.fullmatch("[0-9a-f]{40}", head)
+        and re.search(r"https://\S+/" + re.escape(context["issue"]) + r"\b", pr["body"]),
+        "Clarify the open PR, issue and destinations",
+    )
     account = get("user")["login"]
     pages = get(f"repos/{target}/issues/{number}/comments", "--paginate", "--slurp")
-    comments = [c for page in pages for c in page if c["user"]["login"] == account
-                and c["body"].startswith(prefix) and c["body"].count(CREDIT) == 1
-                and re.match(r"(?:[a-f0-9]{40} — Both reviewers found no issues\.$|"
-                             r"Reviewed [a-f0-9]{40}\. Tested [a-f0-9]{40}\.)", c["body"][len(prefix):])]
+    comments = [
+        c
+        for page in pages
+        for c in page
+        if c["user"]["login"] == account
+        and c["body"].startswith(prefix)
+        and c["body"].count(CREDIT) == 1
+        and re.match(
+            r"(?:[a-f0-9]{40} — Both reviewers found no issues\.$|"
+            r"Reviewed [a-f0-9]{40}\. Tested [a-f0-9]{40}\.)",
+            c["body"][len(prefix) :],
+        )
+    ]
     require(len(comments) <= 1, "Check previous review outcomes")
     if comments:
         comment = comments[0]
-        body = comment["body"][len(prefix):]
+        body = comment["body"][len(prefix) :]
         outcome = re.match(r"Reviewed ([a-f0-9]{40})\. Tested ([a-f0-9]{40})\.", body)
         if outcome:
-            require(body[outcome.end():].strip(), "Confirm the missing review details")
+            require(body[outcome.end() :].strip(), "Confirm the missing review details")
             reviewed, tested = outcome.groups()
         else:
             reviewed = tested = body[:40]
         history = get(f"repos/{target}/pulls/{number}/commits", "--paginate", "--slurp")
         commits = [entry["sha"] for page in history for entry in page]
-        require(reviewed in commits and tested in commits and commits.index(reviewed) <= commits.index(tested)
-                and head in commits, "Confirm review commits against this PR")
+        require(
+            reviewed in commits
+            and tested in commits
+            and commits.index(reviewed) <= commits.index(tested)
+            and head in commits,
+            "Confirm review commits against this PR",
+        )
         replies = get(f"repos/{target}/pulls/{number}/comments", "--paginate", "--slurp")
         batches = {}
         for page in pages + replies:
             for row in page:
                 if row["user"]["login"] != account or not row["body"].startswith(prefix):
                     continue
-                text = row["body"][len(prefix):]
+                text = row["body"][len(prefix) :]
                 if text.startswith("CodeRabbit batch "):
                     match = re.match(r"CodeRabbit batch ([1-3]) tested ([a-f0-9]{40})\b", text)
-                    require(match and match[2] in commits
-                            and batches.setdefault(int(match[1]), match[2]) == match[2],
-                            "Confirm previously pushed CodeRabbit fixes")
-        require(sorted(batches) == list(range(1, len(batches) + 1))
-                and len(set(batches.values())) == len(batches), "Confirm CodeRabbit batch count")
-        return dict(next="checks", head=head, comment=comments[0]["html_url"],
-                    batches=[batches[i] for i in sorted(batches)])
+                    require(
+                        match
+                        and match[2] in commits
+                        and batches.setdefault(int(match[1]), match[2]) == match[2],
+                        "Confirm previously pushed CodeRabbit fixes",
+                    )
+        require(
+            sorted(batches) == list(range(1, len(batches) + 1))
+            and len(set(batches.values())) == len(batches),
+            "Confirm CodeRabbit batch count",
+        )
+        return dict(
+            next="checks",
+            head=head,
+            comment=comments[0]["html_url"],
+            batches=[batches[i] for i in sorted(batches)],
+        )
     require(pr["draft"] is True and context["approved"], "Confirm draft and approved inputs")
     for path, digest in context["approved"].items():
-        require(sha256(Path(path).read_bytes()).hexdigest() == digest, "Locate the approved revision")
+        require(
+            sha256(Path(path).read_bytes()).hexdigest() == digest, "Locate the approved revision"
+        )
     keys = issue_keys(context)
-    scope = sha256(json.dumps([url, keys if len(keys) > 1 else keys[0], context["approved"],
-                               context.get("clarifications", [])], sort_keys=True).encode()).hexdigest()
+    scope = sha256(
+        json.dumps(
+            [
+                url,
+                keys if len(keys) > 1 else keys[0],
+                context["approved"],
+                context.get("clarifications", []),
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
     complete = matching_reports(context.get("reports"), head, scope)
     return dict(next="assess" if complete else "pair", head=head, scope=scope)
 

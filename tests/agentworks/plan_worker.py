@@ -1,10 +1,10 @@
 """Simulated Jira and worker actions against actual Git worktrees."""
 
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
-from bug_worker import HOME, git, log, PRODUCT
+from bug_worker import HOME, PRODUCT, git, log
 
 
 def checkout(url):
@@ -95,7 +95,7 @@ def complete(task):
         number = int((HOME / "sequence").read_text())
     key = task.get("issue", {}).get("key", f"{project}-{number}")
     issue = HOME / (key + ".json")
-    checks = {name: "passed" for name in item["required_checks"]}
+    checks = dict.fromkeys(item["required_checks"], "passed")
     if stage == "jira":
         if (
             item["id"] == "library"

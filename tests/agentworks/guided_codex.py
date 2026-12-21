@@ -1,21 +1,21 @@
 """Single controlled Codex interactions inside the isolated verifier."""
 
-from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import json
-from skill_inputs import role
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
 
-from acceptance.loopback import run
-from test_guided import install_github, CREDIT, CHECK
 import pagination as bug
+from acceptance.loopback import run
+from skill_inputs import role
+from test_guided import CHECK, CREDIT, install_github
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = "agentworks"
