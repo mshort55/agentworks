@@ -15,3 +15,9 @@ their sole prerequisite, and original or interaction scope. Inspect the
 fixture records for reuse. Count the scenario once and report each check's
 own verdict. Keep partial results partial. If execution stops early, inspect
 the failure and leave later checks unrun.
+
+For performance comparisons, use the report's `timing` for the last run
+or resume. Each proof records its own elapsed and CPU seconds. CPU time
+includes child processes the runner waited for. In a batch, compare
+`installations` and `copies_from_cache` in each proof and check `origin_check`
+and `reused` on each fixture before counting executions.

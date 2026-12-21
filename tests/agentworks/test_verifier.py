@@ -133,13 +133,18 @@ class Selection(unittest.TestCase):
             dispatched.assert_called_once()
             run.assert_called_once()
             report = json.loads(out.getvalue())
+            for field in ("seconds", "cpu_seconds"):
+                self.assertGreaterEqual(report["timing"][field], 0)
             results = report["results"]
             self.assertEqual(ids, [r["id"] for r in results])
             self.assertEqual(["partial", "failed", "unrun"], [r["state"] for r in results])
             root = Path(report["evidence"])
+            self.assertIn("s CPU", (root / "report.txt").read_text())
             for i in range(2):
                 evidence = read_object(root / results[i]["proof"])
                 self.assertEqual(rows[i], evidence["check"])
+                for field in ("seconds", "cpu_seconds", "installations", "copies_from_cache"):
+                    self.assertGreaterEqual(evidence["timing"][field], 0)
                 (variant,) = evidence["observation"]["variants"]
                 self.assertEqual(ids[0], variant["origin_check"])
                 self.assertEqual(i > 0, variant["reused"])
@@ -157,8 +162,17 @@ class Selection(unittest.TestCase):
             argv = ["verify", "status", report["run"], "--evidence", folder, "--json"]
             with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
                 cli.main()
-            stale = json.loads(out.getvalue())["results"]
+            saved = json.loads(out.getvalue())
+            self.assertEqual(report["timing"], saved["timing"])
+            stale = saved["results"]
             self.assertEqual(["stale"] * 3, [r["state"] for r in stale])
+            session.write(root / "report.json", {"timing": []})
+            argv[1] = "report"
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.main()
+            rebuilt = json.loads(out.getvalue())
+            self.assertNotIn("timing", rebuilt)
+            self.assertEqual(stale, rebuilt["results"])
 
     def test_bound_inputs(self) -> None:
         import json

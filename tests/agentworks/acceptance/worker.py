@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from .loopback import enable_loopback
+from .metrics import Timer
 from .records import ROOT, Assignment, Check, Driver, Observation, Shared, now, read, write
 from .selection import exact, simulation
 from .session import Run
@@ -17,8 +18,18 @@ from .simulations.fixtures import batch
 
 def observe(path: Path, assignment: Assignment, check: Check, shared: Shared) -> Observation:
     started = now()
+    timer = Timer()
+    baseline = None
+    if "fixtures" in shared:
+        from test_factory import installations
+
+        baseline = installations, installations.builds, installations.hits
 
     def save(observation: Observation, **fields: str) -> None:
+        timing = timer.elapsed()
+        if baseline:
+            cache, builds, hits = baseline
+            timing.update(installations=cache.builds - builds, copies_from_cache=cache.hits - hits)
         write(
             path,
             dict(
@@ -27,6 +38,7 @@ def observe(path: Path, assignment: Assignment, check: Check, shared: Shared) ->
                 attempt=assignment["attempt"],
                 check=check,
                 started=started,
+                timing=timing,
                 observation=observation,
                 **fields,
             ),

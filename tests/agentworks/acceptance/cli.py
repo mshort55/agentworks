@@ -19,6 +19,8 @@ def readable(data: Report) -> str:
         lines.append(
             f"Run {data['run']} · owner {data['owner']} · {data['mode']} · {data['evidence']}"
         )
+    if timing := data.get("timing"):
+        lines.append(f"Last execution  {timing['seconds']}s elapsed, {timing['cpu_seconds']}s CPU")
     for key, counts in data["coverage"].items():
         if key != "modes":
             c = cast(Counts, counts)

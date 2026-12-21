@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import call, patch
 
@@ -5,6 +6,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 
 from tasks import test as test_task
+from tools.selection import unit
 
 from .agentworks.acceptance import timing
 
@@ -16,7 +18,8 @@ class Selection(unittest.TestCase):
         staged = "test_factory.Factory.test_plan_required_before_any_request"
         second = "test_checks.Checks.test_auto_merge_keeps_draft_and_ends_watch"
         with (
-            patch("tasks.selection.unit") as load,
+            patch("tasks.selection.unit", wraps=unit) as load,
+            patch("builtins.print") as metrics,
             patch.object(timing, "run", return_value=True) as worker,
             patch.object(unittest.TextTestRunner, "run") as dispatch,
         ):
@@ -57,6 +60,11 @@ class Selection(unittest.TestCase):
             with patch("sys.argv", ["inv", "test", "--case", name]):
                 test_task(Context(), [name])
             dispatch.assert_called_once()
+            sample = json.loads(metrics.call_args.args[0])
+            self.assertEqual(name, sample["case"])
+            self.assertEqual("passed", sample["state"])
+            self.assertGreaterEqual(sample["seconds"], 0)
+            self.assertGreaterEqual(sample["cpu_seconds"], 0)
             with patch("sys.argv", ["inv", "test", "--case", name, f"--case={other}"]):
                 load.reset_mock()
                 dispatch.reset_mock()
@@ -68,6 +76,7 @@ class Selection(unittest.TestCase):
                 with self.assertRaises(Exit):
                     test_task(Context(), [name, other])
                 dispatch.assert_called_once()
+                self.assertEqual("failed", json.loads(metrics.call_args.args[0])["state"])
                 dispatch.reset_mock()
                 load.side_effect = [load.return_value, ValueError("Missing method")]
                 with self.assertRaises(Exit):

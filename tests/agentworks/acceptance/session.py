@@ -10,11 +10,13 @@ import secrets
 import subprocess
 import sys
 from argparse import Namespace
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, TypedDict, cast
 
 from . import isolation, staging
 from .controls import fixtures
+from .metrics import Timer
 from .records import (
     ROOT,
     SKILL,
@@ -229,7 +231,7 @@ def report(root: Path, run: Run, assignment: str | None, active: bool = False) -
     )
     total = cast(Counts, counts["all"])
     complete = total["passed"] == total["planned"] and not remaining
-    return cast(
+    result = cast(
         Report,
         dict(
             {k: v for k, v in run.items() if k != "checks"},
@@ -244,9 +246,18 @@ def report(root: Path, run: Run, assignment: str | None, active: bool = False) -
             next_action="Inspect individual results and outstanding decisions.",
         ),
     )
+    # A later status or regenerated report describes the last execution.
+    with suppress(OSError, ValueError):
+        match read(root / "report.json"):
+            case {"timing": {"seconds": float(wall), "cpu_seconds": float(cpu)}}:
+                result["timing"] = dict(seconds=wall, cpu_seconds=cpu)
+            case _:
+                pass
+    return result
 
 
 def session(args: Namespace) -> Report:
+    timer = Timer()
     base = Path(
         args.evidence
         or os.environ.get(
@@ -320,6 +331,8 @@ def session(args: Namespace) -> Report:
                     raise ValueError("Only interrupted or blocked product checks can resume.")
             perform(root, run, group, checks, lock, verified)
         combined = report(root, run, None)
+        if args.command in ("run", "resume"):
+            combined["timing"] = timer.elapsed()
         write(root / "report.json", combined)
         from .cli import readable
 

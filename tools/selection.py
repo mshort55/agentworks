@@ -81,10 +81,6 @@ def run(arguments: list[str], names: list[str]) -> bool:
         return timing.run(names, [])
     if len(set(names)) != len(names):
         raise ValueError("Select distinct unit methods.")
-    cases = [unit(name) for name in names]
-    runner = unittest.TextTestRunner(verbosity=2, failfast=True)
-    for case in cases:
-        result = runner.run(unittest.TestSuite([case]))
-        if result.testsRun != 1 or not result.wasSuccessful() or result.skipped:
-            return False
-    return True
+    from tests.agentworks.acceptance.metrics import run_cases
+
+    return run_cases([unit(name) for name in names])

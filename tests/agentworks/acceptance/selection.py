@@ -50,6 +50,7 @@ class Report(TypedDict):
     mode: NotRequired[str]
     owner: NotRequired[int]
     evidence: NotRequired[str]
+    timing: NotRequired[dict[str, float]]
 
 
 def query(args: Namespace) -> Query:

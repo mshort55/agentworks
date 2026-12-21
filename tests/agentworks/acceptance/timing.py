@@ -14,16 +14,14 @@ with uv run --locked invoke test --case NAME [--case NAME ...].
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
-from time import monotonic
 
 from . import isolation, selection, session
 from .loopback import enable_loopback
+from .metrics import Timer, run_cases
 from .records import Check
 from .simulations import driver, fixtures
 
@@ -60,10 +58,6 @@ def select(names: list[str], ids: list[str]) -> list[Check]:
     return checks
 
 
-def emit(start: float, **fields: object) -> None:
-    print(json.dumps(dict(seconds=round(monotonic() - start, 4), **fields)), flush=True)
-
-
 def measure() -> None:
     enable_loopback()
     names, ids = arguments()
@@ -74,35 +68,30 @@ def measure() -> None:
     from test_factory import installations
 
     shared = fixtures.batch(selected)
-    start = monotonic()
-    runner = unittest.TextTestRunner(verbosity=2, failfast=True)
-    for case in cases:
-        before = monotonic()
-        result = runner.run(unittest.TestSuite([case]))
-        ok = result.wasSuccessful() and result.testsRun == 1 and not result.skipped
-        emit(before, case=case.id(), state="passed" if ok else "failed")
-        if not ok:
-            raise SystemExit(1)
+    start = Timer()
+    if not run_cases(cases):
+        raise SystemExit(1)
     reused = 0
     for check in selected:
-        before = monotonic()
+        before = Timer()
         data = driver.run(check, shared)
         state, reason, _ = driver.review(check, data)
         variants = data["variants"]
         hits = sum(v["reused"] for v in variants)
         reused += hits
-        emit(
-            before,
+        before.emit(
             check=check["id"],
             state=state,
             executed=len(variants) - hits,
             reused=hits,
-            fixtures=[{k: v[k] for k in ("fixture", "seconds", "reused")} for v in variants],
+            fixtures=[
+                {k: v[k] for k in ("fixture", "seconds", "origin_check", "reused")}
+                for v in variants
+            ],
         )
         if state not in ("passed", "partial"):
             raise SystemExit(reason)
-    emit(
-        start,
+    start.emit(
         cases=len(cases),
         checks=len(selected),
         installations=installations.builds,
@@ -116,7 +105,7 @@ def run(names: list[str], ids: list[str]) -> bool:
     candidate = session.candidate()
     if not candidate:
         raise ValueError("Commit the candidate in a clean checkout first.")
-    start = monotonic()
+    start = Timer()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         env = isolation.prepare(folder, candidate, None)
@@ -130,7 +119,7 @@ def run(names: list[str], ids: list[str]) -> bool:
             cwd=folder / "repo/tests/agentworks",
             env=env,
         ).returncode
-    emit(start, candidate=candidate, exit_code=code)
+    start.emit(candidate=candidate, exit_code=code)
     return code == 0
 
 
