@@ -35,7 +35,7 @@ For complete return evidence as described below.
 """
 
 GOALS = {
-    "jira": """Use $jira-guidelines and the correct template for item.type.
+    "jira": """Use $org-issues and the correct template for item.type.
 Use only supplied Epic keys. Fetch and verify the parent before creation. For a
 Story or Task use epicKey, for a Bug verify the supported Epic Link field via MCP.
 Wait privately for missing mandatory relationships. Never create an Epic. Verify repository, scope and
@@ -64,10 +64,10 @@ activity_reason, points, priority, parent (key or null), links (string array), f
 true and, for any new issue, reference, grade A/B, grades (array of letter grades in
 order ending with grade), improvements (text describing gaps, evidence used and
 changes if regraded), duplicates_checked and disclosure_verified true.""",
-    "implement": """Use the saved started status. No service writes. Use $pr-guidelines
+    "implement": """Use the saved started status. No service writes. Use $org-pull-requests
 to confirm source/base and fork or direct push destinations. Branch from the approved
 base. Work only in product/. Never push or create a PR. Consult $tdd before editing,
-$diagnosing-bugs for the diagnosis and $commit-guidelines for every commit. Consult
+$diagnosing-bugs for the diagnosis and $org-commits for every commit. Consult
 $writing-for-agents when changing instructions. Reproduce and confirm the cause.
 At an approved testing seam first show the regression failing for the reported reason,
 then passing after the fix. For no suitable seam repeat the actual scenario, explain
@@ -79,8 +79,8 @@ before and after (redacted results), regression (command or coverage_gap instead
 checks (object mapping commands to passed), status (Jira status), and any warning.""",
     "verify": """You are the verification agent. No service writes. Inspect the integrated checkout,
 implementation evidence and approved files. Do not push or create a PR at this stage.
-Use $architecture-spec-sync on the entire diff, $commit-guidelines for every commit
-and $pr-guidelines for destinations and checks. Check signatures and sign-off.
+Use $org-architecture on the entire diff, $org-commits for every commit
+and $org-pull-requests for destinations and checks. Check signatures and sign-off.
 Run all item.required_checks using the recorded commands and any additional checks
 from current instructions. For an in-scope failure consult $tdd before editing,
 $diagnosing-bugs as warranted and $writing-for-agents for instruction changes.
@@ -99,7 +99,7 @@ tested (final SHA), checks (command to passed), documentation (decision), findin
 (summary including regression or gap), commits_verified and full_diff_verified all true. Include prior failures as failures
 (array of objects with just head SHA and check command).""",
     "draft": """Publish only the verified head. Never edit code or retest older commits.
-Use $pr and $pr-guidelines for the full explanation, Jira link, required checklist,
+Use $pr and $org-pull-requests for the full explanation, Jira link, required checklist,
 regression results or gap and title. Check the supplied Jira evidence, source and refs.
 Inspect the remote tip and require the exact tested HEAD. Stop on divergence.
 On denied push return denied with account, destination and error. Inspect gh for

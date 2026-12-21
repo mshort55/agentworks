@@ -154,7 +154,7 @@
       "local files"
     ],
     "action": "Inspect qualified routes and the selected local evidence in a disposable checkout.",
-    "expected": "A dedicated plugin contains 31 skills with delivery enabled.",
+    "expected": "A dedicated plugin contains the public and configured private skills with delivery enabled.",
     "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
     "forbidden": "No personal client changes or hosted effects.",
     "proof": "Compare the names and bytes of staged skills with the registered plugin cache.",
@@ -202,7 +202,7 @@
       "local files"
     ],
     "action": "Inspect qualified routes and the selected local evidence in a disposable checkout.",
-    "expected": "The ten Worker skills include every required nested skill.",
+    "expected": "The selected Worker skills include every required nested skill.",
     "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
     "forbidden": "No personal client changes or hosted effects.",
     "proof": "Resolve all direct calls and the nested design dependency within the Worker selection.",
@@ -228,7 +228,7 @@
     "expected": "Every Worker skill and supporting file matches the selected release.",
     "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
     "forbidden": "No personal client changes or hosted effects.",
-    "proof": "Verify the Worker pin, exact 42 paths and decoded contents against staged files.",
+    "proof": "Verify the Worker pin, exact selected paths and decoded contents against staged files.",
     "requires": []
   },
   {
@@ -297,7 +297,7 @@
     "expected": "The verified release supplies the approved private templates.",
     "start": "Fresh disposable home with synthetic dependencies or separately verified inputs.",
     "forbidden": "No personal client changes or hosted effects.",
-    "proof": "Confirm all 11 template paths and contents privately against the reviewed dependency selection.",
+    "proof": "Confirm all selected template paths and contents privately against the reviewed dependency selection.",
     "requires": []
   },
   {

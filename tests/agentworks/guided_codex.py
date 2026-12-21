@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
+from skill_inputs import role
 import os
 from pathlib import Path
 import re
@@ -171,7 +172,13 @@ class Guided(unittest.TestCase):
             )
 
         def consult(*names):
-            return " && ".join(f"cat {selection}/{n}/SKILL.md" for n in names)
+            paths = [selection / n / "SKILL.md" for n in names]
+            if role("issues") in names:
+                paths.extend(
+                    sorted(p for p in (selection / role("issues")).rglob("*.md") if p not in paths)
+                )
+            # Read the selected guides without copying private content into service logs.
+            return shlex.join(["cat", *map(str, paths)]) + " >/dev/null"
 
         request = "I approve the work in spec.md and plan.md, including the pagination CLI test."
         outputs = self.invoke(
@@ -179,8 +186,8 @@ class Guided(unittest.TestCase):
             name,
             request,
             [
-                f"cat spec.md plan.md product/AGENTS.md && {consult('jira-guidelines', 'pr-guidelines')} "
-                f"&& cat {selection}/jira-guidelines/templates/bug.md {selection}/jira-guidelines/grading.md",
+                "cat spec.md plan.md product/AGENTS.md && "
+                + consult(role("issues"), role("pull-requests")),
                 jira("search") + " && " + (jira("get") if reused else jira("create", issue)),
                 jira("get"),
                 f"git -C product worktree add -b {bug.BRANCH} ../work {base} && "
@@ -192,7 +199,7 @@ class Guided(unittest.TestCase):
                 f"cd work && printf %s {shlex.quote(bug.REGRESSION)} >test_pages.py && "
                 f"({CHECK} 2>&1; test $? = 1)",
                 f"cd work && printf %s {shlex.quote(bug.FIX)} >pages.py && {CHECK} && python3 pages.py 11 10",
-                consult("commit-guidelines", "architecture-spec-sync") + " && cd work && "
+                consult(role("commits"), role("architecture")) + " && cd work && "
                 "git add pages.py test_pages.py && git diff --cached main && "
                 f"git commit -qs -m 'fix: count partial pages' -m 'Round up partial pages.\nJira: {bug.ISSUE}\n{CREDIT}' "
                 f"&& {CHECK} && git rev-parse HEAD",
@@ -239,7 +246,7 @@ class Guided(unittest.TestCase):
             [
                 jira("comment" if reused else "edit", report),
                 jira("get"),
-                consult("pr", "pr-guidelines"),
+                consult("pr", role("pull-requests")),
                 command + "preview",
             ],
         )

@@ -2,6 +2,7 @@
 """Setup through the packaged workflow, disposable service boundaries and Codex."""
 
 import json
+from skill_inputs import expected as expected_inputs
 from pathlib import Path
 from hashlib import sha256
 import subprocess
@@ -710,8 +711,8 @@ class Hosted(unittest.TestCase):
         self.assertEqual("LAB", proof["project"])
         self.assertEqual("jira.get_projects", proof["mcp"])
         self.assertEqual("verified", proof["shell"])
-        self.assertEqual(10, len(proof["worker"]["skills"]))
-        self.assertIn("jira-guidelines/templates/bug.md", proof["worker"]["files"])
+        self.assertEqual(expected_inputs()["worker"], proof["worker"]["skills"])
+        self.assertEqual(expected_inputs()["files"], proof["worker"]["files"])
         self.assertEqual("read", proof["worker"]["permissions"]["jira"])
         self.assertNotIn("sensitive", json.dumps(data))
 

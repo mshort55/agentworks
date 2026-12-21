@@ -49,7 +49,7 @@ scope and repository guidance. Never write to a service. For
 each accepted fix consult $tdd before editing, reproduce red at an approved
 interface and see green for behavior changes. Reuse existing checks for
 mechanical changes. Consult $diagnosing-bugs where warranted, $writing-for-agents
-for instructions, $architecture-spec-sync on the full diff and $commit-guidelines
+for instructions, $org-architecture on the full diff and $org-commits
 for each commit (sign-off, configured or required signing, Jira and attribution).
 Work only in product/ on draft.branch. If review.remote exists, fetch that exact
 developer commit and start there, preserve all developer edits. If compatible

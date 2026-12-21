@@ -8,8 +8,8 @@ USAGE = "Select one method with uv run inv test --case tests.module.Class.test_m
 CASES = frozenset(
     {
         "tests.test_selection.Selection.test_exact_only",
-        "tests.test_fleet.Fleet.test_confirm_pin",
-        "tests.test_fleet.Fleet.test_rebuild",
+        "tests.test_organization.Organization.test_confirm_pin",
+        "tests.test_organization.Organization.test_rebuild",
         "tests.test_imports.Imports.test_regeneration",
         "tests.test_imports.Imports.test_distribution",
         "tests.test_entries.Entries.test_routing",

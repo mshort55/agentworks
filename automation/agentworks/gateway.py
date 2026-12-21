@@ -303,7 +303,7 @@ def invoke(workspace, task, files, *, retained=None, session=None, permission=No
         if permission["kind"] == "jira":
             task = dict(task, goal=task["goal"] + " Re-read the exact issue and visibility before edits. "
                         "Never close Jira. Identify the issue type before writing. "
-                        "Read and apply the corresponding template in jira-guidelines. Use permission.recipient "
+                        "Read and apply the corresponding template in org-issues. Use permission.recipient "
                         "as assignee and permission.security_level for visibility. For add_comment only, "
                         "use permission.expected.comment verbatim. Put the exact reference on its own line. For Playground, add separate "
                         "lines Run: <run> and Scenario: <scenario> using the reserved Playground values.")

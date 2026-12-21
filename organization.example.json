@@ -1,0 +1,24 @@
+{
+  "skills": {
+    "reference": "skills/example-reference",
+    "architecture": "skills/example-architecture",
+    "commits": "skills/example-commits",
+    "issues": "skills/example-issues",
+    "pull-requests": "skills/example-pull-requests"
+  },
+  "worker": [
+    "architecture",
+    "commits",
+    "issues",
+    "pull-requests"
+  ],
+  "revision": "0000000000000000000000000000000000000000",
+  "files": {
+    "skills/example-architecture/SKILL.md": "0000000000000000000000000000000000000000000000000000000000000000",
+    "skills/example-commits/SKILL.md": "0000000000000000000000000000000000000000000000000000000000000000",
+    "skills/example-issues/SKILL.md": "0000000000000000000000000000000000000000000000000000000000000000",
+    "skills/example-issues/examples/sample.md": "0000000000000000000000000000000000000000000000000000000000000000",
+    "skills/example-pull-requests/SKILL.md": "0000000000000000000000000000000000000000000000000000000000000000",
+    "skills/example-reference/SKILL.md": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

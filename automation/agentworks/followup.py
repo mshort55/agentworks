@@ -7,7 +7,7 @@ import uuid
 from . import delivery, gateway, results, review
 from .notifications import DISCLOSURE
 
-HANDOFF = """Use $jira-guidelines. Verify the primary key, identity, the approved private visibility
+HANDOFF = """Use $org-issues. Verify the primary key, identity, the approved private visibility
 and Jira link to github_evidence.pr at github_evidence.head. The read-only monitor
 has rechecked the current GitHub head, CI, CodeRabbit attempt and all discussions.
 Read Jira MCP first, including on recovery. Reuse the one exact existing handoff
@@ -106,7 +106,7 @@ FIX = """Work locally in product/ at checks.head, on the approved branch and
 push remote. Never push, post replies or edit remote content. Consult $tdd
 before editing, $diagnosing-bugs when warranted and $writing-for-agents for
 instructions. Reproduce observable defects red at an approved seam then green.
-Keep coverage. Use $architecture-spec-sync on the full diff and $commit-guidelines
+Keep coverage. Use $org-architecture on the full diff and $org-commits
 for each commit (sign-off, required signing, Jira and attribution). Retest all
 item.required_checks and current branch checks. Return key, start, tested (full
 SHAs), checks (command to passed), decisions (array). For a product decision,

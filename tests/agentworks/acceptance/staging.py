@@ -10,14 +10,14 @@ from pathlib import Path
 from .records import ROOT
 
 
-def inputs(fleet_root):
-    if not fleet_root:
+def inputs(org_root):
+    if not org_root:
         return None
     sys.path.insert(0, str(ROOT))
     try:
-        from tools import fleet
+        from tools import organization
 
-        return fleet.load(fleet_root, root=ROOT)
+        return organization.load(org_root, root=ROOT)
     finally:
         sys.path.pop(0)
 
@@ -32,20 +32,43 @@ def prepare(repo, verified):
     """Only the clean isolated checkout receives dependency files."""
     sys.path.insert(0, str(repo))
     try:
-        from tools.fleet import REQUIRED_PATHS
-        from tools.staging import stage_runtime
+        from tools import imports, organization
+        from tools.staging import bind_roles, stage_runtime
 
-        for name in REQUIRED_PATHS:
+        if verified:
+            selected, files = verified.selection, verified.installed
+        else:
+            example = json.loads((repo / "organization.example.json").read_bytes())
+            selected = organization.selection(example)
+            files = {}
+            for name in example["files"]:
+                target = selected.installed(name)
+                sample = f"---\nname: {target.split('/')[1]}\ndescription: Synthetic fixture\n---\n\nFixture for {name}\n"
+                files[target] = sample.encode()
+        for name, content in files.items():
             path = repo / name
             path.parent.mkdir(exist_ok=True, parents=True)
-            sample = f"---\nname: {path.parent.name}\ndescription: Synthetic fixture\n---\n\nFixture for {name}\n"
             with path.open("xb") as out:
-                out.write(verified.files[name] if verified else sample.encode())
+                out.write(content)
+        bind_roles(repo / "skills/agentworks-guided/SKILL.md", selected)
+        # Independent expectations for the isolated fixtures, never part of the release.
+        public = json.loads((repo / "tools/imports/distribution.json").read_bytes())
+        private = {name: sha256(data).hexdigest() for name, data in files.items()}
+        worker = sorted((*imports.WORKER, *selected.worker_names))
+        expected = {
+            name.removeprefix("skills/"): digest
+            for name, digest in (public | private).items()
+            if name.startswith("skills/") and name.split("/")[1] in worker
+        }
+        record = dict(roles=selected.names, worker=worker, files=expected)
+        with (repo / "tests/agentworks/skill-inputs.json").open("x") as out:
+            json.dump(record, out)
         destination = repo.parent / "runtime"
         stage_runtime(
             repo,
             destination,
             repo / "skills",
+            selected=selected,
             playground="dev/agentworks-playground",
             project="LAB",
             jira_source="https://github.com/example/jira-mcp.git#" + "a" * 40,

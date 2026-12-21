@@ -208,7 +208,7 @@ def session(args):
     if args.command == "run":
         if args.run or args.assignment:
             raise ValueError("A new run takes a selection only.")
-        verified = staging.inputs(args.fleet_root)
+        verified = staging.inputs(args.org_root)
         root = create(args, base, verified)
     elif not args.run or not re.fullmatch("[0-9a-f]{24}", args.run):
         raise ValueError("Supply the saved run ID.")
@@ -227,7 +227,7 @@ def session(args):
         ):
             raise ValueError("Run must match the one requested check and the current catalog.")
         if args.command == "resume":
-            verified = staging.inputs(args.fleet_root)
+            verified = staging.inputs(args.org_root)
         if run.get("inputs") != staging.identity(verified):
             raise ValueError("Use the same input selection to resume.")
         if run["candidate"] != candidate():

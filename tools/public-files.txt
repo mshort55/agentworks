@@ -59,7 +59,7 @@ automation/worker/jira.lock
 bin/agentworks
 bin/verify-agentworks
 docs/ARCHITECTURE.md
-fleet-dependencies.example.json
+organization.example.json
 pyproject.toml
 skills/agentworks-automated/SKILL.md
 skills/agentworks-automated/agents/openai.yaml
@@ -232,6 +232,7 @@ tests/agentworks/role_service.py
 tests/agentworks/runner.py
 tests/agentworks/sandbox_fixture.py
 tests/agentworks/service.py
+tests/agentworks/skill_inputs.py
 tests/agentworks/source_service.py
 tests/agentworks/target_fixture.py
 tests/agentworks/test_checks.py
@@ -261,15 +262,14 @@ tests/agentworks/workspace_fixture.py
 tests/fixtures.py
 tests/test_delivery_boundaries.py
 tests/test_entries.py
-tests/test_fleet.py
 tests/test_imports.py
 tests/test_install.py
+tests/test_organization.py
 tests/test_privacy.py
 tests/test_routing.py
 tests/test_selection.py
 tools/__init__.py
 tools/build.py
-tools/fleet/__init__.py
 tools/imports/HumanLayer-LICENSE
 tools/imports/PROVENANCE.md
 tools/imports/__init__.py
@@ -284,6 +284,7 @@ tools/imports/templates/triage-labels.md
 tools/install/__init__.py
 tools/install/plugin.py
 tools/install/release.py
+tools/organization/__init__.py
 tools/public-files.txt
 tools/selection.py
 tools/staging.py

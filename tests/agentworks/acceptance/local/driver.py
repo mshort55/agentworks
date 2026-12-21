@@ -82,37 +82,32 @@ def distribution(key, imports, release):
     return facts
 
 
-def worker(fleet, imports, release):
+def worker(selection, imports, release):
     binary = release.worker(SKILLS)
     bundle = json.loads(binary)
-    manifest = json.loads((IMPORTS / "distribution.json").read_bytes())
-    expected = {
+    expected = selection["files"]
+    support = [
         name
-        for name in (*manifest, *fleet.REQUIRED_PATHS)
-        if name.split("/")[1] in (*imports.WORKER, *fleet.WORKER_SKILLS)
-    }
-    templates = [name for name in expected if "/templates/" in name]
+        for name in expected
+        if name.startswith(selection["roles"]["issues"] + "/") and not name.endswith("/SKILL.md")
+    ]
     callers = set()
     for name in ("delivery", "followup", "integration", "review"):
         text = (ROOT / f"automation/agentworks/{name}.py").read_text()
         callers.update(re.findall(r"\$([a-z][a-z0-9-]*)", text))
     return dict(
         pin=sha256(binary).hexdigest() == release.WORKER_SHA256,
-        worker_files=len(expected) == 42
-        and {"skills/" + name for name in bundle} == expected
+        worker_files=bundle.keys() == expected.keys()
         and all(
-            base64.b64decode(bundle[name.removeprefix("skills/")], validate=True)
-            == (ROOT / name).read_bytes()
-            for name in expected
-        )
-        and all(
-            sha256((ROOT / name).read_bytes()).hexdigest() == manifest[name]
-            for name in expected & manifest.keys()
+            base64.b64decode(bundle[name], validate=True) == (SKILLS / name).read_bytes()
+            and sha256((SKILLS / name).read_bytes()).hexdigest() == digest
+            for name, digest in expected.items()
         ),
-        templates=len(templates) == 11 and all((ROOT / name).stat().st_size for name in templates),
+        templates=all((SKILLS / name).stat().st_size for name in support),
         roles=callers == set(release.DIRECT)
-        and callers | {"codebase-design"} == set(release.WORKER)
-        and set(release.WORKER) == set(imports.WORKER) | set(fleet.WORKER_SKILLS)
+        and callers | {"codebase-design"} <= set(release.WORKER)
+        and sorted(release.WORKER) == selection["worker"]
+        and set(imports.WORKER) <= set(release.WORKER)
         and "pinned `codebase-design`" in (SKILLS / "tdd/SKILL.md").read_text()
         and "Worker must report the gap and stop" in (SKILLS / "code-review/SKILL.md").read_text(),
     )
@@ -176,20 +171,22 @@ def onboarding(key, imports):
 def run(check, shared):
     sys.path.insert(0, str(ROOT))
     try:
-        from tools import imports, fleet, staging
+        from tools import imports, staging
+        from skill_inputs import expected as inputs
         from automation.agentworks import release
 
         key = check["id"]
         names = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
-        expected = sorted((*staging.PLANNING, *staging.DELIVERY, *fleet.SKILLS))
+        selection = inputs()
+        expected = sorted((*staging.PLANNING, *staging.DELIVERY, *selection["roles"].values()))
         facts = dict(
-            inventory=names == expected and len(set(names)) == 31,
+            inventory=names == expected and len(set(names)) == len(expected),
             routing=routing(imports, release, set(names)),
         )
         if key.startswith(("imports.", "catalog.")):
             facts.update(distribution(key, imports, release))
         elif key.startswith(("assembly.", "knowledge.", "installation.")):
-            facts.update(worker(fleet, imports, release))
+            facts.update(worker(selection, imports, release))
             if key == "installation.developer-set":
                 install()
                 (path,) = Path(os.environ["CODEX_HOME"]).glob(

@@ -3,6 +3,7 @@
 
 import json
 import shlex
+from hashlib import sha256
 
 
 def faults(v):
@@ -33,6 +34,10 @@ def effects(v, **expected):
     return all(v["counts"].get(k, 0) == n for k, n in expected.items())
 
 
+def inventory_digest(skills, files):
+    return sha256(json.dumps([skills, files], sort_keys=True).encode()).hexdigest()
+
+
 def worker_pins(observations, initial):
     """Compare installed files, submitted release and actual role bindings across fresh workers."""
     roles = {
@@ -43,19 +48,8 @@ def worker_pins(observations, initial):
         "jira": (["jira-write", "openai"], "none", "scoped", "read"),
     }
     baseline = [p["worker"] for p in observations["pins"] if p["stage"] == "validate"][0]
-    skills = [
-        "architecture-spec-sync",
-        "code-review",
-        "codebase-design",
-        "commit-guidelines",
-        "diagnosing-bugs",
-        "jira-guidelines",
-        "pr",
-        "pr-guidelines",
-        "tdd",
-        "writing-for-agents",
-    ]
-    if not {"tdd/tests.md", "jira-guidelines/templates/bug.md"} <= baseline["files"].keys():
+    skills = baseline["skills"]
+    if inventory_digest(skills, baseline["files"]) != observations["expected_worker"]:
         return False
     for pin in observations["pins"]:
         w = pin["worker"]

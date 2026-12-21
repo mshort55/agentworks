@@ -49,7 +49,7 @@ Explain unavailable capabilities and how the developer can restore the missing
 dependency with a reviewed local installation. Do not present another client's
 same-named skill as a substitute.
 
-Standalone Fleet work and upstream whole-spec orchestration are separate options.
+Standalone organization skills and upstream whole-spec orchestration are separate options.
 If asked, distinguish their installations and approval rules. A standalone
 implementation may combine tickets, publish changes or close work under its
 own rules. Avoid duplicate dispatch. Give one concrete next step tailored to

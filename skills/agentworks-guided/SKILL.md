@@ -43,10 +43,10 @@ no-default choices. Use the source repository's Jira project and component
 rules, never personal routing preferences. Ask for unresolved project or
 component choices before an affected write. Check the source repository,
 base ref and commit, remotes, branches and existing worktrees. Consult
-`$agentworks:pr-guidelines` to resolve push remote, owner/repository and branch separately
+`$agentworks:org-pull-requests` to resolve push remote, owner/repository and branch separately
 from PR repository and base. Check fork ancestry, identity and permissions.
 
-Consult `$agentworks:jira-guidelines`, including the applicable template and grading rubric.
+Consult `$agentworks:org-issues`, including the applicable template and grading rubric.
 Use Jira MCP directly for all issue operations. Resolve project and any
 explicitly supplied Epic, inspect project metadata and search for duplicates **before**
 creating. Reuse a linked Bug only after verifying type, repository, scope and
@@ -110,8 +110,8 @@ naming the issue. Leave the issue open.
    interface exists, repeat the original scenario and report redacted before
    and after evidence and the coverage gap on Jira and the PR.
 3. Inspect the complete base-to-head diff, including committed work. Consult
-   `$agentworks:architecture-spec-sync` on the full change and record the outcome. Apply
-   `$agentworks:commit-guidelines` before each commit and verify every resulting commit,
+   `$agentworks:org-architecture` on the full change and record the outcome. Apply
+   `$agentworks:org-commits` before each commit and verify every resulting commit,
    including sign-off, Jira key, AI credit and configured or required signing.
    Stop on signing failure. Any manual history correction needs separate
    approval and fresh verification. Preserve published or uncertain history.
@@ -126,7 +126,7 @@ naming the issue. Leave the issue open.
 
 ## 4. Preview publication
 
-Use `$agentworks:pr` for the explanation and `$agentworks:pr-guidelines` for publication. Adapt the
+Use `$agentworks:pr` for the explanation and `$agentworks:org-pull-requests` for publication. Adapt the
 repository template for the entire change. Include applicable Bug evidence,
 gaps, Jira link and applicable checklist. Never post a second summary.
 

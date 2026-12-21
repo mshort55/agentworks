@@ -35,7 +35,8 @@ def package():
                 if (
                     not name
                     or name.startswith(("/", ".build/", ".scratch/", ".git/"))
-                    or name == "fleet-dependencies.json"
+                    or name == "organization.json"
+                    or name.endswith("-dependencies.json")
                     or ".." in Path(name).parts
                     or "\\" in name
                     or ":" in name

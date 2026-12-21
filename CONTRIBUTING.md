@@ -12,27 +12,45 @@ For independent planning, start with no private manifest and run
 and advice. Guided, Automated and the terminal command need additional inputs.
 A missing dependency cannot downgrade a working delivery installation.
 
-For delivery, obtain the reviewed `fleet-dependencies.json` privately and
-put it at the checkout root after verifying that
-`git check-ignore fleet-dependencies.json` matches the repository rule.
-Keep it out of version control. The tracked example contains dummy values.
-A maintainer can prepare the file with
-`uv run inv pin-fleet --revision COMMIT --fleet-root PATH`. Review the
-full commit and each change before confirming replacement.
+For delivery, check that `git check-ignore organization.json` lists the file.
+Put your organization's reviewed `organization.json` at the checkout root.
+Keep it private. Run `uv run inv install --org-root PATH` with the root of
+the authorized local Git checkout containing your skills. The installer
+uses that option first, then `AGENTWORKS_ORG_ROOT`, then the checkout
+saved by a previous installation. It reads the approved commit directly
+without switching branches, searching sibling directories or fetching.
 
-Run `uv run inv install --fleet-root PATH` with an authorized local Fleet
-checkout. The installer looks for the explicit path, `AGENTIC_SDLC_ROOT`,
-a saved path and a sibling `../agentic-sdlc`, in order. The selected
-checkout must contain the reviewed Git objects. Its active branch is
-irrelevant. Installation verifies all 18 private files, the 31-skill plugin
-and the ten-skill Worker. No checkout is cloned or switched.
+### Prepare an organization configuration
+
+If you maintain the integration, copy [the example](organization.example.json)
+to the ignored `organization.json`. The example contains fictional names
+and zero digests. An existing reviewed file needs no regeneration.
+
+1. Map `architecture`, `commits`, `issues` and `pull-requests` to separate
+   directories relative to the private checkout. Each needs a `SKILL.md`
+   whose name matches the directory. Use unique lowercase names with digits
+   or hyphens and avoid names already supplied by agentworks.
+2. Keep those four capabilities in `worker`. Add optional skills to `skills`
+   for local use. Include an optional capability in `worker` only if its
+   entire directory is approved for remote use. The example keeps
+   `reference` local. Review every supporting file, including templates.
+3. In a private terminal run
+   `uv run inv pin-org --revision COMMIT --org-root PATH`.
+   Review the full commit, local and Worker selections, additions, removals
+   and digests before confirming. The command records the selected files
+   and hashes in the ignored configuration. Keep credentials elsewhere.
+4. Reinstall after changes. Installation checks the full file inventory
+   and hashes against the pinned Git objects. Share the reviewed configuration
+   only with authorized developers who can access that same commit.
+
+### Use the installed plugin
 
 Keep `~/.local/bin` on PATH. Start a fresh Codex session and call
 `$agentworks:ask-agentworks` for read-only advice. In the source repository,
 use `$agentworks:agentworks-setup` to preview missing team guidance.
 `$agentworks:agentworks-guided` separates approval for work, push and
 draft publication. `$agentworks:agentworks-automated` uses the installed
-`agentworks` CLI. Keep personal and Fleet skills installed independently.
+`agentworks` CLI. Keep personal and organization skills installed independently.
 Use qualified names such as `$agentworks:tdd` to select this plugin.
 
 Rerun the same install command to upgrade. Use `uv run inv uninstall`
@@ -67,7 +85,7 @@ any transfer, validation or submission.
 
 | Command after `uv run inv` | Effect |
 | --- | --- |
-| `build [--fleet-root PATH]` | Stage local copies under `.build/`. |
+| `build [--org-root PATH]` | Stage local copies under `.build/`. |
 | `package` | Produce the public source archive from the current commit. |
 | `clean` | Remove disposable stages and the archive. Keep the pin and installation. |
 | `lint` | Check Python style and formatting without executing tests. |

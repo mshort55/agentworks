@@ -63,7 +63,10 @@ class Installation:
         if record.get("codex") != str(self.codex) or record.get("version") != 1:
             raise ValueError("Use the original Codex home and installation receipt.")
         roots = {"plugin", "cache", "receipt.json"}
-        if record["fleet"]:
+        # Existing v1 receipts identify delivery by the recorded CLI inventory.
+        if "organization" not in record:
+            record["organization"] = "cli" in record["files"]
+        if record["organization"]:
             roots.add("cli")
         if {p.name for p in path.iterdir()} != roots:
             raise ValueError("Unexpected installation contents. Preserve local changes first.")
@@ -81,7 +84,7 @@ class Installation:
             return None, None
         path = self.current.readlink()
         record = self.receipt(path)
-        for link, target in self.links(record["fleet"]).items():
+        for link, target in self.links(record["organization"]).items():
             if not link.is_symlink() or link.readlink() != target:
                 raise ValueError(
                     "Managed installation links changed. Check them before continuing."
@@ -121,8 +124,8 @@ class Installation:
             # Before the switch the previous installation is still authoritative.
             if new.exists():
                 record = self.receipt(new)
-                existing = self.links(prior["fleet"]) if prior else {}
-                owned = self.links(record["fleet"])
+                existing = self.links(prior["organization"]) if prior else {}
+                owned = self.links(record["organization"])
                 additions = {p: t for p, t in owned.items() if p not in existing}
                 for path, target in additions.items():
                     if (path.is_symlink() or path.exists()) and (
@@ -169,23 +172,26 @@ def _write(path, expected, content):
         os.replace(config, path)
 
 
-def install(fleet_root="", dev=False):
+def install(org_root="", dev=False):
     """Verify first, then commit a matched plugin and CLI with one pointer change."""
     if not shutil.which("codex"):
         raise ValueError("Install Codex with local plugin support before continuing.")
     site = Installation(dev)
     with site.lock():
         old, record = site.active()
-        verified = staging.build(fleet_root, saved=record["checkout"] if record else None)
-        if not verified and record and record["fleet"]:
+        verified = staging.build(org_root, saved=record["checkout"] if record else None)
+        if not verified and record and record["organization"]:
             raise ValueError(
-                "Restore verified Fleet inputs. The existing installation is unchanged."
+                "Restore verified organization inputs. The existing installation is unchanged."
             )
         inputs = release.inputs(verified)
+        expected = set(staging.PLANNING)
+        if verified:
+            expected.update((*verified.selection.names.values(), *staging.DELIVERY))
         capability = (
-            "31 skills and CLI for Guided and Automated"
+            f"{len(expected)} skills and CLI for Guided and Automated"
             if verified
-            else "24 skills for independent planning only"
+            else f"{len(expected)} skills for independent planning only"
         )
         if dev:
             capability += f". For development set CODEX_HOME to {site.codex} and prepend {site.command.parent} to PATH"
@@ -196,11 +202,6 @@ def install(fleet_root="", dev=False):
             rollback.callback(shutil.rmtree, new)
             pins = release.copy(new, inputs)
             block = plugin.prepare(new, site.current)
-            expected = set(staging.PLANNING)
-            if verified:
-                from tools.fleet import SKILLS
-
-                expected.update((*SKILLS, *staging.DELIVERY))
             if {p.parent.name for p in (new / "plugin/skills").glob("*/SKILL.md")} != expected:
                 raise ValueError("Unexpected installed skill selection.")
             if record:
@@ -213,14 +214,14 @@ def install(fleet_root="", dev=False):
                 inputs=inputs,
                 files={**inputs["files"], "cache": release.inventory(new / "cache")},
                 checkout=inputs["checkout"],
-                fleet=inputs["fleet"],
+                organization=inputs["organization"],
                 pins=pins,
                 block=block,
                 codex=str(site.codex),
                 created=created,
             )
             (new / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
-            prior = site.links(record["fleet"]) if record else {}
+            prior = site.links(record["organization"]) if record else {}
             additions = {p: t for p, t in site.links(verified).items() if p not in prior}
             for path in additions:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -257,7 +258,7 @@ def uninstall(dev=False):
         before, after = plugin.settings(site.codex, record["block"])
         _write(site.config, before, None if record["created"] and not after else after)
         rollback.callback(_write, site.config, after, before)
-        for link, target in site.links(record["fleet"]).items():
+        for link, target in site.links(record["organization"]).items():
             link.unlink()
             rollback.callback(link.symlink_to, target)
         site.current.unlink()

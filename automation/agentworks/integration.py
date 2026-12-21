@@ -9,7 +9,7 @@ from . import delivery, gateway, results, review
 from .github import api
 
 
-STATUS = """Use $jira-guidelines and Jira MCP only for the named verified issue.
+STATUS = """Use $org-issues and Jira MCP only for the named verified issue.
 Read status and visibility before any transition. Never close. Skip a redundant
 transition. Verify the exact status after writing. If confirmed unavailable retain
 the existing status and return warning naming the key. """
@@ -22,7 +22,7 @@ If visibility is uncertain keep it private. No other writes.""",
 to close only the assigned unmerged PR. Require the same PR and tested head.
 Never delete a branch, revert or merge. Verify saved state. Return pr, key and
 closed true. If uncertain wait. No other writes.""",
-    "question": """Use $jira-guidelines on the verified waiting issue via Jira MCP.
+    "question": """Use $org-issues on the verified waiting issue via Jira MCP.
 Read visibility and previous discussions first. For a closed prerequisite link
 its PR and ask whether to drop this work or track a replacement. For a release
 state the installable package requirement and ask which version if ambiguous.
@@ -43,13 +43,13 @@ editing code, confirm the cause and correction against the recorded failure and
 rerun the scenario and regression on the exact tested head. Return key, tested,
 correction, after (redacted), regression (command) or coverage_gap only if no
 suitable regression interface exists. Stop on failure or unconfirmed diagnosis.""",
-    "links": """Use $jira-guidelines. For each entry in prerequisites recheck both
+    "links": """Use $org-issues. For each entry in prerequisites recheck both
 verified Jira issues and visibility. Set only genuine Blocks / Is Blocked By links.
 On the waiting issue give the condition and link the upstream issue. Reuse existing
 links and text. Verify both directions and disclosure. Return key, prerequisites
 unchanged, links_verified and disclosure_verified true.""",
     "prepare": """Use started status. No service writes. Verify the source and
-approved base and configure the push remote using $pr-guidelines. Leave product/
+approved base and configure the push remote using $org-pull-requests. Leave product/
 clean at the detached origin base. Never push. Return key, status, start (base SHA),
 push_remote (remote name).""",
     "contribute": """Use started status. No service writes. Use $tdd
@@ -61,7 +61,7 @@ and return outcome conflict with evidence key, start, files (conflicting paths).
 For a clean merge with failing tests investigate here with $diagnosing-bugs.
 Reproduce red before green at approved interfaces for observable changes.
 Ask before a new interface. Use relevant existing checks for mechanical edits.
-Use $commit-guidelines for every commit, including local merge commits. Sign off,
+Use $org-commits for every commit, including local merge commits. Sign off,
 sign when configured or required, include Jira and attribution. Test the combined
 clean HEAD. Continue while new evidence narrows the cause. If blocked, propose one
 attributed decision brief on the verified issue with evidence and alternatives,

@@ -22,13 +22,13 @@ proof alongside it and leave the partial verdict intact.
   revision, generator and distribution. Require equality of paths and bytes
   from regeneration using local Git objects. A matching installed digest
   alone cannot establish reproducibility.
-- For `assembly.worker-roles` and `assembly.worker-author`, inspect all nine
-  named direct dependencies, TDD's nested codebase-design call and the 42
-  encoded files against the staged release. Synthetic inputs establish the
+- For `assembly.worker-roles` and `assembly.worker-author`, inspect all
+  direct dependencies, TDD's nested codebase-design call and every
+  encoded file against the staged release. Synthetic inputs establish the
   packaging result only. Verify the recorded input identity before relying
   on any result for a release with private dependencies.
 - For `knowledge.template-release`, require the reviewed dependency selection
-  and private confirmation that the 11 staged templates match that pin.
+  and private confirmation that all selected templates match that pin.
   For `knowledge.named-callers` compare the actual Guided and isolated Worker
   skill loads with their named targets. For `knowledge.examples`, have an
   authorized reviewer inspect a controlled example privately and confirm the

@@ -2,6 +2,7 @@
 """Delivery continuity across managed release upgrades."""
 
 import json
+from skill_inputs import expected as expected_inputs
 import shutil
 import subprocess
 
@@ -125,7 +126,7 @@ class Upgrade(DeliveryFixture):
             self.assertEqual(first["release"], record["release"])
             self.assertEqual(first["image"], record["worker"]["image"])
             self.assertEqual(first["matt"], record["worker"]["matt"])
-            self.assertEqual(10, len(record["worker"]["skills"]))
+            self.assertEqual(expected_inputs()["worker"], record["worker"]["skills"])
             self.assertEqual("read", record["worker"]["permissions"]["protected"])
             self.assertIn("tdd/tests.md", record["worker"]["files"])
             worker = record["worker"]

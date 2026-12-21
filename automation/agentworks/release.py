@@ -13,18 +13,18 @@ MODULES = ("__init__", "transfer", "git_transfer", "ownership", "permissions", "
 
 
 MATT = "1fffdf0c54d934d4cde43044cdf7477ec5284dfd"
-DIRECT = ("architecture-spec-sync", "code-review", "diagnosing-bugs", "pr", "tdd",
-          "writing-for-agents", "commit-guidelines", "jira-guidelines", "pr-guidelines")
+DIRECT = ("org-architecture", "code-review", "diagnosing-bugs", "pr", "tdd",
+          "writing-for-agents", "org-commits", "org-issues", "org-pull-requests")
 WORKER = (*DIRECT, "codebase-design")
 WORKER_SHA256 = ""
 
 
-def encode_worker(skills):
+def encode_worker(skills, names=WORKER):
     """Bundle once, including license files, nested guides and helpers."""
     if skills.is_symlink():
         raise ValueError("Cannot pin a symlink")
     data = {}
-    for name in WORKER:
+    for name in names:
         folder = skills / name
         if folder.is_symlink() or not (folder / "SKILL.md").is_file():
             raise ValueError(f"Missing or unsafe Worker skill {name}")

@@ -4,6 +4,7 @@
 import atexit
 from functools import cache
 import json
+from skill_inputs import expected as expected_inputs
 from hashlib import sha256
 import re
 import shutil
@@ -406,27 +407,14 @@ class Factory(FactoryFixture):
         receipt = json.loads(self.cli("status", url))
         workers = [json.loads(line) for line in (self.home / "workers").read_text().splitlines()]
         self.assertEqual(4, len(workers))
-        expected = sorted(
-            [
-                "architecture-spec-sync",
-                "code-review",
-                "codebase-design",
-                "diagnosing-bugs",
-                "pr",
-                "tdd",
-                "writing-for-agents",
-                "commit-guidelines",
-                "jira-guidelines",
-                "pr-guidelines",
-            ]
-        )
+        expected = expected_inputs()
         for worker in workers:
-            self.assertEqual(expected, worker["skills"])
+            self.assertEqual(expected["worker"], worker["skills"])
+            self.assertEqual(expected["files"], worker["files"])
             self.assertEqual(receipt["release"], worker["release"])
             self.assertEqual(receipt["matt"], worker["matt"])
             for name in (
                 "writing-for-agents/SKILL-MECHANICS.md",
-                "jira-guidelines/templates/bug.md",
                 "diagnosing-bugs/LICENSE",
                 "tdd/tests.md",
             ):

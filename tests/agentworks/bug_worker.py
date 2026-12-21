@@ -2,6 +2,7 @@
 """Controlled service responses for a single Bug. Never contact a live account."""
 
 import json
+from skill_inputs import role
 import subprocess
 from pathlib import Path
 
@@ -24,7 +25,7 @@ class Wait(Exception):
 
 
 def jira(task):
-    assert "$jira-guidelines" in task["goal"]
+    assert ("$" + role("issues")) in task["goal"]
     assert task["permission"]["project"] == "ENG"
     fields = dict(
         key=bug.ISSUE,
@@ -330,7 +331,7 @@ def implement(task):
 
 
 def verify(task):
-    assert "$architecture-spec-sync" in task["goal"] and "$commit-guidelines" in task["goal"]
+    assert ("$" + role("architecture")) in task["goal"] and ("$" + role("commits")) in task["goal"]
     assert (PRODUCT / "AGENTS.md").read_text().startswith("Run " + TEST)
     item = task["implementation"]
     failures = []
@@ -415,7 +416,7 @@ def verify(task):
 def draft(task):
     item = task["implementation"]
     verified = task["verification"]
-    assert "$pr-guidelines" in task["goal"]
+    assert ("$" + role("pull-requests")) in task["goal"]
     if MODE == "lost-push-twice":
         raise SystemExit(1)
     head = subprocess.check_output(

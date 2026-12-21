@@ -341,11 +341,16 @@ def observe(name, setup=False):
 
 
 def gather(check, shared):
+    from skill_inputs import expected
+    from .proof import inventory_digest
+
+    selection = expected()
+    digest = inventory_digest(selection["worker"], selection["files"])
     observed = []
     for fixture in check["fixtures"]:
         if fixture not in shared:
             shared[fixture] = observe(fixture, setup=check["scope"] == "setup")
-        observed.append(shared[fixture])
+        observed.append(dict(shared[fixture], expected_worker=digest))
     return dict(
         real=["Product commands in calls", "local Git where used"],
         scripted="All worker replies, model choices and approvals. Native client only with codex version.",

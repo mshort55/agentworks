@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from automation.agentworks import intake, release
-from tools import fleet, imports
+from tools import organization, imports
 from tools.build import BUILD, ROOT, check_build_directory
 
 PLANNING = (*imports.SKILLS, "agentworks-setup", "ask-agentworks")
@@ -58,7 +58,18 @@ def substitute(path, marker, replacement):
     path.write_text(source.replace(marker, replacement))
 
 
-def stage_runtime(root, destination, skills, *, playground="", project="", jira_source=""):
+def bind_roles(path, selected):
+    """Resolve public capability names only in staged agentworks instructions."""
+    names = selected.names
+    text = path.read_text()
+    resolved = re.sub(r"(?<![a-z0-9-])org-([a-z][a-z0-9-]*)", lambda match: names[match[1]], text)
+    if resolved != text:
+        path.write_text(resolved)
+
+
+def stage_runtime(
+    root, destination, skills, *, selected=None, playground="", project="", jira_source=""
+):
     """Copy the runtime from the public tree and bind the verified local inputs."""
     if (playground or project) and not (
         re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", playground)
@@ -86,10 +97,18 @@ def stage_runtime(root, destination, skills, *, playground="", project="", jira_
         "LICENSES/Apache-2.0.txt",
     ):
         copy_file(root / path, destination / path)
-    for name in (*release.WORKER, "agentworks-guided"):
-        copy_skill(skills, name, destination / "skills")
-    digest = hashlib.sha256(release.encode_worker(destination / "skills")).hexdigest()
     runtime = destination / "automation/agentworks"
+    worker = release.WORKER
+    if selected:
+        worker = (*imports.WORKER, *selected.worker_names)
+        for name in ("delivery", "followup", "gateway", "integration", "review", "release"):
+            bind_roles(runtime / f"{name}.py", selected)
+        substitute(
+            runtime / "release.py", 'WORKER = (*DIRECT, "codebase-design")', f"WORKER = {worker!r}"
+        )
+    for name in (*worker, "agentworks-guided"):
+        copy_skill(skills, name, destination / "skills")
+    digest = hashlib.sha256(release.encode_worker(destination / "skills", worker)).hexdigest()
     substitute(runtime / "release.py", 'WORKER_SHA256 = ""', f'WORKER_SHA256 = "{digest}"')
     for key, value in (("PLAYGROUND", playground), ("PLAYGROUND_PROJECT", project)):
         substitute(runtime / "intake.py", f'{key} = ""', f"{key} = {json.dumps(value)}")
@@ -108,7 +127,7 @@ def deployment():
         raise ValueError("Use a private regular deployment settings file")
     if not path.exists():
         return {}
-    data = json.loads(path.read_bytes(), object_pairs_hook=fleet._unique)
+    data = json.loads(path.read_bytes(), object_pairs_hook=organization._unique)
     if (
         not isinstance(data, dict)
         or set(data) - {"playground", "project", "jira_source"}
@@ -118,15 +137,15 @@ def deployment():
     return data
 
 
-def build(fleet_root="", *, saved=None):
+def build(org_root="", *, saved=None):
     check_build_directory()
     BUILD.mkdir(mode=0o700, exist_ok=True)
     if BUILD.stat().st_uid != os.getuid() or BUILD.stat().st_mode & 0o022:
         raise ValueError("Use an owned .build directory without shared write access")
     BUILD.chmod(0o700)
     try:
-        verified = fleet.assemble(fleet_root, saved=saved)
-    except fleet.MissingFleet as error:
+        verified = organization.assemble(org_root, saved=saved)
+    except organization.MissingOrganization as error:
         print(f"Independent planning only. Guided and Automated unavailable. {error}")
         verified = None
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -140,13 +159,14 @@ def build(fleet_root="", *, saved=None):
             copy_skill(ROOT / "skills", name, skills)
         verify_imports(skills)
         if verified:
-            for name, data in verified.files.items():
+            bind_roles(skills / "agentworks-guided/SKILL.md", verified.selection)
+            for name, data in verified.installed.items():
                 target = plugin / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
                 target.chmod(0o600)
             (stage / "cli").mkdir(mode=0o700)
-            stage_runtime(ROOT, stage / "cli", skills, **deployment())
+            stage_runtime(ROOT, stage / "cli", skills, selected=verified.selection, **deployment())
         for name in ("plugin", "cli"):
             output = BUILD / name
             if output.is_symlink():
@@ -160,7 +180,7 @@ def build(fleet_root="", *, saved=None):
 
 def clean():
     check_build_directory()
-    fleet.clean()
+    organization.clean()
     for name in ("plugin", "cli"):
         path = BUILD / name
         if path.is_symlink():

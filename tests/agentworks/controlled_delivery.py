@@ -2,6 +2,7 @@
 """Opt-in native Codex probe for the same controlled implementation and publication."""
 
 import json
+from skill_inputs import role
 import os
 from pathlib import Path
 import shlex
@@ -27,7 +28,7 @@ def execute(args, task):
                 for v in request["input"]
                 if v.get("role") == "user" and v.get("type") == "message"
             ]
-            required = "tdd" if task["stage"] == "implement" else "architecture-spec-sync"
+            required = "tdd" if task["stage"] == "implement" else role("architecture")
             body = (Path(os.environ["CODEX_HOME"]) / "skills" / required / "SKILL.md").read_text()
             assert any(body.strip() in message for message in messages), [s[:120] for s in messages]
             return "command", f'HOME="$PWD" python3 -B {shlex.quote(str(step))}'

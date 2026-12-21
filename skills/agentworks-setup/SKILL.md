@@ -29,8 +29,8 @@ start delivery, change Jira, commit or push in this workflow.
    available safe parser and local schema, review enabled branches, draft review,
    paths and required checks against team expectations. Report absent configuration,
    invalid settings, conflicts and checks blocked by a missing schema or private
-   reference. Applying private Fleet configuration requires a separately authorized
-   operation. Keep restricted reference text out of repository files.
+   reference. Obtain separate approval before applying organization-specific
+   configuration. Keep restricted reference text out of repository files.
 4. Prefer the team's conventions for tools, style, commit subjects and PR titles.
    Flag conflicts with mandatory checks, signing, sign-off, Jira traceability,
    attribution, publication approval and manual merge. Explain both constraints.

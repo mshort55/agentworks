@@ -3,7 +3,7 @@
 
 import re
 
-from .proof import effects, faults, outputs, runs, status
+from .proof import effects, faults, inventory_digest, outputs, runs, status
 
 
 def read_only(call):
@@ -371,8 +371,7 @@ def verify(name, cases):
                 "jira": "0.3.0",
             }
             and worker["codex"] == "codex-cli 0.175.0"
-            and len(set(worker["skills"])) == 10
-            and "jira-guidelines/templates/bug.md" in worker["files"]
+            and inventory_digest(worker["skills"], worker["files"]) == v["expected_worker"]
             and worker["bindings"]["jira"]["command"] == "/opt/jira/bin/python"
             and worker["permissions"]["protected"] == "read"
             and worker["sandbox"] == "both"

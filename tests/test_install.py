@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools import fleet
+from tools import organization
 from tools.build import ROOT
 
 
@@ -19,7 +19,8 @@ class Install(unittest.TestCase):
     def setUp(self):
         synthetic = self._testMethodName == "test_interrupted_activation"
         if not synthetic and (
-            not os.environ.get("AGENTIC_SDLC_ROOT") or not (ROOT / fleet.MANIFEST).is_file()
+            not os.environ.get("AGENTWORKS_ORG_ROOT")
+            or not (ROOT / organization.MANIFEST).is_file()
         ):
             self.skipTest("Supply an authorized local checkout and the private reviewed manifest.")
         self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
@@ -31,7 +32,7 @@ class Install(unittest.TestCase):
             HOME=str(self.home),
             CODEX_HOME=str(self.codex),
             PATH=os.environ["PATH"],
-            AGENTIC_SDLC_ROOT=os.environ.get("AGENTIC_SDLC_ROOT", ""),
+            AGENTWORKS_ORG_ROOT=os.environ.get("AGENTWORKS_ORG_ROOT", ""),
             GIT_CONFIG_NOSYSTEM="1",
         )
         self.store = self.home / ".local/share/agentworks"
@@ -71,13 +72,13 @@ class Install(unittest.TestCase):
             )
         for name in (".gitignore", "LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, self.repo / name)
-        for item in (".build/", fleet.MANIFEST):
+        for item in (".build/", organization.MANIFEST):
             subprocess.run(
                 ["git", "check-ignore", "--quiet", item], cwd=self.repo, env=self.env, check=True
             )
-        self.manifest = self.repo / fleet.MANIFEST
+        self.manifest = self.repo / organization.MANIFEST
         if not synthetic:
-            shutil.copyfile(ROOT / fleet.MANIFEST, self.manifest)
+            shutil.copyfile(ROOT / organization.MANIFEST, self.manifest)
 
     def action(self, code, *, failure=None, interrupted=False):
         process = subprocess.run(
@@ -132,8 +133,9 @@ class Install(unittest.TestCase):
     def test_interrupted_activation(self):
         source = self.home / "synthetic"
         source.mkdir()
-        self.env["AGENTIC_SDLC_ROOT"] = str(source)
-        for name in fleet.REQUIRED_PATHS:
+        self.env["AGENTWORKS_ORG_ROOT"] = str(source)
+        example = (ROOT / "organization.example.json").read_bytes()
+        for name in json.loads(example)["files"]:
             path = source / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text(f"---\nname: {path.parent.name}\ndescription: Synthetic\n---\nFixture")
@@ -161,16 +163,17 @@ class Install(unittest.TestCase):
         self.action(interrupt, interrupted=True)
         self.assertIn("24 skills", self.action("print(install.install())"))
         first = self.current.resolve()
-        self.assertTrue(fleet.pin(sha, source, root=self.repo, confirm=lambda _: True))
+        self.manifest.write_bytes(example)
+        self.assertTrue(organization.pin(sha, source, root=self.repo, confirm=lambda _: True))
         build = self.repo / ".build"
         build.chmod(0o755)
         self.action(interrupt, interrupted=True)
         self.assertEqual(first, self.current.resolve())
         self.assertTrue(self.command.is_symlink())
         self.assertFalse(self.command.exists())
-        for directory in (build, build / "plugin", build / "cli", build / "fleet"):
+        for directory in (build, build / "plugin", build / "cli", build / "organization"):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        for name in fleet.REQUIRED_PATHS:
+        for name in json.loads(example)["files"]:
             self.assertEqual((build / "plugin" / name).stat().st_mode & 0o777, 0o600)
         # A user replacement must survive a recovery attempt.
         target = self.command.readlink()
@@ -180,7 +183,8 @@ class Install(unittest.TestCase):
         self.assertTrue(self.command.samefile(self.settings))
         self.command.unlink()
         self.command.symlink_to(target)
-        self.assertIn("31 skills", self.action("print(install.install())"))
+        count = 26 + len(json.loads(self.manifest.read_bytes())["skills"])
+        self.assertIn(f"{count} skills", self.action("print(install.install())"))
         self.assertTrue(self.command.exists())
         self.assertEqual(len(list(self.current.parent.glob("release-*"))), 1)
         self.action("install.uninstall()")
@@ -195,13 +199,16 @@ class Install(unittest.TestCase):
         for helper in fixtures.glob("*.py"):
             shutil.copy2(helper, doubles / helper.name)
         pin = self.manifest.read_bytes()
+        selected = organization.selection(json.loads(pin))
+        (doubles / "skill-inputs.json").write_text(json.dumps(dict(roles=selected.names)))
         self.manifest.unlink()
         self.assertIn("24 skills", self.action("print(install.install(dev=True))"))
         self.assertFalse(self.command.exists())
         self.assertFalse((self.store / "dev/bin/agentworks").exists())
         self.assertEqual(self.config.read_bytes(), self.personal)
         self.manifest.write_bytes(pin)
-        self.assertIn("31 skills", self.action("print(install.install())"))
+        count = 26 + len(json.loads(self.manifest.read_bytes())["skills"])
+        self.assertIn(f"{count} skills", self.action("print(install.install())"))
         first = self.current.resolve(strict=True)
         self.assertTrue(self.command.samefile(first / "cli/bin/agentworks"))
         self.assertTrue(self.config.read_bytes().startswith(self.personal))
@@ -210,7 +217,7 @@ class Install(unittest.TestCase):
         print("Planning-only development, full stable, unchanged repeat verified", flush=True)
 
         self.manifest.write_bytes(b"{}")
-        self.action("install.install()", failure="FleetError")
+        self.action("install.install()", failure="OrganizationError")
         self.manifest.write_bytes(pin)
         with (self.repo / "bin/agentworks").open("a") as script:
             script.write("\n# local upgrade\n")
@@ -273,14 +280,14 @@ class Install(unittest.TestCase):
         from contextlib import chdir
         from tests.agentworks.acceptance.loopback import run
 
-        # Install a dedicated synthetic Fleet plugin first. The duplicate personal
+        # Install a dedicated synthetic organization plugin first. The duplicate personal
         # skills let the same request prove qualified and standalone resolution.
-        other = self.home / "fleet"
+        other = self.home / "organization"
         for name in (".agents/plugins/marketplace.json", ".codex-plugin/plugin.json"):
             target = other / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text((self.repo / name).read_text().replace("agentworks", "fleet"))
-        for source, root in [("fleet", other), ("personal", self.codex)]:
+            target.write_text((self.repo / name).read_text().replace("agentworks", "organization"))
+        for source, root in [("organization", other), ("personal", self.codex)]:
             for name in ("tdd", "codebase-design", "to-spec", "agentworks-setup"):
                 target = root / "skills" / name / "SKILL.md"
                 target.parent.mkdir(parents=True)
@@ -288,7 +295,7 @@ class Install(unittest.TestCase):
                     f"---\nname: {name}\ndescription: {source} fixture\n---\n\nUnique {source} {name} fixture.\n"
                 )
         with chdir(self.home):
-            for args in (["marketplace", "add", str(other)], ["add", "fleet@fleet"]):
+            for args in (["marketplace", "add", str(other)], ["add", "organization@organization"]):
                 result = subprocess.run(
                     ["codex", "plugin", *args], env=self.env, capture_output=True, timeout=30
                 )
@@ -296,8 +303,9 @@ class Install(unittest.TestCase):
         original = self.config.read_bytes()
         self.action("install.install(); staging.clean()")
         (plugin,) = self.codex.glob("plugins/cache/agentworks/agentworks/*/skills")
-        (other_skills,) = self.codex.glob("plugins/cache/fleet/fleet/*/skills")
-        self.assertEqual(len(list(plugin.glob("*/SKILL.md"))), 31)
+        (other_skills,) = self.codex.glob("plugins/cache/organization/organization/*/skills")
+        count = 26 + len(json.loads(self.manifest.read_bytes())["skills"])
+        self.assertEqual(len(list(plugin.glob("*/SKILL.md"))), count)
         selection = {
             "$agentworks:" + name: plugin / name / "SKILL.md"
             for name in (
@@ -314,7 +322,7 @@ class Install(unittest.TestCase):
             name = re.search(r"\$agentworks:" + callee + r"\b", body)
             self.assertIsNotNone(name)
             selection[name[0]] = plugin / callee / "SKILL.md"
-        selection["$fleet:tdd"] = other_skills / "tdd/SKILL.md"
+        selection["$organization:tdd"] = other_skills / "tdd/SKILL.md"
         selection["$tdd"] = self.codex / "skills/tdd/SKILL.md"
         prompt = " ".join(selection) + " Inspect only. No delivery or other action."
         observed = set()
@@ -353,7 +361,7 @@ class Install(unittest.TestCase):
         self.assertEqual(observed, set(selection))
         self.action("install.uninstall()")
         self.assertEqual(self.config.read_bytes(), original)
-        self.assertTrue(selection["$fleet:tdd"].is_file())
+        self.assertTrue(selection["$organization:tdd"].is_file())
         self.assertTrue(selection["$tdd"].is_file())
 
 

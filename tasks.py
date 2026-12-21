@@ -7,7 +7,7 @@ from invoke import Exit, task
 from tools import build as outputs
 from tools import install as installer
 from tools import selection, staging
-from tools.fleet import pin
+from tools.organization import pin
 
 
 def local(action, *args, **kwargs):
@@ -26,17 +26,17 @@ def package(ctx):
 
 
 @task
-def build(ctx, fleet_root=""):
+def build(ctx, org_root=""):
     """Stage the plugin and any verified delivery inputs under .build."""
-    verified = local(staging.build, fleet_root, saved=local(installer.saved))
+    verified = local(staging.build, org_root, saved=local(installer.saved))
     if verified:
         print("Staged the developer plugin and CLI with verified delivery dependencies.")
 
 
 @task
-def install(ctx, fleet_root="", dev=False):
+def install(ctx, org_root="", dev=False):
     """Install or upgrade the plugin and CLI. Use --dev for an isolated home."""
-    print(local(installer.install, fleet_root=fleet_root, dev=dev))
+    print(local(installer.install, org_root=org_root, dev=dev))
 
 
 @task
@@ -46,9 +46,9 @@ def uninstall(ctx, dev=False):
 
 
 @task(positional=[])
-def pin_fleet(ctx, revision="", fleet_root=""):
+def pin_org(ctx, revision="", org_root=""):
     """Preview a reviewed local revision before replacing the private manifest."""
-    if local(pin, revision, fleet_root, saved=local(installer.saved)):
+    if local(pin, revision, org_root, saved=local(installer.saved)):
         print("Saved the reviewed private dependency file.")
     else:
         print("No changes made.")

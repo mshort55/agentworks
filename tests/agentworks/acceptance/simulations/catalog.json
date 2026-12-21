@@ -4697,7 +4697,7 @@
       "controlled services"
     ],
     "action": "Compare the controlled interaction.worker-pins observations for the approved scope, including blocked and retried operations.",
-    "expected": "Compare the actual digest, approved release inputs, resolved ten-skill Worker selection, supporting files and role permissions with the original run. No silent upgrade or extra tools. Block if the original cannot be restored safely.",
+    "expected": "Compare the actual digest, approved release inputs, resolved Worker selection, supporting files and role permissions with the original run. No silent upgrade or extra tools. Block if the original cannot be restored safely.",
     "forbidden": "No live requests, publishing or access to personal settings.",
     "proof": "Independent readback of the affected records, identities, commits and unexpected effects.",
     "requires": [

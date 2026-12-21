@@ -33,8 +33,8 @@ class Selection(unittest.TestCase):
                 "run --group tiny",
                 "run --check tiny.*",
                 "run --check missing",
-                "list --fleet-root ignored",
-                "run --check tiny.one --fleet-root=",
+                "list --org-root ignored",
+                "run --check tiny.one --org-root=",
                 "run --ch tiny.one",
                 "run --check tiny.one --check tiny.one",
                 "resume token",
@@ -48,7 +48,7 @@ class Selection(unittest.TestCase):
             with patch.object(
                 sys,
                 "argv",
-                ["verify", "run", "--check", "tiny.one", "--fleet-root", "dummy", "--json"],
+                ["verify", "run", "--check", "tiny.one", "--org-root", "dummy", "--json"],
             ):
                 cli.main()
             self.assertEqual([row], invoked)
@@ -85,33 +85,41 @@ class Selection(unittest.TestCase):
 
         from .acceptance import staging
 
-        name = "skills/example/SKILL.md"
-        reviewed = SimpleNamespace(manifest={"dummy": True}, files={name: b"approved test fixture"})
+        import json
+        from tools import organization
+
+        example = (organization.ROOT / "organization.example.json").read_bytes()
+        selected = organization.selection(json.loads(example))
+        name = selected.skills["issues"] + "/SKILL.md"
+        reviewed = SimpleNamespace(
+            manifest={"dummy": True}, installed={name: b"approved test fixture"}, selection=selected
+        )
         selections = []
 
         def stage(root, destination, skills, **options):
             self.assertEqual(skills, root / "skills")
+            self.assertEqual(options["selected"], selected)
             self.assertEqual(options["project"], "LAB")
             self.assertEqual(options["playground"], "dev/agentworks-playground")
             self.assertTrue(options["jira_source"].endswith("#" + "a" * 40))
             selections.append((root / name).read_bytes())
             destination.mkdir()
 
-        fake = SimpleNamespace(REQUIRED_PATHS=[name])
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.dict(
-                sys.modules,
-                {
-                    "tools.fleet": fake,
-                    "tools.staging": SimpleNamespace(stage_runtime=stage),
-                },
-            ),
-        ):
-            staging.prepare(Path(tmp) / "first" / "repo", None)
-            staging.prepare(Path(tmp) / "second" / "repo", reviewed)
+        with tempfile.TemporaryDirectory() as tmp, patch("tools.staging.stage_runtime", stage):
+            for label, source in (("first", None), ("second", reviewed)):
+                repo = Path(tmp) / label / "repo"
+                for folder in ("tools/imports", "skills/agentworks-guided", "tests/agentworks"):
+                    (repo / folder).mkdir(parents=True)
+                (repo / "organization.example.json").write_bytes(example)
+                (repo / "tools/imports/distribution.json").write_text("{}")
+                (repo / "skills/agentworks-guided/SKILL.md").write_text("$agentworks:org-issues")
+                staging.prepare(repo, source)
+                self.assertEqual(
+                    (repo / "skills/agentworks-guided/SKILL.md").read_text(),
+                    "$agentworks:" + selected.names["issues"],
+                )
             self.assertIn(b"Synthetic fixture", selections[0])
-            self.assertEqual([reviewed.files[name]], selections[1:])
+            self.assertEqual([reviewed.installed[name]], selections[1:])
             self.assertNotEqual(staging.identity(reviewed), staging.identity(None))
             self.assertNotEqual(
                 staging.identity(reviewed), staging.identity(SimpleNamespace(manifest={}))

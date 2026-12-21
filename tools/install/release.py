@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from tools.build import BUILD
-from tools.fleet import WORKER_SKILLS
+from tools.imports import WORKER
 
 COMMAND = Path("cli/bin/agentworks")
 
@@ -35,18 +35,23 @@ def inputs(verified):
     trees = {"plugin": inventory(BUILD / "plugin")}
     if verified is not None:
         trees["cli"] = inventory(BUILD / "cli")
-        for name, digest in verified.manifest["files"].items():
-            scopes = ("plugin", "cli") if Path(name).parts[1] in WORKER_SKILLS else ("plugin",)
+        for source, digest in verified.manifest["files"].items():
+            name = verified.selection.installed(source)
+            scopes = (
+                ("plugin", "cli")
+                if Path(name).parts[1] in verified.selection.worker_names
+                else ("plugin",)
+            )
             if any(trees[scope].get(name, [None])[0] != digest for scope in scopes):
                 raise ValueError("The staged files differ from the verified private inputs.")
     return {
         "files": trees,
-        "fleet": verified.manifest if verified else None,
+        "organization": verified.manifest if verified else None,
         "checkout": str(verified.checkout) if verified else None,
     }
 
 
-def _validate_cli(root):
+def _validate_cli(root, record):
     """Reconstruct a dummy release using the standalone runtime without uv or Invoke."""
     command = root / COMMAND
     if not command.is_file() or not os.access(command, os.X_OK):
@@ -55,16 +60,26 @@ def _validate_cli(root):
 import json, sys
 sys.path.insert(0, 'automation')
 from agentworks import release
-if len(release.WORKER) != 10 or len(set(release.WORKER)) != 10:
+expected = json.load(sys.stdin)
+if sorted(release.WORKER) != sorted(expected['skills']):
     raise ValueError()
 bundle = release.bundle({})
-if len(bundle) != 45 or len(json.loads(bundle['worker.json'])) != 42:
+if len(bundle) != 45 or sorted(json.loads(bundle['worker.json'])) != sorted(expected['files']):
     raise ValueError()
 print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA256}))
 """
+    from tools.organization import selection
+
+    names = (*WORKER, *selection(record["organization"]).worker_names)
+    files = [
+        name.removeprefix("skills/")
+        for name in record["files"]["cli"]
+        if name.startswith("skills/") and name.split("/")[1] in names
+    ]
     try:
         output = subprocess.check_output(
             ["python3", "-IB", "-c", script],
+            input=json.dumps(dict(skills=names, files=files)).encode(),
             cwd=root / "cli",
             stderr=subprocess.DEVNULL,
             timeout=30,
@@ -84,8 +99,8 @@ def copy(root, record):
         shutil.copytree(BUILD / name, target, symlinks=True)
         if inventory(target) != expected:
             raise ValueError("Release contents changed while installing.")
-    if record["fleet"]:
-        return _validate_cli(root)
+    if record["organization"]:
+        return _validate_cli(root, record)
     return None
 
 

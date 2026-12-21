@@ -2,6 +2,7 @@
 """Controlled OpenShell readback and scripted Codex events for offline workers."""
 
 import json
+from skill_inputs import role
 from hashlib import sha256
 
 
@@ -61,7 +62,7 @@ def log_worker(home, task, codex_home):
                     stage=task["stage"],
                     jira_guidance=all(
                         text in task.get("goal", "")
-                        for text in ("jira-guidelines", "issue type", "template")
+                        for text in (role("issues"), "issue type", "template")
                     ),
                 )
             )
