@@ -24,7 +24,11 @@ The plugin and terminal links resolve through one active release under
 `~/.local/share/agentworks/stable` or `dev`. Activation replaces the
 `current` link. A failed verification leaves the prior release in place.
 Preserve any edits reported in managed paths before retrying. Use the same
-Codex home for upgrade and uninstall.
+Codex home for upgrade and uninstall. A private activation record tracks
+the release paths and settings digests. After an interruption, install or
+uninstall checks the active link and receipts under a lock. It removes
+only the verified superseded copy or reverses unfinished registration.
+Unexpected links or changed settings require inspection.
 
 `bin/agentworks` loads the adjacent runtime. It reconstructs release inputs
 from installed copies after checkout cleanup. The developer's private
