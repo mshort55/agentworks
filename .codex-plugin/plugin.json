@@ -1,0 +1,6 @@
+{
+  "name": "agentworks",
+  "version": "0.1.0",
+  "description": "Plan changes, prepare repositories and coordinate delivery for human review.",
+  "skills": "./skills/"
+}
