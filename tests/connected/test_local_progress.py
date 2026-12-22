@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tests.fast.test_local import checkout, local
-from tests.fast.test_local_run import client
+from tests.connected.test_local import checkout, local
+from tests.connected.test_local_run import client
 from tools.local import Environment
 from tools.local_run import Store
 

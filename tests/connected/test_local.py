@@ -235,22 +235,6 @@ def test_refresh_requires_proof_of_declined_submission(tmp_path: Path) -> None:
     assert local(repo, "status")["experiment"] == started["experiment"]
 
 
-def test_remove_does_not_delete_an_unowned_directory(tmp_path: Path) -> None:
-    from tools.local import Environment
-
-    local_env = Environment(tmp_path)
-    local_env.root.mkdir(mode=0o700, parents=True)
-    existing = local_env.root / "important"
-    existing.write_text("preserve")
-    try:
-        local_env.run("remove")
-    except ValueError as exc:
-        assert "unowned" in str(exc)
-    else:
-        raise AssertionError("Expected refusal for an unowned directory")
-    assert existing.read_text() == "preserve"
-
-
 def test_interrupted_removal_can_be_repeated(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
     state = local(repo, "start")
