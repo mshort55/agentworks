@@ -39,7 +39,7 @@ def project(tmp_path: Path) -> Path:
     (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
     (root / "uv.lock").write_text("dependencies")
     (root / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
-    for group in ("unit", "fast", "private"):
+    for group in ("unit", "fast", "connected", "private"):
         folder = root / "tests" / group
         folder.mkdir(parents=True)
         (folder / f"test_{group}.py").write_text(
@@ -77,10 +77,23 @@ def test_required_selection_is_public_and_rejects_skips(project: Path) -> None:
     assert result.returncode != 0 and "unmet" in result.stdout
 
 
+def test_connected_selection_requires_an_independent_pass(project: Path) -> None:
+    result = ci(project, "connected")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 completed" in result.stdout
+    (project / "tests/connected/test_connected.py").write_text(
+        "import pytest\ndef test_example(): pytest.skip('unavailable')"
+    )
+    commit(project)
+    result = ci(project, "connected")
+    assert result.returncode != 0 and "unmet" in result.stdout
+
+
 def test_preview_separates_reviewed_nightly_groups(project: Path) -> None:
     for group, expected in {
         "lint": ("invoke lint", "tests.test_imports.Imports.test_lint_scope"),
         "tests": ("--require tests/unit", "--require tests/fast"),
+        "connected": ("--require tests/connected",),
         "compatibility": ("tests.test_imports.Imports.test_distribution",),
         "simulations": (
             "--case test_transfer.Transfer.test_publisher_receives_only_the_verified_commit_after_restart",
@@ -101,6 +114,7 @@ def test_preview_separates_reviewed_nightly_groups(project: Path) -> None:
         assert "test_guided_cache" not in result.stdout
         assert "test_coexistence" not in result.stdout
         if group == "tests":
+            assert "tests/connected" not in result.stdout
             assert "tests/infra" not in result.stdout and "--case" not in result.stdout
     assert ci(project, "tests/private", "--preview").returncode != 0
 

@@ -40,6 +40,7 @@ SIMULATIONS = (
 )
 PYTEST = {
     "tests": ("tests/unit", "tests/fast"),
+    "connected": ("tests/connected",),
     "installation": ("tests/infra/test_installation.py",),
     "github": ("tests/infra/test_local_github.py",),
     "worker": ("tests/infra/worker_offline.py",),

@@ -16,7 +16,16 @@ def project(tmp_path: Path) -> Path:
     for name in ("pyproject.toml", "conftest.py", "tools/__init__.py", "tools/pytest_monitor.py"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, tmp_path / name)
-    for group in ("unit", "fast", "workflows", "infrastructure", "private", "live", "models"):
+    for group in (
+        "unit",
+        "fast",
+        "connected",
+        "workflows",
+        "infrastructure",
+        "private",
+        "live",
+        "models",
+    ):
         directory = tmp_path / "tests" / group
         directory.mkdir(parents=True)
         (directory / f"test_{group}.py").write_text("def test_example(): pass\n")
@@ -41,6 +50,32 @@ def test_default_collection_stays_in_reviewed_directories(project: Path, directo
         "tests/unit/test_unit.py::test_example",
         "tests/fast/test_fast.py::test_example",
     }
+
+
+def test_explicit_connected_case_has_private_collection_and_execution(project: Path) -> None:
+    shutil.copyfile(ROOT / "tests/conftest.py", project / "tests/conftest.py")
+    case = "tests/connected/test_connected.py"
+    (project / case).write_text("""
+import os, tempfile
+from pathlib import Path
+
+assert "GH_TOKEN" not in os.environ
+
+def test_example(tmp_path):
+    assert "GH_TOKEN" not in os.environ
+    assert Path.home().is_relative_to(tmp_path)
+    assert Path(tempfile.gettempdir()).is_relative_to(tmp_path)
+""")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", f"{case}::test_example"],
+        cwd=project,
+        env=dict(os.environ, GH_TOKEN="canary"),
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
 
 
 def test_missing_roots_never_widen_discovery(project: Path) -> None:
