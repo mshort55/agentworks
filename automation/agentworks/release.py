@@ -39,6 +39,7 @@ MODULES = (
     "provision",
     "installation",
     "controls",
+    "recovery",
     "revisions",
     "dependencies",
     "integration",

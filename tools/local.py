@@ -429,11 +429,27 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--json", action="store_true")
     commands = parser.add_subparsers(dest="operation", required=True)
     lifecycle = ("start", "status", "logs", "refresh", "reset", "stop", "remove")
-    for name in (*lifecycle, "preview", "submit", "inspect", "progress", "pause", "resume"):
+    for name in (
+        *lifecycle,
+        "preview",
+        "submit",
+        "inspect",
+        "progress",
+        "pause",
+        "resume",
+        "retry",
+    ):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
-        if name == "inspect":
+        if name in ("inspect", "retry"):
             command.add_argument("run")
+        if name == "retry":
+            command.add_argument(
+                "--approve",
+                required=True,
+                metavar="FAILED_EXECUTION",
+                help="Authorize Retry of this failed validation execution",
+            )
         if name == "submit":
             command.add_argument("--approve", metavar="DIGEST", help="Digest from local preview")
             disconnect = command.add_mutually_exclusive_group()
