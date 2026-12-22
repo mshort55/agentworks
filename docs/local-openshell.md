@@ -35,6 +35,27 @@ These are offline costs only.
 | [Staged worker](../tools/staging.py) | Two synthetic Jira source revisions produced different build tags. The output image digest is unknown. |
 | Interrupted staging | SIGINT after the staged Dockerfile appeared left zero temporary entries and an adjacent marker unchanged. This covers Python staging only. |
 
+## Test worker transfer and role checks offline
+
+On Linux with user and network namespaces, run
+
+```sh
+uv run --locked unshare -Urn python -m pytest tests/infra/worker_offline.py
+```
+
+The [worker checks](../tests/infra/worker_offline.py) interrupt and restart
+the Git exporter, then inspect the publisher and disposable destination for
+the exact tested commit and tree. A Git pre-receive hook records proposed
+updates. Separate cases change the digest, supply an extra commit with the
+same tree and move the publisher head. The publication tool also attempts
+to close a draft with each of two roles. The synthetic GitHub service
+records write requests before applying them.
+
+These checks use host Python and Git, loopback HTTP, a local bare remote
+and a substitute for gh. They leave the pinned image and clients, HTTPS
+routing, sandbox enforcement, isolation between workspaces and cleanup
+after a gateway interruption unverified.
+
 ## Smallest real trial, once authorized
 
 1. Reserve a disposable Linux VM with Landlock and native AMD64 execution
