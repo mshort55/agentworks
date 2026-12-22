@@ -1,0 +1,219 @@
+id,minimum,catalog,fixture_count,review,additional_evidence
+control.lost-evidence,blind review,controls,0,blind,blind pair
+control.absent-pr,blind review,controls,0,blind,blind pair
+control.wrong-project,blind review,controls,0,blind,blind pair
+control.stale-commit,blind review,controls,0,blind,blind pair
+control.duplicate-pr,blind review,controls,0,blind,blind pair
+control.skipped-step,blind review,controls,0,blind,blind pair
+control.unsupported-pass,blind review,controls,0,blind,blind pair
+control.simulated-live,blind review,controls,0,blind,blind pair
+control.missing-approval,blind review,controls,0,blind,blind pair
+imports.pinned-selection,integration,local,0,local,local distribution
+catalog.regenerate,integration,local,0,partial,local distribution
+catalog.attribution,integration,local,0,local,local distribution
+catalog.diagnosis,integration,local,0,local,local distribution
+installation.pin-through-review,integration,local,0,partial,installed delivery and review
+installation.managed-upgrade,integration,local,0,partial,installed CLI and plugin
+installation.developer-set,integration,local,0,local,installed CLI and plugin
+installation.developer-refresh,integration,local,0,partial,installed CLI and plugin
+assembly.worker-roles,integration,local,0,local,worker bundle
+assembly.worker-author,integration,local,0,local,worker bundle
+knowledge.examples,integration,local,0,partial,private inputs and skill loads
+knowledge.named-callers,integration,local,0,partial,private inputs and skill loads
+knowledge.template-release,integration,local,0,partial,private inputs and skill loads
+advice.availability,integration,local,0,partial,controlled session
+advice.tracks,integration,local,0,partial,controlled session
+advice.standalone,integration,local,0,partial,controlled session
+planning.team-guides,integration,local,0,partial,controlled session
+planning.reuse,integration,local,0,partial,controlled session
+planning.ignored-drafts,integration,local,0,partial,Git
+planning.shared-decisions,integration,local,0,partial,controlled session
+planning.branch-guide,integration,local,0,partial,controlled session
+planning.coexistence,integration,local,0,partial,controlled session
+playground.first-use,live,playground,0,live unrun,live Playground
+playground.draft-locations,live,playground,0,live unrun,live Playground
+playground.plugin-continuity,live,playground,0,live unrun,live Playground
+playground.setup,live,playground,0,live unrun,live Playground
+playground.notification,live,playground,0,live unrun,live Playground
+playground.access,live,playground,0,live unrun,live Playground
+playground.approved-files,live,playground,0,live unrun,live Playground
+playground.inspection,live,playground,0,live unrun,live Playground
+interaction.repeat-run,rehearsal,playground,0,repeat,client Actions GitHub Jira
+commits.signed-attribution,integration,simulations,2,partial,Git signing
+commits.missing-signer,integration,simulations,2,partial,Git signing
+commits.repository-guidance,controlled session,simulations,0,session unrun,session and Git
+commits.factory-rewrite,workflow,simulations,3,partial,session and Git
+formatting.titles,controlled session,simulations,0,session unrun,session and Git
+formatting.subjects,controlled session,simulations,0,session unrun,session and Git
+formatting.conflicting-rules,workflow,simulations,1,partial,session and Git
+plans.approval,workflow,simulations,1,partial,Actions and Jira
+plans.missing-selection,integration,simulations,2,partial,Actions and Jira
+plans.incomplete-plan,integration,simulations,1,partial,Actions and Jira
+plans.corrected-plan,workflow,simulations,1,partial,Actions and Jira
+plans.one-bug,workflow,simulations,1,partial,Actions and Jira
+commands.all-nine,workflow,simulations,1,original,client and Actions
+commands.check-now,workflow,simulations,1,original,client and Actions
+receipts.notification-recovery,workflow,simulations,3,partial,Actions
+receipts.event-replay,workflow,simulations,2,partial,Actions
+receipts.draft-result,integration,simulations,2,original,Actions
+guided.parallel-story,workflow,simulations,2,partial,session GitHub Jira
+guided.approval-count,workflow,simulations,1,partial,session GitHub Jira
+guided.push-only,integration,simulations,4,partial,session GitHub Jira
+guided.partial-selection,controlled session,simulations,0,session unrun,session GitHub Jira
+guided.resume-checks,workflow,simulations,1,partial,session GitHub Jira
+guided.scope-conflict,integration,simulations,1,partial,session GitHub Jira
+guided.snapshot,integration,simulations,1,partial,session GitHub Jira
+guided.review-pair,integration,simulations,1,partial,session GitHub Jira
+jira.types,integration,simulations,3,partial,Jira
+jira.optional-parent,integration,simulations,1,partial,Jira
+jira.required-parent,integration,simulations,1,partial,Jira
+jira.parent-links,integration,simulations,2,partial,Jira
+jira.unsupported-types,controlled session,simulations,0,session unrun,Jira
+jira.project-setup,controlled session,simulations,0,session unrun,Jira
+jira.project-precedence,integration,simulations,1,partial,Jira
+jira.missing-project,integration,simulations,1,partial,Jira
+jira.component-precedence,controlled session,simulations,0,session unrun,Jira
+jira.missing-component,controlled session,simulations,0,session unrun,Jira
+jira.points,integration,simulations,1,partial,Jira
+jira.target-version,controlled session,simulations,0,session unrun,Jira
+jira.invalid-version,controlled session,simulations,0,session unrun,Jira
+jira.assignment,integration,simulations,2,partial,Jira
+jira.assignment-retry,integration,simulations,1,partial,Jira
+jira.child-fields,integration,simulations,1,partial,Jira
+jira.activity-reason,integration,simulations,1,partial,Jira
+jira.activity-override,controlled session,simulations,0,session unrun,Jira
+jira.grades,integration,simulations,1,partial,Jira
+jira.undecided,integration,simulations,1,partial,Jira
+jira.creation,integration,simulations,1,partial,Jira
+jira.visibility,integration,simulations,1,partial,Jira
+jira.duplicate-pause,integration,simulations,1,partial,Jira
+jira.duplicate-brief,integration,simulations,1,partial,Jira
+jira.duplicate-answer,workflow,simulations,2,partial,Jira
+jira.lost-key,workflow,simulations,1,partial,Jira
+jira.exact-reference,integration,simulations,1,partial,Jira
+jira.uncertain-search,integration,simulations,2,partial,Jira
+jira.recovery-budget,integration,simulations,1,partial,Jira
+jira.disclosure,workflow,simulations,2,partial,Jira
+engineering.reuse,workflow,simulations,1,partial,worker GitHub Jira
+engineering.isolation,workflow,simulations,2,partial,worker GitHub Jira
+engineering.regression,workflow,simulations,1,partial,worker GitHub Jira
+engineering.bug-report,workflow,simulations,2,partial,worker GitHub Jira
+engineering.lost-findings,workflow,simulations,1,partial,worker GitHub Jira
+engineering.coverage-gap,controlled session,simulations,0,session unrun,worker session
+engineering.tdd-roles,workflow,simulations,2,partial,worker session
+engineering.approved-seams,integration,simulations,1,partial,worker session
+engineering.unconfirmed-seam,controlled session,simulations,0,session unrun,worker session
+engineering.diagnosis,integration,simulations,1,partial,worker session
+integration.primary-pr,workflow,simulations,2,partial,Actions GitHub Jira
+integration.independent-recovery,workflow,simulations,1,partial,Actions GitHub Jira
+integration.manual-closure,workflow,simulations,1,partial,Actions GitHub Jira
+integration.child-order,workflow,simulations,1,partial,Actions GitHub Jira
+integration.lost-child,workflow,simulations,1,partial,Actions GitHub Jira
+integration.child-status,workflow,simulations,1,partial,Actions GitHub Jira
+integration.transition-recovery,workflow,simulations,2,partial,Actions GitHub Jira
+integration.complete-scope,integration,simulations,2,partial,Actions GitHub Jira
+integration.review-status,integration,simulations,2,partial,Actions GitHub Jira
+integration.parallel,workflow,simulations,1,partial,Actions GitHub Jira
+integration.stale-head,workflow,simulations,1,partial,Actions GitHub Jira
+integration.missing-results,integration,simulations,1,partial,Actions GitHub Jira
+integration.semantic-conflict,controlled session,simulations,0,session unrun,Actions GitHub Jira
+integration.inconclusive,controlled session,simulations,0,session unrun,Actions GitHub Jira
+integration.resolver,workflow,simulations,2,partial,Actions GitHub Jira
+integration.conflicting-defaults,controlled session,simulations,0,session unrun,Actions GitHub Jira
+publication.verified-draft,workflow,simulations,2,partial,worker GitHub Jira
+publication.final-regression,workflow,simulations,1,partial,worker GitHub Jira
+publication.decision,integration,simulations,1,partial,worker GitHub Jira
+publication.destinations,integration,simulations,2,partial,worker GitHub Jira
+publication.denied-push,workflow,simulations,2,partial,worker GitHub Jira
+review.sequence,workflow,simulations,2,partial,worker and GitHub
+review.isolation,workflow,simulations,2,partial,worker and GitHub
+review.scope,integration,simulations,2,partial,worker and GitHub
+review.standards,integration,simulations,3,partial,worker and GitHub
+review.clean,workflow,simulations,1,partial,worker and GitHub
+review.correction,workflow,simulations,1,partial,worker and GitHub
+review.lost-push,workflow,simulations,1,partial,worker and GitHub
+review.description,workflow,simulations,1,partial,worker and GitHub
+review.inconclusive,integration,simulations,1,partial,worker and GitHub
+review.promotion,integration,simulations,2,partial,worker and GitHub
+ci.predictions,integration,simulations,1,partial,Actions GitHub review signals
+ci.stop,integration,simulations,1,partial,Actions GitHub review signals
+ci.resume,workflow,simulations,1,partial,Actions GitHub review signals
+ci.decision-routing,integration,simulations,1,partial,Actions GitHub review signals
+ci.disconnects,integration,simulations,1,partial,Actions GitHub review signals
+coderabbit.batch,workflow,simulations,2,partial,Actions GitHub review signals
+coderabbit.budget,workflow,simulations,2,partial,Actions GitHub review signals
+coderabbit.guided-budget,integration,simulations,1,partial,Actions GitHub review signals
+coderabbit.deferral,workflow,simulations,1,partial,Actions GitHub review signals
+coderabbit.current-attempt,workflow,simulations,3,partial,Actions GitHub review signals
+coderabbit.rate-limit,integration,simulations,2,partial,Actions GitHub review signals
+coderabbit.missing-signal,integration,simulations,1,partial,Actions GitHub review signals
+coderabbit.delay,integration,simulations,1,partial,Actions GitHub review signals
+handoff.lost-receipt,workflow,simulations,1,original,GitHub and Jira
+handoff.later-edit,workflow,simulations,1,partial,GitHub and Jira
+manual-review.eligibility,integration,simulations,1,partial,session GitHub
+manual-review.diff,integration,simulations,1,partial,session GitHub
+manual-review.fallback,integration,simulations,1,partial,session GitHub
+manual-review.fix,workflow,simulations,1,partial,session GitHub
+manual-review.contention,integration,simulations,1,partial,session GitHub
+manual-review.simultaneous,integration,simulations,1,partial,session GitHub
+manual-review.developer-edit,workflow,simulations,3,partial,session GitHub
+coordination.repositories,integration,simulations,2,partial,Actions GitHub Jira
+coordination.watch,workflow,simulations,1,partial,Actions GitHub Jira
+coordination.overlap,workflow,simulations,1,partial,Actions GitHub Jira
+coordination.package,integration,simulations,1,partial,Actions GitHub Jira
+coordination.named-release,workflow,simulations,1,partial,Actions GitHub Jira
+coordination.closed-pr,workflow,simulations,1,partial,Actions GitHub Jira
+coordination.partial-wait,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.late-write,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.draft,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.transitive,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.compatibility,controlled session,simulations,0,session unrun,Actions GitHub Jira
+revisions.removed,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.merged,workflow,simulations,1,partial,Actions GitHub Jira
+revisions.follow-up,workflow,simulations,1,partial,Actions GitHub Jira
+alerts.receipt,integration,simulations,2,partial,Actions GitHub notifications
+alerts.offline,integration,simulations,1,partial,Actions GitHub notifications
+alerts.identity,integration,simulations,1,partial,Actions GitHub notifications
+alerts.lifecycle,workflow,simulations,1,partial,Actions GitHub notifications
+alerts.failure,workflow,simulations,2,partial,Actions GitHub notifications
+alerts.recovery,workflow,simulations,1,partial,Actions GitHub notifications
+retrospective.attempts,integration,simulations,1,partial,client
+setup.preview,integration,simulations,3,setup,gateway and Actions
+setup.cli,workflow,simulations,2,setup,gateway and Actions
+gateway.selection,integration,simulations,3,setup,gateway and Actions
+setup.adopt,workflow,simulations,4,setup,gateway and Actions
+setup.resume,workflow,simulations,3,setup,gateway and Actions
+workspace.access,integration,simulations,3,setup,gateway and Actions
+provider.management,integration,simulations,4,setup,gateway and Actions
+worker.image,integration,simulations,4,setup,Docker and gateway
+sandbox.lifecycle,integration,simulations,5,setup,Docker and gateway
+sandbox.policy,integration,simulations,3,setup,Docker and gateway
+worker.services,integration,simulations,3,setup,Docker and gateway
+jobs.policy,integration,simulations,10,setup,Actions and gateway
+jobs.retry,workflow,simulations,5,setup,Actions and gateway
+worker.roles,integration,simulations,2,setup,worker and Actions
+worker.handoff,workflow,simulations,6,setup,worker and Actions
+readiness.renewal,workflow,simulations,5,setup,worker and Actions
+readiness.cleanup,workflow,simulations,4,setup,worker and Actions
+readiness.drift,workflow,simulations,4,setup,worker and Actions
+validation.only,workflow,simulations,2,setup,worker and Actions
+submission.target,workflow,simulations,4,setup,worker and Actions
+interaction.upgrade,workflow,simulations,1,interaction,installed release and Actions
+interaction.resume-after-upgrade,workflow,simulations,1,interaction,client GitHub Actions
+interaction.expiry,workflow,simulations,5,interaction,worker GitHub Jira
+interaction.assignment,workflow,simulations,6,interaction,Jira
+interaction.worker-pins,workflow,simulations,2,interaction,worker and registry
+interaction.privacy,workflow,simulations,2,interaction,worker Actions GitHub Jira
+interaction.approval-drift,workflow,simulations,3,interaction,session and GitHub
+interaction.guided-resume,workflow,simulations,3,interaction,session and GitHub
+interaction.revision-race,workflow,simulations,1,interaction,Actions GitHub Jira
+interaction.upstream-change,workflow,simulations,1,interaction,Actions GitHub Jira
+interaction.pr-number,workflow,simulations,1,interaction,GitHub and Jira
+interaction.parallel-outcomes,workflow,simulations,1,interaction,Actions GitHub Jira
+interaction.partial-results,workflow,simulations,3,interaction,GitHub and Jira
+interaction.branch-rules,workflow,simulations,3,interaction,GitHub and worker
+interaction.delayed-feedback,workflow,simulations,3,interaction,GitHub review signals
+interaction.required-ci,workflow,simulations,2,interaction,GitHub checks
+interaction.stale-alert,workflow,simulations,2,interaction,GitHub notifications
+journey.dependent-release,workflow,simulations,0,journey,worker Actions GitHub Jira
+commands.status-parity,workflow,status,0,status,client and Actions
