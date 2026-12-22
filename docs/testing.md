@@ -72,3 +72,93 @@ The release case in `test_parallel.py` covers manual resumption. Concurrent
 assignment in `test_roles.py` checks continued work and issue reuse. Fast
 checks leave restart, actual worker starts, changes after Jira's final read,
 provider permissions and hosted behavior unverified.
+
+## Verification schedule
+
+After each edit, run the relevant selection above. Use the default suite
+when impact is unclear. Collect any background result before reporting and
+repeat affected checks after later edits. For an optional local check run
+`.githooks/pre-commit` or use `git -c core.hooksPath=.githooks commit` for
+one commit if you have no other hooks. The hook checks the working tree
+including unstaged changes. It targets 60 seconds and allows `--no-verify`.
+
+The [workflow](../.github/workflows/lint.yml) runs on every pull request,
+pushes to main and nightly at 03:23 UTC on main as the default branch.
+Require both `lint` and `tests` in branch protection. Lint covers Ruff,
+formatting, strict Pyright and import scope. Tests require fresh complete
+passes for both reviewed directories on the checked-out commit.
+
+Nightly jobs run independently. Preview exact commands from the checkout
+root with `uv run --locked python -m tools.ci simulations --preview`.
+Replace `simulations` with any group below, `tests` or `lint`. Omit
+`--preview` only in a trusted, clean disposable checkout with synthetic
+inputs and the necessary Linux tools.
+
+| Nightly group | Evidence |
+| --- | --- |
+| `compatibility` | Public imports, synthetic pins, helpers, routing, selection and verifier behavior |
+| `simulations` | Registered staged delivery regressions with simulated services |
+| `installation`, `activation` | Private temporary homes, installer upgrade and interruption with synthetic inputs |
+| `github` | Actual gh client against the local substitute |
+| `worker` | Git transfer, interruption and publication roles with loopback services and a bare remote |
+| `quarantine` | Separate verdicts for tracked unreliable checks |
+
+Missing tools or denied network namespaces leave affected jobs unmet.
+The hosted runner lacks the reviewed Jira adapter, offline Codex setup
+and pinned OpenShell worker. Treat these, full end-to-end delivery and any
+new unreviewed groups as unverified. Keep private inputs, acceptance
+dispatch, real inference and hosted provider operations outside routine CI.
+Review nested commands, isolation, timing and repeatability before adding
+an exact selection to [tools/ci.py](../tools/ci.py). The workflow selects
+groups. Only reviewed unit and fast tests enter default discovery.
+When moving a slower connected workflow out of the default, add a
+separate required CI group in the same change. Keep its coverage on
+pull requests, nightly runs and release plans.
+
+### Merge and release decisions
+
+Record the following in the pull request and repeat on changed inputs.
+
+- The implementer records the tested commit, affected deeper checks, actual
+  results, substitutions, skipped or blocked cases and links to safe evidence.
+- An independent reviewer checks the selection, changes to assertions,
+  exclusions, lost coverage (including changed lines and branches) and
+  outstanding nightly failures. Record their conclusion and rationale.
+  Unrelated failures can remain open with evidence of independence.
+- Keep the first failure visible through diagnostic retries. Investigate
+  failures promptly. The tool maintainers own CI, the runner and performance
+  reports. The capability maintainer owns the affected tests. Report
+  [resource costs and advisory budgets](performance.md) before enforcing any
+  stable suite target. Record each exception with reason, owner, retained
+  coverage and removal condition.
+
+Use ordinary CI log retention for routine results. Before release, resolve
+all relevant failures and run the [release rehearsal](verification.md#release-rehearsal)
+on the exact clean commit. Repeat lint and applicable deeper checks. Include
+both required directories, separate release cases, dependencies, reviewed
+inputs and every required provider or model obligation in the review.
+A missing result or unresolved live requirement blocks release. Retain
+the plan, private proof, original failures, diagnostics and independent
+review together in restricted release storage beyond CI expiry.
+
+### Temporary quarantine
+
+First demonstrate equivalent protection to an independent reviewer for
+any critical behavior. Keep that protection in the required selection.
+Move the affected synthetic test into its own file in `tests/quarantine/`
+and add a matching entry to [registry.toml](../tests/quarantine/registry.toml).
+Use public names and an exact replacement test without parameter suffixes.
+
+```toml
+["test_example.py"]
+owner = "Installer maintainers"
+reason = "Race in fixture teardown"
+remove_when = "Teardown fixed and clean repeated trials reviewed"
+replacement = "tests/fast/test_installations.py::test_example"
+```
+
+The example is illustrative. PR verification checks ownership, reason,
+removal condition and presence of the replacement in passing results.
+Equivalence requires review. The nightly quarantine job reports each
+failure separately from required checks. Restore the test and remove
+its entry when the condition is met.
