@@ -73,3 +73,35 @@ def test_clean_scope_refuses_untracked_cases_hidden_by_git_preferences(repo: Pat
     report = verify(repo, "--clean", "--require", "tests/unit")
     assert report["state"] == "blocked"
     assert not report["attempts"]
+
+
+@pytest.mark.parametrize("parent", [False, True], ids=["suite", "ancestor"])
+def test_release_blocks_symlink_loops_before_collection(repo: Path, parent: bool) -> None:
+    suite = repo / "tests/release"
+    suite.rename(repo / "original")
+    suite.symlink_to("release")
+    commit(repo)
+    check = "tests/release/test_package.py" if parent else "tests/release"
+    plan = release_plan(repo, release_checks=[check])
+    report = verify(repo, "--release", str(plan))
+    assert report["state"] == "blocked"
+    assert "redirected" in report["reason"]
+    assert not list((repo.parent / "proof").glob("*-selection.jsonl"))
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        'addopts = "--ignore=tests/unit/test_extra.py"',
+        'python_files = "test_demo.py test_fast.py test_connected.py test_package.py"',
+    ],
+    ids=["ignore", "discovery"],
+)
+def test_release_rejects_committed_pytest_omissions(repo: Path, setting: str) -> None:
+    (repo / "tests/unit/test_extra.py").write_text("def test_extra(): assert False\n")
+    (repo / "pyproject.toml").write_text(f"[tool.pytest.ini_options]\n{setting}\n")
+    commit(repo)
+    report = verify(repo, "--release", str(release_plan(repo)))
+    assert report["state"] == "blocked"
+    assert "pytest" in report["reason"]
+    assert not list((repo.parent / "proof").glob("*-selection.jsonl"))

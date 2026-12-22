@@ -166,10 +166,13 @@ class Transfer:
         assert git(product, "rev-parse", "--is-bare-repository") == "true"
         self.verify(product)
 
-    def publish(self) -> None:
+    def receive_and_publish_once(self) -> None:
+        self.receive()
         result = self.worker("push", self.request)
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == self.head
+        self.verify(self.fork)
+        assert self.updates.read_text().splitlines() == [f"{'0' * 40} {self.head} {REF}"]
 
     def verify(self, repo: Path) -> None:
         assert git(repo, "show-ref") == f"{self.head} {REF}"
@@ -180,10 +183,7 @@ class Transfer:
 def test_interrupted_export_restarts_and_publishes_only_the_tested_tree(tmp_path: Path) -> None:
     attempt = Transfer(tmp_path)
     attempt.interrupt()
-    attempt.receive()
-    attempt.publish()
-    attempt.verify(attempt.fork)
-    assert attempt.updates.read_text().splitlines() == [f"{'0' * 40} {attempt.head} {REF}"]
+    attempt.receive_and_publish_once()
 
 
 def test_wrong_digest_stops_before_import(tmp_path: Path) -> None:
@@ -212,9 +212,7 @@ def test_publisher_head_changed_after_import_blocks_push(tmp_path: Path) -> None
 
 def test_publisher_cannot_borrow_close_authority(tmp_path: Path) -> None:
     attempt = Transfer(tmp_path)
-    attempt.receive()
-    attempt.publish()
-    attempt.verify(attempt.fork)
+    attempt.receive_and_publish_once()
     # Select Git-backed matching-refs in the existing gh adapter.
     (tmp_path / "checkout").mkdir()
     draft = tmp_path / "draft.json"
@@ -287,10 +285,7 @@ def test_pack_with_unapproved_commit_cannot_set_a_ref(tmp_path: Path) -> None:
     assert set(attempt.publisher.iterdir()) == before
 
     git(attempt.source, "update-ref", REF, attempt.head, extra)
-    attempt.receive()
-    attempt.publish()
-    attempt.verify(attempt.fork)
-    assert attempt.updates.read_text().splitlines() == [f"{'0' * 40} {attempt.head} {REF}"]
+    attempt.receive_and_publish_once()
 
 
 @pytest.mark.parametrize("populated", [False, True], ids=["empty", "prior-import"])

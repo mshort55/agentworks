@@ -9,6 +9,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any, cast
 
@@ -54,6 +55,8 @@ def produce(path: Path, required: list[str], *options: str) -> tuple[int, list[R
         sys.executable,
         "-m",
         "pytest",
+        "-c",
+        "pyproject.toml",
         "-q",
         "-p",
         "tools.pytest_monitor",
@@ -107,6 +110,33 @@ def includes(selection: str, case: str) -> bool:
     return name == selection or name.startswith((selection + "/", selection + "::"))
 
 
+def redirected(path: Path) -> bool:
+    # Inspect components from the root before descending, even for loops.
+    return (
+        any(parent.is_symlink() for parent in reversed(path.parents))
+        or path.is_symlink()
+        or any(child.is_symlink() for child in path.rglob("*"))
+    )
+
+
+def check_pytest_config() -> None:
+    # Preview and execution would both miss files hidden by collection options.
+    project = tomllib.loads(Path("pyproject.toml").read_text())
+    try:
+        config = project["tool"]["pytest"]
+        options = config["ini_options"]
+    except (KeyError, TypeError):
+        raise ValueError("Expected pytest configuration in pyproject.toml.") from None
+    allowed = ("", "--import-mode=importlib -p no:cacheprovider")
+    if (
+        config.keys() != {"ini_options"}
+        or not isinstance(options, dict)
+        or options.keys() - {"testpaths", "pythonpath", "addopts"}
+        or cast(Record, options).get("addopts", "") not in allowed
+    ):
+        raise ValueError("Unreviewed pytest options in pyproject.toml.")
+
+
 def scope(args: argparse.Namespace) -> Record:
     if args.release:
         if args.input or args.require or args.optional:
@@ -153,8 +183,9 @@ def scope(args: argparse.Namespace) -> Record:
             raise ValueError("Select distinct requirements, including separate release checks.")
         if args.release:
             path = Path(group.partition("::")[0])
-            if path.resolve() != path.absolute() or any(p.is_symlink() for p in path.rglob("*")):
+            if redirected(path):
                 raise ValueError(f"Unexpected redirected release requirement: {group}.")
+    check_pytest_config()
     current = identity(list(cast(list[str] | dict[str, str], reviewed["inputs"])))
     if (args.clean or args.release) and current["candidate"].endswith("+dirty"):
         raise ValueError("Use a clean candidate.")

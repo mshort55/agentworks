@@ -277,7 +277,9 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
     assert (push["method"], push["outcome"], push["branch"]) == ("push", "accepted", "fix/pages")
     assert (draft["method"], draft["outcome"], draft["dropped"]) == ("POST", "accepted", True)
     assert draft["pull"]["draft"]
-    assert draft["pull"]["head"]["sha"] == push["sha"] == ui["verification"]["tested"]
+    tested = ui["verification"]["tested"]
+    assert draft["pull"]["head"]["sha"] == push["sha"] == tested
+    assert git(env, env.remote, "rev-parse", "refs/heads/fix/pages") == tested
     writes = jira_writes(env)
     assert [(w["method"], w["status"]) for w in writes] == [("POST", 201), ("POST", 204)]
 
@@ -292,6 +294,7 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
     finally:
         local(repo, "stop")
     assert client(repo, "inspect", saved["link"]) == saved
+    assert git(env, env.remote, "rev-parse", "refs/heads/fix/pages") == tested
     assert run(env, "github", "history") == [push, draft]
     assert jira_writes(env) == writes
     assert "draft" in saved["blocker"]

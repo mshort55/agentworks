@@ -9,6 +9,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from tools.verification import redirected
+
 # Keep these explicit. The Invoke registry also contains private checks.
 COMPATIBILITY = (
     "tests.test_selection.Selection.test_exact_only",
@@ -56,7 +58,7 @@ def invoke(*cases: str) -> list[str]:
 def quarantine() -> dict[str, dict[str, str]]:
     root = Path("tests/quarantine")
     manifest = root / "registry.toml"
-    if manifest.resolve() != manifest.absolute():
+    if redirected(manifest):
         raise ValueError("Unexpected redirected quarantine registry")
     registry = tomllib.loads(manifest.read_text())
     files = {f.name for f in root.glob("test_*.py")}
@@ -100,11 +102,7 @@ def main() -> int:
         if not args.preview:
             for name in paths:
                 target = Path(name)
-                if (
-                    not target.exists()
-                    or target.resolve() != target.absolute()
-                    or any(p.is_symlink() for p in target.rglob("*"))
-                ):
+                if redirected(target) or not target.exists():
                     parser.error(f"Missing or redirected requirement {name}")
         proof = (
             "<new-private-directory>" if args.preview else str(Path(tempfile.mkdtemp()) / "proof")

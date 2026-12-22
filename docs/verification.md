@@ -19,6 +19,13 @@ experiments on local edits. The report records the Git commit, a digest of
 tracked and nonignored files, dependency lock, Python and pytest versions,
 and reviewed input digests. Include ignored dependencies explicitly.
 
+The verifier runs both passes with the root `pyproject.toml` and explicit
+paths. It rejects `PYTEST_ADDOPTS` and unreviewed pytest settings, including
+file exclusions that could hide a required case from both passes. When
+changing pytest settings, review the selection and update
+[`check_pytest_config`](../tools/verification.py) together. Check discovery
+rules, hooks and plugins independently for missing cases.
+
 Review `report.json` and the matching [monitor records](performance.md).
 Compare expected cases from collection with selected and completed cases
 from execution. Inspect unsuccessful cases even if pytest exited zero.
