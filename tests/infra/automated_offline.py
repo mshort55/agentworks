@@ -262,8 +262,10 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
         client(repo, "merge", digest, ticket)
     fault = env.root / "drop-draft-reply"
     fault.touch()
-    failure = progress(env, digest, error="without a result")
-    fault.unlink()
+    try:
+        failure = progress(env, digest, error="without a result")
+    finally:
+        fault.unlink()
 
     saved = client(repo, "inspect", digest)
     ui = saved["receipt"]["issues"]["ui"]
@@ -281,6 +283,14 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
 
     local(repo, "progress")
     progress(env, digest)
+    # An independent queued run makes the automatic pass observable.
+    other = client(repo, "preview")["digest"]
+    client(repo, "submit", "--approve", other)
+    try:
+        local(repo, "resume")
+        wait_for(repo, other, "accepted", "change")
+    finally:
+        local(repo, "stop")
     assert client(repo, "inspect", saved["link"]) == saved
     assert run(env, "github", "history") == [push, draft]
     assert jira_writes(env) == writes
