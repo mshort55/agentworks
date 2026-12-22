@@ -12,7 +12,9 @@ def run_check(root: Path, source: str, *options: str) -> subprocess.CompletedPro
     suite = root / "tests/unit"
     suite.mkdir(parents=True, exist_ok=True)
     (suite / "test_demo.py").write_text(source)
-    (root / "pyproject.toml").touch()
+    (root / "pyproject.toml").write_bytes(
+        (Path(__file__).parents[2] / "pyproject.toml").read_bytes()
+    )
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "tools.pytest_monitor", "-q", *options],
         cwd=root,
@@ -75,6 +77,8 @@ def test_a(value):
     assert report[-1]["first_failure_seconds"] > 0
     command = result.stdout.split("first failure: uv run pytest ")[1].splitlines()[0]
     assert "canary-test-secret" not in command
+    assert not (tmp_path / ".pytest_cache").exists()
+    assert "canary-test-secret" not in result.stdout + result.stderr
     repeated = run_check(tmp_path, source, *command.split())
     assert repeated.returncode == 1
     assert "1 failed, 1 deselected" in repeated.stdout
