@@ -13,6 +13,7 @@ package = false
 dev = [
     "invoke>=2.2,<3",
     "pyright[nodejs]>=1.1.414,<2",
+    "pytest>=9,<10",
     "ruff>=0.11,<1",
 ]
 
@@ -97,3 +98,8 @@ executionEnvironments = [
     { root = "tests/agentworks/acceptance/playground/v1", extraPaths = [] },
     { root = "." },
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/fast"]
+pythonpath = [".", "automation", "tests/agentworks"]
+addopts = "--import-mode=importlib"
