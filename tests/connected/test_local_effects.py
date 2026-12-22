@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -329,3 +330,48 @@ def test_a_receipt_without_the_matching_claim_cannot_create_a_notification(
     with pytest.raises(ValueError, match="superseded"):
         prepare(env, run, "", "unclaimed")
     assert Provider(env, run).inspect()["attempts"] == []
+
+
+def test_ticket_waits_for_notification_then_dispatches_once(
+    submitted: tuple[Environment, str],
+) -> None:
+    env, run = submitted
+    repo = env.worktree
+    provider = Provider(env, run)
+    gate = env.root / "hold-claims"
+    gate.mkdir()
+    with subprocess.Popen(
+        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "progress"], env={}
+    ) as check:
+        try:
+            deadline = time.monotonic() + 4
+            while not any(p.read_text().startswith("change ") for p in gate.iterdir()):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            provider.fault("delay")
+        finally:
+            gate.rename(env.root / "released")
+        assert check.wait(timeout=4) == 0
+
+    saved = client(repo, "inspect", run)
+    assert "confirmation" in saved["blocker"] and "progress" in saved["next_action"]
+    assert [e["kind"] for e in saved["progress"] if e.get("ticket") == "change"] == [
+        "claim",
+        "pending",
+    ]
+    assert not any(e.get("ticket") == "change" for e in saved["observations"])
+    local(repo, "progress")
+    assert client(repo, "inspect", run) == saved
+
+    provider.fault(None)
+    local(repo, "progress")
+    local(repo, "progress")
+    finished = client(repo, "inspect", run)
+    events = [e for e in finished["progress"] if e.get("ticket") == "change"]
+    worker = [e for e in finished["observations"] if e.get("ticket") == "change"]
+    assert [e["kind"] for e in events] == ["claim", "pending", "dispatch", "accepted"]
+    assert [e["kind"] for e in worker] == ["start", "exit"]
+    execution = saved["receipt"]["issues"]["change"]["execution"]
+    assert {e["execution"] for e in events + worker} == {execution}
+    assert provider.inspect()["attempts"] == [saved["receipt"]["execution"]]
+    assert "synthetic" in finished["blocker"].lower()
