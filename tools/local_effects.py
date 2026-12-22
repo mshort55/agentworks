@@ -12,6 +12,10 @@ from tools.local import Environment
 from tools.local_run import Store, check_authority
 
 
+class Changed(ValueError):
+    """The provider no longer confirms the expected private run issue."""
+
+
 class Pending(ValueError):
     """A later read may confirm the outcome of a lost reply."""
 
@@ -37,7 +41,7 @@ class Provider:
         """)
         return db
 
-    def fault(self, fault: Literal["delay", "drop"] | None) -> None:
+    def fault(self, fault: Literal["delay", "drop", "remove-after-read"] | None) -> None:
         with closing(self.connect()) as db, db:
             db.execute("INSERT OR REPLACE INTO faults VALUES (?, ?)", (self.run, fault))
 
@@ -74,10 +78,13 @@ class Provider:
                 not issues
                 and db.execute("SELECT 1 FROM issues WHERE run=?", (self.run,)).fetchone()
             ):
-                raise ValueError("Private run issue changed before use")
+                raise Changed("Private run issue changed before use")
             if issues and self._fault(db) == "delay":
                 raise Pending("Awaiting notification confirmation")
-            return issues
+            removed = issues and self._fault(db) == "remove-after-read"
+        if removed:
+            self.remove()
+        return issues
 
     def create(self, expected: JsonObject, execution: str) -> None:
         with closing(self.connect()) as db:
@@ -96,31 +103,38 @@ class Provider:
                 raise Pending("Lost notification reply")
 
 
+def claimed(view: JsonObject, ticket: str, execution: str) -> bool:
+    return any(
+        event["kind"] == "claim"
+        and event.get("ticket") == ticket
+        and event.get("execution") == execution
+        for event in view["progress"]
+    )
+
+
 def reconcile(env: Environment, run: str) -> JsonObject | None:
     """Reconcile even after revocation. Never authorize a new action from this evidence."""
     store = Store(env.database)
     provider = Provider(env, run)
     expected = run_issue(run, f"local://{env.identity}/runs/{run}")
     rows = provider.read()
-    issue = match_issue(rows, expected, provider.destination)
+    try:
+        issue = match_issue(rows, expected, provider.destination)
+    except ValueError as error:
+        raise Changed(str(error)) from error
     if rows and issue is None:
-        raise ValueError("Issue creation uncertain. Inspect before Retry.")
+        raise Changed("Issue creation uncertain. Inspect before Retry.")
     view = store.inspect(run)
     prior = [o for o in view["observations"] if o["kind"] == "notification"]
     if issue is None:
         if prior:
-            raise ValueError("Private run issue changed before use")
+            raise Changed("Private run issue changed before use")
         return None
-    if not any(
-        event["kind"] == "claim"
-        and event["ticket"] == ""
-        and event["execution"] == issue["execution"]
-        for event in view["progress"]
-    ):
-        raise ValueError("Unknown notification owner")
+    if not claimed(view, "", issue["execution"]):
+        raise Changed("Unknown notification owner")
     observation = dict(kind="notification", execution=issue["execution"], url=issue["html_url"])
     if any(o != observation for o in prior):
-        raise ValueError("Private run issue changed before use")
+        raise Changed("Private run issue changed before use")
     if not prior:
         store.observe(run, observation)
     return observation
@@ -130,7 +144,11 @@ def current(env: Environment, run: str, ticket: str, execution: str) -> None:
     view = Store(env.database).inspect(run)
     root = view["receipt"]
     node = root.get("issues", {}).get(ticket, {}) if ticket else root
-    if node.get("execution") != execution or node.get("status") != "running":
+    if (
+        node.get("execution") != execution
+        or node.get("status") != "running"
+        or not claimed(view, ticket, execution)
+    ):
         raise ValueError("Attempt superseded")
     check_authority(env, view["request"])
 
@@ -140,12 +158,16 @@ def prepare(env: Environment, run: str, ticket: str, execution: str) -> None:
     current(env, run, ticket, execution)
     if issue is None:
         if ticket:
-            raise ValueError("Missing private run issue")
+            raise Changed("Missing private run issue")
         Provider(env, run).create(run_issue(run, f"local://{env.identity}/runs/{run}"), execution)
         recheck(env, run, ticket, execution)
 
 
 def recheck(env: Environment, run: str, ticket: str, execution: str) -> None:
     current(env, run, ticket, execution)
+    require_issue(env, run)
+
+
+def require_issue(env: Environment, run: str) -> None:
     if reconcile(env, run) is None:
-        raise ValueError("Private run issue changed before use")
+        raise Changed("Private run issue changed before use")

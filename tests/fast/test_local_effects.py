@@ -1,5 +1,8 @@
 """Synthetic notification recovery through the application and provider boundaries."""
 
+import subprocess
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -8,7 +11,8 @@ from agentworks.contracts import JsonObject
 from agentworks.github import Repository
 
 from tests.fast.test_local import checkout, local
-from tests.fast.test_local_run import client
+from tests.fast.test_local_progress import wait_for
+from tests.fast.test_local_run import client, paused
 from tools.local import Environment
 from tools.local_effects import Pending, Provider, prepare, recheck
 from tools.local_run import Store
@@ -37,9 +41,9 @@ def test_recovery_does_not_reuse_an_issue_from_another_repository(
 
 
 @pytest.fixture
-def claimed(tmp_path: Path) -> tuple[Environment, str]:
+def claimed(tmp_path: Path) -> Iterator[tuple[Environment, str]]:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     client(repo, "submit", "--approve", run)
     env = Environment(repo)
@@ -54,7 +58,8 @@ def claimed(tmp_path: Path) -> tuple[Environment, str]:
         delivery_enabled=True,
     )
     store.update(run, view["version"], receipt, dict(kind="claim", execution="first", ticket=""))
-    return env, run
+    with env.locked():
+        yield env, run
 
 
 def test_saved_notification_with_delayed_confirmation_is_never_posted_again(
@@ -227,3 +232,163 @@ def test_hosted_recovery_after_lost_reply_requires_one_exact_issue(
     notifications.open_run(repo, record, first=False)
     assert record["notification"] == dict(number=1, url=exact["html_url"])
     assert attempts == [expected]
+
+
+@pytest.fixture
+def submitted(tmp_path: Path) -> tuple[Environment, str]:
+    repo = checkout(tmp_path / "checkout")
+    paused(repo)
+    run = client(repo, "preview")["digest"]
+    client(repo, "submit", "--approve", run)
+    return Environment(repo), run
+
+
+def test_progress_waits_for_confirmation_then_dispatches_once(
+    submitted: tuple[Environment, str],
+) -> None:
+    env, run = submitted
+    repo = env.worktree
+    provider = Provider(env, run)
+    provider.fault("delay")
+    local(repo, "progress")
+    saved = client(repo, "inspect", run)
+    owner = saved["receipt"]["execution"]
+    assert "confirmation" in saved["blocker"]
+    assert not saved["observations"]
+    assert provider.inspect()["attempts"] == [owner]
+    local(repo, "progress")
+    assert client(repo, "inspect", run) == saved
+    provider.fault(None)
+    local(repo, "progress")
+    finished = client(repo, "inspect", run)
+    assert finished["receipt"]["stage"] == "delivery"
+    assert [
+        e["execution"]
+        for e in finished["observations"]
+        if e.get("ticket") == "" and e["kind"] == "start"
+    ] == [owner]
+    assert provider.inspect()["attempts"] == [owner]
+
+
+def test_revoke_after_lost_write_reconciles_without_further_protected_actions(
+    submitted: tuple[Environment, str],
+) -> None:
+    env, run = submitted
+    repo = env.worktree
+    provider = Provider(env, run)
+    provider.fault("delay")
+    local(repo, "progress")
+    before = client(repo, "inspect", run)
+    owner = before["receipt"]["execution"]
+    assert provider.inspect()["attempts"] == [owner] and not before["observations"]
+    Store(env.database).observe(run, dict(kind="revoked"))
+    provider.fault(None)
+    local(repo, "progress")
+    saved = client(repo, "inspect", run)
+    assert "revoked" in saved["blocker"]
+    assert saved["attempts"] == before["attempts"]
+    assert [e["kind"] for e in saved["observations"]] == ["revoked", "notification"]
+    assert saved["observations"][-1]["execution"] == owner
+    assert provider.inspect()["attempts"] == [owner]
+
+
+def test_removal_after_confirmation_fails_the_run_before_launch(
+    submitted: tuple[Environment, str],
+) -> None:
+    env, run = submitted
+    repo = env.worktree
+    provider = Provider(env, run)
+    provider.fault("remove-after-read")
+    local(repo, "progress")
+    saved = client(repo, "inspect", run)
+    owner = saved["receipt"]["execution"]
+    assert saved["receipt"]["status"] == "failed" and "changed" in saved["blocker"]
+    assert [e["kind"] for e in saved["observations"]] == ["notification"]
+    assert provider.inspect() == dict(attempts=[owner], issues=[])
+    assert not any(e["kind"] in ("dispatch", "accepted") for e in saved["attempts"])
+
+
+@pytest.mark.parametrize("change", ["remove", "supersede-and-revoke"])
+def test_changes_after_last_launch_read_prevent_acceptance(
+    submitted: tuple[Environment, str],
+    change: str,
+) -> None:
+    env, run = submitted
+    repo = env.worktree
+    store = Store(env.database)
+    provider = Provider(env, run)
+    hold = env.root / "hold-worker"
+    hold.touch()
+    with subprocess.Popen(
+        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "progress"], env={}
+    ) as check:
+        try:
+            active = wait_for(repo, run, "start")
+            owner = active["receipt"]["execution"]
+            if change == "remove":
+                provider.remove()
+            else:
+                store.update(
+                    run,
+                    active["version"],
+                    active["receipt"] | dict(execution="other"),
+                    dict(kind="claim", ticket="", execution="other"),
+                )
+                store.observe(run, dict(kind="revoked"))
+            before = store.inspect(run)
+        finally:
+            hold.unlink()
+        assert check.wait(timeout=4) == 0
+    saved = client(repo, "inspect", run)
+    assert [e["kind"] for e in saved["observations"] if e.get("ticket") == ""] == ["start", "exit"]
+    assert not any(e["kind"] == "accepted" for e in saved["attempts"])
+    assert provider.inspect()["attempts"] == [owner]
+    if change == "remove":
+        assert saved["receipt"]["status"] == "failed"
+        assert provider.inspect()["issues"] == []
+    else:
+        assert saved["receipt"] == before["receipt"]
+        assert saved["attempts"] == before["attempts"]
+        assert "revoked" in saved["blocker"]
+
+
+def test_replacement_reuses_the_original_owner_even_after_lost_reply(
+    claimed: tuple[Environment, str],
+) -> None:
+    env, run = claimed
+    store = Store(env.database)
+    provider = Provider(env, run)
+    provider.fault("delay")
+    with pytest.raises(Pending):
+        prepare(env, run, "", "first")
+    view = store.inspect(run)
+    store.update(
+        run,
+        view["version"],
+        view["receipt"] | dict(execution="replacement"),
+        dict(kind="claim", execution="replacement", ticket=""),
+    )
+    provider.fault(None)
+    prepare(env, run, "", "replacement")
+    recheck(env, run, "", "replacement")
+    assert provider.inspect()["attempts"] == ["first"]
+    [notice] = store.inspect(run)["observations"]
+    assert notice["execution"] == "first"
+    assert store.inspect(run)["receipt"]["execution"] == "replacement"
+
+
+def test_a_receipt_without_the_matching_claim_cannot_create_a_notification(
+    claimed: tuple[Environment, str],
+) -> None:
+    env, run = claimed
+    store = Store(env.database)
+    view = store.inspect(run)
+    store.update(
+        run,
+        view["version"],
+        view["receipt"] | dict(execution="unclaimed"),
+        dict(kind="edited"),
+    )
+    with pytest.raises(ValueError, match="superseded"):
+        prepare(env, run, "", "unclaimed")
+    assert Provider(env, run).inspect()["attempts"] == []
