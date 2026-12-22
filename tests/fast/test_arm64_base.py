@@ -12,7 +12,9 @@ from tools import ROOT
     ("tool", "observed", "status"),
     [
         ("dpkg", "amd64", 0),
+        ("git", "git version 2.47.4", 0),
         ("gh", "gh version 2.100.1 (2026-11-12)", 0),
+        ("python3", "Python 3.12.17", 0),
         ("node", "v24.21.0", 1),
     ],
 )
