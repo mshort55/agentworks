@@ -5,18 +5,22 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
-from agentworks import intake, results
+from agentworks import intake, recovery, results
 from agentworks.contracts import JsonObject
 
 from tools import local_dependencies, local_effects
 from tools.local import Environment
+from tools.local_recovery import shutdown
 from tools.local_run import Store, VersionConflict, check_authority, preview
 
 
-def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> bytes:
+@contextmanager
+def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> Generator[bytes]:
     identity = {key: node[key] for key in ("run", "revision", "execution", "stage")}
     task = dict(
         database=str(env.database),
@@ -24,15 +28,27 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
         identity=identity,
         ticket=ticket,
         plan=plan,
+        lease=env.lease,
     )
+    script = "local_worker.py" if ticket else "local_supervisor.py"
     with subprocess.Popen(
-        [sys.executable, "-ISB", Path(__file__).with_name("local_worker.py")],
+        [sys.executable, "-ISB", Path(__file__).with_name(script)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         env=env.env,
         cwd=env.source,
         pass_fds=(env.lease,),
     ) as child:
+        if not ticket:
+            assert child.stdin and child.stdout
+            child.stdin.write(json.dumps(task).encode() + b"\n")
+            child.stdin.flush()
+            raw = child.stdout.readline()
+            if not raw.strip():
+                raise ValueError("Validation result missing. Check shutdown evidence.")
+            hold(env, "result")
+            yield raw
+            return
         raw, _ = child.communicate(json.dumps(task).encode())
     Store(env.database).observe(
         node["run"],
@@ -40,7 +56,7 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
     )
     if child.returncode:
         raise ValueError("Synthetic worker stopped without a result")
-    return raw
+    yield raw
 
 
 def current(root: JsonObject, ticket: str) -> JsonObject | None:
@@ -58,6 +74,8 @@ def transition(
     expected: JsonObject,
     replacement: JsonObject,
     kind: str,
+    *,
+    recovering: bool = False,
 ) -> bool:
     """Merge only a sibling edit. A different ticket token supersedes this work."""
     store = Store(env.database)
@@ -70,6 +88,10 @@ def transition(
         root = view["receipt"]
         if current(root, ticket) != expected:
             return False
+        if recovering:
+            latest = store.inspect(run)
+            if latest["receipt"] != expected or not shutdown(latest)[0]:
+                return False
         if ticket:
             if root.get("revision") != run or replacement.get("revision") != run:
                 return False
@@ -79,7 +101,7 @@ def transition(
         scope = check_authority(env, request)
         if ticket and replacement["item"] not in scope["tickets"]:
             raise ValueError("Ticket differs from the approved breakdown.")
-        if kind in ("dispatch", "accepted"):
+        if kind in ("dispatch", "accepted") or recovering:
             local_effects.require_issue(env, run)
         if ticket:
             local_dependencies.require_current(env, replacement, scope["tickets"])
@@ -101,6 +123,26 @@ def claim_barrier(env: Environment, ticket: str, version: int) -> None:
             if time.monotonic() >= deadline:
                 raise ValueError("Release the local claim barrier")
             time.sleep(0.01)
+
+
+def retry(env: Environment, run: str, execution: str) -> None:
+    view = Store(env.database).inspect(run)
+    previous = view["receipt"]
+    control = dict(operation="retry", run=run, revision=run, execution=execution)
+    if not previous or not recovery.retryable(previous, control):
+        raise ValueError("Authorize Retry for the current failed execution.")
+    proof, reason = shutdown(view)
+    if not proof:
+        raise ValueError(reason)
+    local_effects.require_issue(env, run)
+    node = dict(previous, status="running", recovery=False)
+    node["history"] = [
+        *previous["history"],
+        dict(operation="retry", execution=execution, error=node.pop("error")),
+    ]
+    node.pop("origin_attempt", None)
+    if not claim(env, view, "", previous, node):
+        raise ValueError("Retry superseded. Inspect the current execution.")
 
 
 def advance(env: Environment, run: str, ticket: str) -> None:
@@ -144,6 +186,19 @@ def advance(env: Environment, run: str, ticket: str) -> None:
                 return
         node = dict(previous, status="running")
         claim_barrier(env, ticket, view["version"])
+    elif previous.get("stage") == "validate" and previous.get("status") == "running":
+        proof, _ = shutdown(view)
+        if not proof:
+            return
+        local_effects.require_issue(env, run)
+        decision = recovery.interrupted(previous, proof)
+        if decision is None:
+            return
+        if decision["status"] == "failed":
+            transition(env, view, ticket, previous, decision, "failed", recovering=True)
+            return
+        node = decision
+        claim_barrier(env, "validation", view["version"])
     else:
         initial = intake.initial_validation(
             previous,
@@ -157,12 +212,37 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         if initial is None:
             return
         node = dict(initial, destinations=request["destinations"])
+    claim(env, view, ticket, previous, node)
+
+
+def claim(
+    env: Environment, view: JsonObject, ticket: str, previous: JsonObject, node: JsonObject
+) -> bool:
     execution = uuid.uuid4().hex
     node.update(execution=execution, attempt=execution)
-    if not transition(env, view, ticket, previous, node, "claim"):
-        return
+    node.pop("dispatched", None)
+    node.pop("pending_notification", None)
+    if not transition(
+        env,
+        view,
+        ticket,
+        previous,
+        node,
+        "claim",
+        recovering=not ticket and previous.get("stage") == "validate",
+    ):
+        return False
+    dispatch(env, node, ticket, view["request"])
+    return True
 
-    dispatch(env, node, ticket, request)
+
+def hold(env: Environment, point: str) -> None:
+    """Bounded timing controls for interrupting a synthetic validation."""
+    deadline = time.monotonic() + 10
+    while (env.root / f"hold-{point}").exists():
+        if time.monotonic() >= deadline:
+            raise ValueError(f"Release hold-{point}")
+        time.sleep(0.01)
 
 
 def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObject) -> None:
@@ -170,6 +250,7 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
     run, execution = node["run"], node["execution"]
     try:
         if not ticket:
+            hold(env, "claim")
             local_effects.prepare(env, run, ticket, execution)
         scope = preview(env, request["selection"])
         plan = dict(items=scope["tickets"], examined=list(scope["files"]))
@@ -182,30 +263,30 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
         local_effects.recheck(env, run, ticket, execution)
         if ticket:
             local_dependencies.require_current(env, dispatched, scope["tickets"])
-        raw = execute(env, dispatched, ticket, plan)
-        accepted = deepcopy(dispatched)
-        results.accept(accepted, raw)
-        if accepted["stage"] == "validated":
-            if accepted["plan"] != scope["tickets"]:
-                raise ValueError("Validation changed the approved ticket breakdown")
-            accepted.update(
-                stage="delivery",
-                status="active",
-                issues={
-                    item["id"]: dict(
-                        run=run,
-                        revision=run,
-                        url=node["url"],
-                        history=[],
-                        stage="implement",
-                        status="queued",
-                        item=item,
-                    )
-                    for item in accepted["plan"]
-                    if "parent" not in item
-                },
-            )
-        transition(env, store.inspect(run), ticket, dispatched, accepted, "accepted")
+        with execute(env, dispatched, ticket, plan) as raw:
+            accepted = deepcopy(dispatched)
+            results.accept(accepted, raw)
+            if accepted["stage"] == "validated":
+                if accepted["plan"] != scope["tickets"]:
+                    raise ValueError("Validation changed the approved ticket breakdown")
+                accepted.update(
+                    stage="delivery",
+                    status="active",
+                    issues={
+                        item["id"]: dict(
+                            run=run,
+                            revision=run,
+                            url=node["url"],
+                            history=[],
+                            stage="implement",
+                            status="queued",
+                            item=item,
+                        )
+                        for item in accepted["plan"]
+                        if "parent" not in item
+                    },
+                )
+            transition(env, store.inspect(run), ticket, dispatched, accepted, "accepted")
     except local_effects.Pending:
         if not node.get("pending_notification") and not node.get("dispatched"):
             waiting = dict(

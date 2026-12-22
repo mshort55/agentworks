@@ -14,6 +14,7 @@ from agentworks import cli, intake, results
 from agentworks.contracts import JsonObject
 
 from tools.local import Environment
+from tools.local_recovery import shutdown
 
 
 def destinations(env: Environment, selection: intake.Selection) -> JsonObject:
@@ -174,8 +175,17 @@ class Store:
     def observe(self, run: str, event: JsonObject) -> None:
         with closing(self.connect(write=True)) as db, db:
             db.execute("INSERT INTO events VALUES (?, 'observations', ?)", (run, json.dumps(event)))
-            if event["kind"] == "revoked":
-                # Invalidate outstanding conditional writes in the same transaction.
+            # Shutdown and any contradictory activity afterwards invalidate
+            # outstanding recovery claims in the same transaction.
+            if event["kind"] in ("revoked", "shutdown") or (
+                event["kind"] in ("start", "exit")
+                and db.execute(
+                    "SELECT 1 FROM events WHERE run=? AND category='progress' "
+                    "AND json_extract(event,'$.kind')='shutdown' "
+                    "AND json_extract(event,'$.execution')=?",
+                    (run, event.get("execution")),
+                ).fetchone()
+            ):
                 db.execute(
                     "UPDATE records SET version=version+1 WHERE path=?", (f"runs/{run}.json",)
                 )
@@ -266,10 +276,15 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         merged = Pull(env, args.run, scope["tickets"], args.ticket).merge()
         store.observe(args.run, dict(kind="merge-notification", ticket=args.ticket, **merged))
         return merged
-    if args.operation == "inspect":
+    if args.operation in ("inspect", "retry"):
         run = args.run.removeprefix(prefix)
         if not re.fullmatch("[0-9a-f]{64}", run):
             raise ValueError("Use a run ID or this environment's link")
+        if args.operation == "retry":
+            from tools.local_progress import retry
+
+            retry(env, run, args.approve)
+            return dict(run=run, link=prefix + run)
         view = store.inspect(run)
         request: JsonObject = view["request"] or {}
         files = request.get("selection", {}).get("files", {})
@@ -327,6 +342,24 @@ def command(env: Environment, args: Namespace) -> JsonObject:
                 else "Queued for validation."
             )
             action = "Inspect the saved selection before requesting progress."
+        elif (
+            receipt.get("stage") == "validate"
+            and receipt.get("status") == "failed"
+            and shutdown(view)[0]
+        ):
+            blocker = receipt["error"]
+            action = f"Authorize Retry with agentworks local retry {run} --approve {receipt['execution']}"
+        elif (
+            receipt.get("stage") == "validate"
+            and receipt.get("status") == "running"
+            and not receipt.get("pending_notification")
+        ):
+            proof, blocker = shutdown(view)
+            action = (
+                "Request progress to reconcile the issue and check approval."
+                if proof
+                else "Inspect the claim. Wait for trusted activity evidence."
+            )
         else:
             blocker = receipt.get("blocker") or receipt.get("error") or "Activity uncertain."
             action = "Check observations for the current execution before any replacement."
