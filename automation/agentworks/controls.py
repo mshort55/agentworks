@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import gateway, notifications, ownership, release, results, review
+from . import gateway, notifications, ownership, recovery, release, results, review
 from .contracts import load_record
 from .intake import identifier
 
@@ -103,23 +103,16 @@ with jobs.authorized(config, binding):
         from . import actions
 
         data, token = repo.read(path)
-        node = load_record(data)
-        if (
-            node["stage"] != "validate"
-            or node["status"] != "running"
-            or node.get("attempt") != request["attempt"]
-            or node["execution"] != request["execution"]
-        ):
+        node = recovery.interrupted(load_record(data), request)
+        if node is None:
             return
         node["history"].append(
             dict(at=results.timestamp(), error="Previous validation job stopped")
         )
-        if node.get("recovery"):
-            node.update(status="failed", error="Validation recovery interrupted. Use Retry.")
+        if node["status"] == "failed":
             repo.put(path, json.dumps(node).encode(), token)
         else:
             gateway.stop_validation(gateway.connect(config), node["execution"])
-            node.update(recovery=True, origin_attempt=node["attempt"])
             actions.validate(repo, path, config, node, snapshot(repo, node), token)
     elif request["operation"] == "revise":
         from . import revisions
@@ -145,9 +138,12 @@ def recover(
     data, token = current.read(path)
     node = load_record(data)
     retry = request["operation"] == "retry"
-    if node["status"] != ("failed" if retry else "waiting") or node.get("execution") != request.get(
+    if retry and node["stage"] == "validate":
+        if not recovery.retryable(node, request):
+            return
+    elif node["status"] != ("failed" if retry else "waiting") or node.get(
         "execution"
-    ):
+    ) != request.get("execution"):
         return
     files = snapshot(repo, node)
     if node.get("cancellation", {}).get("cleanup") == "uncertain":
@@ -157,6 +153,10 @@ def recover(
         else:
             gateway.retire(workspace, node)
         node["cancellation"]["cleanup"] = "stopped"
+    elif retry and node["stage"] == "validate" and node.get("recovery"):
+        # The failure recorder has no worker access. Retire the prior
+        # validation under fresh authority before spending Retry.
+        gateway.stop_validation(gateway.connect(config), node["execution"])
     if node["stage"] == "removed" or node.get("question"):
         from . import revisions
 

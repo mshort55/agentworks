@@ -20,6 +20,7 @@ from . import (
     jobs,
     notifications,
     portfolio,
+    recovery,
     release,
     results,
     review,
@@ -119,11 +120,13 @@ def submit(repo: Repository, config: Config, request: Submission, commit: str, r
         if attempt["status"] != "completed":
             return
         gateway.stop_validation(gateway.connect(config), previous["execution"])
-        if previous.get("recovery"):
-            previous.update(status="failed", error="Recovery interrupted. Use Retry.")
-            repo.put(path, json.dumps(previous).encode(), sha)
+        decision = recovery.interrupted(previous, dict(previous, run=run, revision=commit))
+        if decision is None:
             return
-        record = dict(previous, recovery=True)
+        if decision["status"] == "failed":
+            repo.put(path, json.dumps(decision).encode(), sha)
+            return
+        record = decision
         record["history"].append(dict(at=results.timestamp(), error="Previous job stopped"))
     elif previous.get("revision") == commit and previous.get("release") == pinned:
         if previous.get("delivery_enabled"):
@@ -220,9 +223,9 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
                 failure = "Rejected worker result: " + str(error)
         if failure:
             current["history"].append(dict(at=results.timestamp(), error=failure))
-            if stopped and not current.get("recovery"):
-                current["recovery"] = True
-                record = current
+            decision = recovery.interrupted(current, record) if stopped else None
+            if decision and decision["status"] == "running":
+                record = decision
                 continue
             current.update(status="failed", error=failure)
         while True:
@@ -382,7 +385,10 @@ def recover_report(
     if failed and (node.get("origin_attempt") != attempt or not node.get("recovery")):
         return
     node["history"].append(dict(at=results.timestamp(), error="Previous validation job stopped"))
-    if node.get("recovery"):
+    decision = recovery.interrupted(node, dict(expected, execution=node["execution"]))
+    if decision is None:
+        return
+    if decision["status"] == "failed":
         node.update(
             status="failed", error="Validation recovery interrupted. Inspect the private report."
         )
@@ -393,8 +399,7 @@ def recover_report(
         config, dict(binding, task="validate", run=key, origin=attempt, execution=node["execution"])
     ):
         gateway.stop_validation(gateway.connect(config), node["execution"])
-        node.update(recovery=True, origin_attempt=attempt)
-        validate(repo, path, config, node, push["selection"]["files"], sha)
+        validate(repo, path, config, decision, push["selection"]["files"], sha)
 
 
 def cancel(

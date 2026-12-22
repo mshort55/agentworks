@@ -434,6 +434,7 @@ def main(argv: list[str]) -> None:
         "preview",
         "submit",
         "inspect",
+        "retry",
         "merge",
         "progress",
         "pause",
@@ -446,8 +447,15 @@ def main(argv: list[str]) -> None:
             command.add_argument(
                 "ticket", help="Simulate a developer merge in disposable local/source"
             )
-        if name == "inspect":
+        if name in ("inspect", "retry"):
             command.add_argument("run")
+        if name == "retry":
+            command.add_argument(
+                "--approve",
+                required=True,
+                metavar="FAILED_EXECUTION",
+                help="Authorize Retry of this failed validation execution",
+            )
         if name == "submit":
             command.add_argument("--approve", metavar="DIGEST", help="Digest from local preview")
             disconnect = command.add_mutually_exclusive_group()

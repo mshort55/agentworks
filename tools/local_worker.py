@@ -7,6 +7,14 @@ import time
 from pathlib import Path
 
 
+def wait(path: Path) -> None:
+    deadline = time.monotonic() + 10
+    while path.exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit("Synthetic worker timed out")
+        time.sleep(0.02)
+
+
 def main() -> None:
     task = json.load(sys.stdin)
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), task["automation"]]
@@ -14,15 +22,19 @@ def main() -> None:
 
     store = Store(Path(task["database"]))
     result = task["identity"]
-    store.observe(
-        result["run"], dict(kind="start", pid=os.getpid(), ticket=task["ticket"], **result)
-    )
-    deadline = time.monotonic() + 10
-    while (store.database.parent / "hold-worker").exists():
-        if time.monotonic() >= deadline:
-            raise SystemExit("Synthetic worker timed out")
-        time.sleep(0.02)
+    identity = dict(ticket=task["ticket"], observer=os.getppid(), **result)
+    store.observe(result["run"], dict(kind="start", pid=os.getpid(), **identity))
+    wait(store.database.parent / "hold-worker")
     if result["stage"] == "validate":
+        child = store.database.parent / "hold-child"
+        if child.exists():
+            pid = os.fork()
+            if not pid:
+                os.close(1)
+                os.setsid()
+                wait(child)
+                os._exit(0)
+            store.observe(result["run"], dict(kind="child", pid=pid, **identity))
         result.update(outcome="complete", evidence=task["plan"])
     else:
         result.update(
