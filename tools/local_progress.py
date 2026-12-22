@@ -18,6 +18,17 @@ from tools.local_recovery import shutdown
 from tools.local_run import Store, VersionConflict, check_authority, preview
 
 
+class ScriptedWorkerStopped(ValueError):
+    def __init__(self, stage: str) -> None:
+        super().__init__(f"Scripted UI {stage} worker stopped without a result.")
+        self.action = {
+            "implement": "Inspect worker activity, local commits and Jira history.",
+            "verify": "Inspect worker activity and the tested commit.",
+            "draft": "Inspect worker activity, GitHub pushes and drafts, and Jira link history.",
+            "review": "Inspect worker activity, GitHub reviews and the linked Jira issue.",
+        }[stage]
+
+
 @contextmanager
 def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> Generator[bytes]:
     identity = {key: node[key] for key in ("run", "revision", "execution", "stage")}
@@ -57,6 +68,8 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
         dict(kind="exit", pid=child.pid, ticket=ticket, code=child.returncode, **identity),
     )
     if child.returncode:
+        if ticket == "ui" and env.scripted:
+            raise ScriptedWorkerStopped(identity["stage"])
         raise ValueError("Synthetic worker stopped without a result")
     yield raw
 
@@ -342,11 +355,15 @@ def progress(env: Environment, *, automatic: bool = False) -> JsonObject:
         except ValueError as exc:
             view = store.inspect(run)
             notice = dict(kind="blocked", version=view["version"], reason=str(exc))
+            message = f"{run}: {exc}"
+            if isinstance(exc, ScriptedWorkerStopped):
+                notice["next_action"] = exc.action
+                message += f" {exc.action}"
             if notice not in view["observations"] and not any(
                 e["kind"] == "revoked" for e in view["observations"]
             ):
                 store.observe(run, notice)
-            errors.append(f"{run}: {exc}")
+            errors.append(message)
     if errors:
         raise ValueError("\n".join(errors))
     return dict(runs=runs)

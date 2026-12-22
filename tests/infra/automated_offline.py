@@ -251,3 +251,41 @@ def test_revoked_after_release_cannot_start_clients(tmp_path: Path) -> None:
     saved = client(env.worktree, "inspect", digest)
     assert not any(e["kind"] == "start" and e["ticket"] == "ui" for e in saved["observations"])
     assert not run(env, "github", "history") and not jira_writes(env)
+
+
+def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> None:
+    env, digest = submitted(tmp_path / "candidate")
+    repo = env.worktree
+    assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
+    local(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", digest, ticket)
+    fault = env.root / "drop-draft-reply"
+    fault.touch()
+    failure = progress(env, digest, error="without a result")
+    fault.unlink()
+
+    saved = client(repo, "inspect", digest)
+    ui = saved["receipt"]["issues"]["ui"]
+    assert ui["stage"] == "draft" and "draft" not in ui
+    starts = [e for e in saved["observations"] if e["kind"] == "start" and e["ticket"] == "ui"]
+    assert [e["stage"] for e in starts] == ["implement", "verify", "draft"]
+    assert starts[-1]["execution"] == ui["execution"]
+    push, draft = run(env, "github", "history")
+    assert (push["method"], push["outcome"], push["branch"]) == ("push", "accepted", "fix/pages")
+    assert (draft["method"], draft["outcome"], draft["dropped"]) == ("POST", "accepted", True)
+    assert draft["pull"]["draft"]
+    assert draft["pull"]["head"]["sha"] == push["sha"] == ui["verification"]["tested"]
+    writes = jira_writes(env)
+    assert [(w["method"], w["status"]) for w in writes] == [("POST", 201), ("POST", 204)]
+
+    local(repo, "progress")
+    progress(env, digest)
+    assert client(repo, "inspect", saved["link"]) == saved
+    assert run(env, "github", "history") == [push, draft]
+    assert jira_writes(env) == writes
+    assert "draft" in saved["blocker"]
+    assert "draft" in failure["error"]
+    for advice in (failure["error"], saved["next_action"]):
+        assert "Inspect" in advice and "GitHub" in advice and "Jira" in advice
+        assert "progress" not in advice and "Retry" not in advice

@@ -268,7 +268,8 @@ class Delivery:
 
     def post(self, github: GitHub, actor: str, path: str, payload: JsonObject) -> JsonObject:
         self.check()
-        with github_client(github, actor) as client:
+        drop = payload.get("draft") is True and (self.env.root / "drop-draft-reply").is_file()
+        with github_client(github, actor, drop=drop) as client:
             raw = subprocess.check_output(
                 ["gh", "api", "repos/local/source/pulls" + path, "-X", "POST", "--input", "-"],
                 input=json.dumps(payload).encode(),

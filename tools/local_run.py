@@ -327,13 +327,13 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         elif not valid_request(env, request, receipt, run):
             blocker = "Conflicting private submission."
             action = "Inspect private history. Do not resubmit or authorize Retry."
-        elif reasons := [
-            e["reason"]
+        elif notices := [
+            e
             for e in view["observations"]
             if e["kind"] == "blocked" and e["version"] == view["version"]
         ]:
-            blocker = reasons[-1]
-            action = (
+            blocker = notices[-1]["reason"]
+            action = notices[-1].get("next_action") or (
                 "Inspect the prerequisite PRs and verified merges before requesting progress."
                 if "prerequisite" in blocker.lower()
                 else "Check the original selection and current authority before requesting progress."
