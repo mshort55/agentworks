@@ -54,6 +54,7 @@ class Jira:
             if self.path.exists()
             else dict(issues={}, history=[])
         )
+        self.state.setdefault("gate", [])
         self.actor = "developer"
         self.link_attempt: Record | None = None
         self.fault: str | None = None
@@ -234,10 +235,19 @@ class Jira:
             if args.operation == "assign":
                 links = gate.issue(server, permission, key)["links"]
         if self.actor == "developer":
+            attempt = dict(
+                operation=args.operation, target=args.target, value=args.value, verdict="pending"
+            )
+            self.state["gate"].append(attempt)
+            self.save()
             try:
                 params = gate.authorized(server, permission, name, params)
             except ValueError as exc:
+                attempt["verdict"] = "refused"
+                self.save()
                 raise ValueError(f"Gate refused {name}") from exc
+            attempt["verdict"] = "allowed"
+            self.save()
         result = gate.call(server, "tools/call", name=name, arguments=params)
         if self.link_attempt and self.link_attempt["status"] == 403 and result.get("isError"):
             raise ValueError("Jira rejected link")

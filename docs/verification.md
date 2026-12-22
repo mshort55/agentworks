@@ -6,7 +6,8 @@ directory outside the checkout.
 
 ```sh
 uv run --locked python -m tools.verification --clean \
-  --require tests/unit --require tests/fast --evidence "$(mktemp -d)/proof"
+  --require tests/unit --require tests/fast --require tests/connected \
+  --evidence "$(mktemp -d)/proof"
 ```
 
 Each distinct requirement must collect at least one case. Use directories,
@@ -35,8 +36,8 @@ additional release checks that exercise the release-specific risks.
 ```json
 {
   "candidate": "full clean Git commit ID",
-  "required": ["tests/unit"],
-  "release_checks": ["tests/fast/test_installations.py"],
+  "required": ["tests/unit", "tests/fast", "tests/connected"],
+  "release_checks": ["tests/infra/test_installation.py"],
   "inputs": {"../reviewed-spec.md": "SHA-256 of reviewed bytes"},
   "providers": ["Hosted Actions identity"],
   "models": ["Worker model adherence"]

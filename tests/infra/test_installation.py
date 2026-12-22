@@ -8,7 +8,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from tests.fast.test_local import checkout
+from tests.connected.test_local import checkout
 from tests.fast.test_planning import onboard
 from tests.test_entries import snapshot
 from tools import ROOT, organization

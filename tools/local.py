@@ -434,13 +434,19 @@ def main(argv: list[str]) -> None:
         "preview",
         "submit",
         "inspect",
+        "retry",
+        "merge",
         "progress",
         "pause",
         "resume",
-        "retry",
     ):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        if name == "merge":
+            command.add_argument("run")
+            command.add_argument(
+                "ticket", help="Simulate a developer merge in disposable local/source"
+            )
         if name in ("inspect", "retry"):
             command.add_argument("run")
         if name == "retry":

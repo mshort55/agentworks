@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.fast.test_local import checkout, local
+from tests.connected.test_local import checkout, local
 from tools.local import Environment
 from tools.local_run import Store, check_authority
 
