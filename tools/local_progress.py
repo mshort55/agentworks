@@ -11,6 +11,7 @@ from pathlib import Path
 from agentworks import intake, results
 from agentworks.contracts import JsonObject
 
+from tools import local_effects
 from tools.local import Environment
 from tools.local_run import Store, VersionConflict, check_authority, preview
 
@@ -78,6 +79,8 @@ def transition(
         scope = check_authority(env, request)
         if ticket and replacement["item"] not in scope["tickets"]:
             raise ValueError("Ticket differs from the approved breakdown.")
+        if kind in ("dispatch", "accepted"):
+            local_effects.require_issue(env, run)
         try:
             store.update(run, view["version"], root, event)
             return True
@@ -104,6 +107,18 @@ def advance(env: Environment, run: str, ticket: str) -> None:
     request = view["request"]
     previous = current(view["receipt"], ticket)
     if not request or not previous:
+        return
+    if (
+        not ticket
+        and previous.get("pending_notification")
+        and previous.get("stage") == "validate"
+        and previous.get("status") == "running"
+        and not previous.get("dispatched")
+    ):
+        if any(e["kind"] == "revoked" for e in view["observations"]):
+            local_effects.reconcile(env, run)
+            return
+        dispatch(env, previous, ticket, request)
         return
     node: JsonObject
     if ticket:
@@ -135,35 +150,59 @@ def advance(env: Environment, run: str, ticket: str) -> None:
     if not transition(env, view, ticket, previous, node, "claim"):
         return
 
-    scope = preview(env, request["selection"])
-    plan = dict(items=scope["tickets"], examined=list(scope["files"]))
-    dispatched = dict(node, dispatched=execution)
-    if not transition(env, store.inspect(run), ticket, node, dispatched, "dispatch"):
-        return
-    raw = execute(env, dispatched, ticket, plan)
-    accepted = deepcopy(dispatched)
-    results.accept(accepted, raw)
-    if accepted["stage"] == "validated":
-        if accepted["plan"] != scope["tickets"]:
-            raise ValueError("Validation changed the approved ticket breakdown")
-        accepted.update(
-            stage="delivery",
-            status="active",
-            issues={
-                item["id"]: dict(
-                    run=run,
-                    revision=run,
-                    url=node["url"],
-                    history=[],
-                    stage="implement",
-                    status="queued",
-                    item=item,
-                )
-                for item in accepted["plan"]
-                if "parent" not in item
-            },
-        )
-    transition(env, store.inspect(run), ticket, dispatched, accepted, "accepted")
+    dispatch(env, node, ticket, request)
+
+
+def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObject) -> None:
+    store = Store(env.database)
+    run, execution = node["run"], node["execution"]
+    try:
+        if not ticket:
+            local_effects.prepare(env, run, ticket, execution)
+        scope = preview(env, request["selection"])
+        plan = dict(items=scope["tickets"], examined=list(scope["files"]))
+        dispatched = dict(node, dispatched=execution)
+        if dispatched.pop("pending_notification", False):
+            dispatched.pop("blocker", None)
+        if not transition(env, store.inspect(run), ticket, node, dispatched, "dispatch"):
+            return
+        node = dispatched
+        local_effects.recheck(env, run, ticket, execution)
+        raw = execute(env, dispatched, ticket, plan)
+        accepted = deepcopy(dispatched)
+        results.accept(accepted, raw)
+        if accepted["stage"] == "validated":
+            if accepted["plan"] != scope["tickets"]:
+                raise ValueError("Validation changed the approved ticket breakdown")
+            accepted.update(
+                stage="delivery",
+                status="active",
+                issues={
+                    item["id"]: dict(
+                        run=run,
+                        revision=run,
+                        url=node["url"],
+                        history=[],
+                        stage="implement",
+                        status="queued",
+                        item=item,
+                    )
+                    for item in accepted["plan"]
+                    if "parent" not in item
+                },
+            )
+        transition(env, store.inspect(run), ticket, dispatched, accepted, "accepted")
+    except local_effects.Pending:
+        if not node.get("pending_notification") and not node.get("dispatched"):
+            waiting = dict(
+                node, pending_notification=True, blocker="Awaiting notification confirmation."
+            )
+            transition(env, store.inspect(run), ticket, node, waiting, "pending")
+    except local_effects.Changed as error:
+        failed = dict(node, status="failed", error=str(error))
+        failed.pop("pending_notification", None)
+        failed.pop("blocker", None)
+        transition(env, store.inspect(run), ticket, node, failed, "failed")
 
 
 def progress(env: Environment, *, automatic: bool = False) -> JsonObject:
