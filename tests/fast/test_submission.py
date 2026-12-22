@@ -23,7 +23,12 @@ ACTIVE = dict(run=RUN, release="pin", delivery_enabled=True, stage="validate", s
         pytest.param(ACTIVE, True, DESTINATIONS, id="active"),
         pytest.param(ACTIVE | {"release": "other"}, False, DESTINATIONS, id="wrong-pin"),
         pytest.param(ACTIVE | {"digest": "other"}, False, DESTINATIONS, id="conflicting-digest"),
-        pytest.param(ACTIVE | {"destinations": {}}, False, DESTINATIONS, id="conflicting-target"),
+        pytest.param(
+            ACTIVE | {"destinations": dict[str, object]()},
+            False,
+            DESTINATIONS,
+            id="conflicting-target",
+        ),
         pytest.param(
             ACTIVE
             | {
