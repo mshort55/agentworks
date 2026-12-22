@@ -11,26 +11,41 @@ from agentworks import cli, github
 
 RUN = "6f4d358df911fea58a0233ea871d3946fa0a3a6f98a8a4818c74a7b76bacbe15"
 ROOT = "repos/dev/agentworks-actions"
+DESTINATIONS = {"team/app": {"base": "main", "selection": RUN}}
+QUEUED = dict(run=RUN, status="queued", stage="queued")
+ACTIVE = dict(run=RUN, release="pin", delivery_enabled=True, stage="validate", status="running")
 
 
 @pytest.mark.parametrize(
-    ("receipt", "accepted"),
+    ("receipt", "accepted", "destinations"),
     [
-        pytest.param(dict(run=RUN, status="queued", stage="queued"), True, id="queued"),
+        pytest.param(QUEUED, True, DESTINATIONS, id="queued"),
+        pytest.param(ACTIVE, True, DESTINATIONS, id="active"),
+        pytest.param(ACTIVE | {"release": "other"}, False, DESTINATIONS, id="wrong-pin"),
+        pytest.param(ACTIVE | {"digest": "other"}, False, DESTINATIONS, id="conflicting-digest"),
         pytest.param(
-            dict(run=RUN, release="pin", delivery_enabled=True, stage="validate", status="running"),
-            True,
-            id="active",
-        ),
-        pytest.param(
-            dict(
-                run=RUN, release="other", delivery_enabled=True, stage="validate", status="running"
-            ),
+            ACTIVE | {"destinations": dict[str, object]()},
             False,
-            id="wrong-pin",
+            DESTINATIONS,
+            id="conflicting-target",
         ),
-        pytest.param(dict(run=RUN, stage="queued", status="running"), False, id="inconsistent"),
-        pytest.param(None, False, id="missing"),
+        pytest.param(
+            ACTIVE
+            | {
+                "snapshot": "revision",
+                "digest": "other",
+                "snapshots": [ACTIVE | {"destinations": DESTINATIONS}],
+            },
+            True,
+            DESTINATIONS,
+            id="revised",
+        ),
+        pytest.param(
+            dict(run=RUN, stage="queued", status="running"), False, DESTINATIONS, id="inconsistent"
+        ),
+        pytest.param(None, False, DESTINATIONS, id="missing"),
+        pytest.param(QUEUED, False, {"team/app": {"selection": "other"}}, id="wrong-digest"),
+        pytest.param(QUEUED, False, {"team/other": {"selection": RUN}}, id="wrong-target"),
     ],
 )
 def test_submission_retry_never_writes(
@@ -39,6 +54,7 @@ def test_submission_retry_never_writes(
     capsys: pytest.CaptureFixture[str],
     receipt: dict[str, object] | None,
     accepted: bool,
+    destinations: dict[str, dict[str, str]],
 ) -> None:
     monkeypatch.chdir(tmp_path)
     Path("plan.txt").write_text("plan")
@@ -55,7 +71,7 @@ def test_submission_retry_never_writes(
     request = dict(
         operation="submit",
         release="pin",
-        destinations={"team/app": {"base": "main"}},
+        destinations=destinations,
         selection=dict(files={"plan.txt": "cGxhbg=="}, plans=["plan.txt"], targets=["team/app"]),
     )
     records = {f"requests/{RUN}.json": request, f"runs/{RUN}.json": receipt}

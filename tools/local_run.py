@@ -1,0 +1,296 @@
+"""Local Automated commands use the staged candidate's application decisions."""
+
+import base64
+import json
+import re
+import sqlite3
+from argparse import Namespace
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+
+from agentworks import cli, intake, results
+from agentworks.contracts import JsonObject
+
+from tools.local import Environment
+
+
+def destinations(env: Environment, selection: intake.Selection) -> JsonObject:
+    digest = intake.identifier(selection)
+    if any(not target.startswith("local/") for target in selection["targets"]):
+        raise ValueError("Use synthetic local/REPOSITORY targets")
+    return {
+        name: dict(
+            selection=digest, base="main", push_target=name, project="LOCAL", owner=env.identity
+        )
+        for name in selection["targets"]
+    }
+
+
+def unique(pairs: list[tuple[str, object]]) -> JsonObject:
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate ticket field")
+    return data
+
+
+def capture(env: Environment, args: Namespace) -> intake.Selection:
+    paths = [args.plan, args.tickets, *args.file]
+    for name in paths:
+        path = env.source / name
+        if (
+            Path(name).is_absolute()
+            or {".git", ".."}.intersection(Path(name).parts)
+            or path.resolve() != path
+            or not path.is_file()
+        ):
+            raise ValueError("Select regular files inside the disposable source")
+    selection = cli.capture(
+        Namespace(
+            plan=[args.plan],
+            file=paths,
+            target=args.target or ["local/source"],
+            playground_run=None,
+            base=None,
+            scenario=None,
+        ),
+        directory=env.source,
+    )
+    selection["tickets"] = args.tickets
+    return selection
+
+
+def preview(env: Environment, selection: intake.Selection) -> JsonObject:
+    if "tickets" not in selection or selection["tickets"] in selection["plans"]:
+        raise ValueError("Select a separate ticket breakdown")
+    digest = intake.identifier(selection)
+    files = {name: base64.b64decode(data).decode() for name, data in selection["files"].items()}
+    tickets = results.plan(
+        dict(
+            files=files,
+            targets=selection["targets"],
+            delivery_enabled=True,
+            destinations=destinations(env, selection),
+        ),
+        dict(
+            items=json.loads(files[selection["tickets"]], object_pairs_hook=unique),
+            examined=list(files),
+        ),
+    )
+    results.validate_graph(tickets)
+    if {item["target"] for item in tickets} != set(selection["targets"]) or any(
+        item.get("push_remote", "origin") != "origin" for item in tickets
+    ):
+        raise ValueError("Reconcile tickets with the selected local destinations")
+    return dict(
+        authority="Submitting authorizes unattended Automated implementation, publication and review within this local selection.",
+        files=files,
+        plans=selection["plans"],
+        targets=selection["targets"],
+        tickets=tickets,
+        digest=digest,
+    )
+
+
+class VersionConflict(Exception):
+    """The receipt changed after the caller checked it."""
+
+
+class Store:
+    """Each call opens an independent connection to one environment's records."""
+
+    def __init__(self, database: Path) -> None:
+        self.database = database
+
+    def connect(self, *, write: bool = False) -> sqlite3.Connection:
+        if write and not self.database.exists():
+            self.database.touch(mode=0o600)
+        mode = "rw" if write else "ro"
+        db = sqlite3.connect(f"{self.database.as_uri()}?mode={mode}", uri=True)
+        if write:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS records (
+                    path TEXT PRIMARY KEY, data BLOB NOT NULL, version INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS events (
+                    run TEXT NOT NULL, category TEXT NOT NULL, event TEXT NOT NULL
+                );
+            """)
+        return db
+
+    def read(self, path: str) -> tuple[bytes | None, str | None]:
+        if not self.database.exists():
+            return None, None
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT data, version FROM records WHERE path=?", (path,)).fetchone()
+            return (row[0], str(row[1])) if row else (None, None)
+
+    def create_once(self, path: str, content: bytes) -> None:
+        run = Path(path).stem
+        kind = path.split("/")[0]
+        with closing(self.connect(write=True)) as db:
+            event = json.dumps(dict(kind=kind))
+            with db:
+                db.execute("INSERT INTO events VALUES (?, 'attempts', ?)", (run, event))
+            with db:
+                inserted = db.execute(
+                    "INSERT INTO records VALUES (?, ?, 1) ON CONFLICT(path) DO NOTHING",
+                    (path, content),
+                )
+                if inserted.rowcount:
+                    db.execute("INSERT INTO events VALUES (?, 'progress', ?)", (run, event))
+                elif (
+                    db.execute("SELECT data FROM records WHERE path=?", (path,)).fetchone()[0]
+                    != content
+                ):
+                    raise ValueError("Conflicting private record")
+
+    def runs(self) -> list[str]:
+        if not self.database.exists():
+            return []
+        with closing(self.connect()) as db:
+            return [
+                Path(row[0]).stem
+                for row in db.execute(
+                    "SELECT path FROM records WHERE path LIKE 'runs/%' ORDER BY rowid"
+                )
+            ]
+
+    def update(self, run: str, version: int, receipt: JsonObject, event: JsonObject) -> None:
+        with closing(self.connect(write=True)) as db:
+            data = json.dumps(event)
+            with db:
+                db.execute("INSERT INTO events VALUES (?, 'attempts', ?)", (run, data))
+            with db:
+                change = db.execute(
+                    "UPDATE records SET data=?, version=version+1 WHERE path=? AND version=?",
+                    (json.dumps(receipt).encode(), f"runs/{run}.json", version),
+                )
+                if not change.rowcount:
+                    raise VersionConflict(run)
+                db.execute("INSERT INTO events VALUES (?, 'progress', ?)", (run, data))
+
+    def observe(self, run: str, event: JsonObject) -> None:
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("INSERT INTO events VALUES (?, 'observations', ?)", (run, json.dumps(event)))
+
+    def inspect(self, run: str) -> JsonObject:
+        if not self.database.exists():
+            raise ValueError("Unknown local run")
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            view: JsonObject = dict(
+                request=None, receipt=None, version=None, progress=[], attempts=[], observations=[]
+            )
+            for name, path in (("request", "requests"), ("receipt", "runs")):
+                row = db.execute(
+                    "SELECT data, version FROM records WHERE path=?", (f"{path}/{run}.json",)
+                ).fetchone()
+                if row:
+                    view[name] = json.loads(row[0])
+                    if name == "receipt":
+                        view["version"] = row[1]
+            if view["receipt"] is None and view["request"] is None:
+                raise ValueError("Unknown local run")
+            for category, event in db.execute(
+                "SELECT category, event FROM events WHERE run=? ORDER BY rowid", (run,)
+            ):
+                view[category].append(json.loads(event))
+            return view
+
+
+def candidate(env: Environment) -> str:
+    process = env.require_ready()["processes"][0]
+    return sha256((process["code"] + process["skills"]).encode()).hexdigest()
+
+
+def valid_request(env: Environment, request: JsonObject, receipt: JsonObject, run: str) -> bool:
+    try:
+        selection = request["selection"]
+        return (
+            intake.identifier(selection) == run
+            and cli.matching_submission(request, receipt, selection, run)
+            and request["destinations"] == destinations(env, selection)
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def check_authority(env: Environment, request: JsonObject) -> None:
+    """Check persisted approval and present inputs under the environment lease."""
+    selection = request["selection"]
+    run = intake.identifier(selection)
+    view = Store(env.database).inspect(run)
+    if view["request"] != request or not valid_request(env, request, view["receipt"], run):
+        raise ValueError("Submission or local authority changed. Inspect the saved records.")
+    if candidate(env) != request["release"]:
+        raise ValueError("Candidate changed. Inspect the original experiment.")
+    current = capture(
+        env,
+        Namespace(
+            plan=selection["plans"][0],
+            tickets=selection["tickets"],
+            file=list(selection["files"]),
+            target=selection["targets"],
+        ),
+    )
+    if current != selection:
+        raise ValueError("Approved inputs changed. Restore the exact selection.")
+    preview(env, current)
+
+
+def command(env: Environment, args: Namespace) -> JsonObject:
+    store = Store(env.database)
+    prefix = f"local://{env.identity}/runs/"
+    if args.operation == "inspect":
+        run = args.run.removeprefix(prefix)
+        if not re.fullmatch("[0-9a-f]{64}", run):
+            raise ValueError("Use a run ID or this environment's link")
+        view = store.inspect(run)
+        request: JsonObject = view["request"] or {}
+        files = request.get("selection", {}).get("files", {})
+        receipt: JsonObject = view["receipt"] or {}
+        if view["request"] is None:
+            blocker = "Missing submission request."
+            if receipt == intake.reservation(run, True):
+                action = "Preview and approve the same selection to complete the reservation."
+            else:
+                action = "Inspect private history. Do not resubmit or authorize Retry."
+        elif not receipt:
+            blocker = "Missing receipt."
+            action = "Inspect private history. Do not resubmit or authorize Retry."
+        elif not valid_request(env, request, receipt, run):
+            blocker = "Conflicting private submission."
+            action = "Inspect private history. Do not resubmit or authorize Retry."
+        elif receipt.get("stage") == "queued":
+            blocker = "Queued. Automatic dispatch is paused."
+            action = "Inspect the saved selection before requesting progress."
+        else:
+            blocker = receipt.get("blocker") or receipt.get("error") or "Activity uncertain."
+            action = "Check observations for the current execution before any replacement."
+        return dict(
+            run=run,
+            link=prefix + run,
+            **view,
+            files={name: base64.b64decode(data).decode() for name, data in files.items()},
+            blocker=blocker,
+            next_action=action,
+        )
+    selection = capture(env, args)
+    scope = preview(env, selection)
+    if args.operation == "preview":
+        return scope
+
+    def approve() -> tuple[str, JsonObject]:
+        if args.approve != scope["digest"]:
+            raise ValueError(
+                "Run local preview and approve the exact selection with --approve DIGEST"
+            )
+        return candidate(env), destinations(env, selection)
+
+    run = cli.automated(
+        store, selection, approve, expected_destinations=destinations(env, selection)
+    )
+    if args.disconnect:
+        raise SystemExit("Disconnected after saving the submission")
+    return dict(run=run, link=prefix + run)
