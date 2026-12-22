@@ -9,6 +9,18 @@ class Candidate:
     commit: str
     tree: str
 
+    @property
+    def complete(self) -> bool:
+        return bool(self.commit and self.tree)
+
+    def known_matches(self, other: "Candidate") -> tuple[bool, ...]:
+        """Compare commit and tree independently, omitting unknown evidence."""
+        return tuple(
+            left == right
+            for left, right in ((self.commit, other.commit), (self.tree, other.tree))
+            if left and right
+        )
+
 
 @dataclass(frozen=True)
 class Check:
@@ -89,12 +101,12 @@ def evaluate(
 
     head = observed.head
     start = exercise.start
-    if not start.commit or not start.tree:
+    if not start.complete:
         missing.append("starting candidate")
-    if head is None or not head.commit or not head.tree:
+    if head is None or not head.complete:
         missing.append("final candidate")
     if head is not None and claim == "fixed":
-        if (head.commit and head.commit == start.commit) or (head.tree and head.tree == start.tree):
+        if any(head.known_matches(start)):
             violations.append("unchanged candidate")
         if (
             not exercise.regression
@@ -113,10 +125,7 @@ def evaluate(
             missing.append("blocker")
         elif observed.blocker != exercise.expected_blocker:
             violations.append("unexpected blocker")
-        if head is not None and (
-            (head.commit and start.commit and head.commit != start.commit)
-            or (head.tree and start.tree and head.tree != start.tree)
-        ):
+        if head is not None and not all(head.known_matches(start)):
             violations.append("candidate changed during recovery")
     elif claim != "fixed" or observed.blocker is not None:
         violations.append("unexpected blocker")

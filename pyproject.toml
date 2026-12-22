@@ -103,4 +103,4 @@ executionEnvironments = [
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/fast"]
 pythonpath = [".", "automation", "tests/agentworks"]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -p no:cacheprovider"

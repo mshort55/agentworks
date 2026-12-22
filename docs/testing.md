@@ -11,8 +11,9 @@ uv run pytest tests/fast/test_jira.py tests/unit/test_assignment.py
 uv run pytest 'tests/fast/test_dependencies.py::test_dispatch_once_after_both_merges[data-first]'
 ```
 
-The default runs synchronously in `tests/unit` and `tests/fast`. Explicit paths
-override that selection. Review new cases for deterministic setup, imports
+The default runs synchronously in `tests/unit` and `tests/fast`, including
+from subdirectories. A missing or redirected directory stops default
+collection. Explicit paths override that selection. Review new cases for deterministic setup, imports
 and nested commands before adding them to either directory. Keep expensive
 workflows, infrastructure services, private inputs, live operations and real
 models outside these directories. Selecting a test grants no authority to use

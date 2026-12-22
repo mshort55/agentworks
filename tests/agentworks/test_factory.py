@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from hashlib import sha256
@@ -21,6 +22,14 @@ if TYPE_CHECKING:
     from test_readiness import Readiness
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+# Staged verifier workers start in tests/agentworks without the checkout on sys.path.
+sys.path.insert(0, str(ROOT))
+try:
+    from tools.inputs import inputs
+finally:
+    sys.path.pop(0)
 
 
 class Installations:
@@ -59,15 +68,8 @@ class Installations:
     def _stage_inputs() -> bytes:
         """Bind reuse to staged sources, Worker skills and synthetic service inputs."""
         digest = sha256()
-        for directory in ("bin", "automation", "skills", "tests/agentworks"):
-            for path in sorted((ROOT / directory).rglob("*")):
-                if "__pycache__" in path.parts:
-                    continue
-                if path.is_symlink():
-                    raise ValueError("Unsafe installation input")
-                if path.is_file():
-                    digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
-                    digest.update(sha256(path.read_bytes()).digest())
+        for item in inputs(ROOT, "bin", "automation", "skills", "tests/agentworks"):
+            digest.update(item.identity())
         return digest.digest()
 
     @staticmethod
