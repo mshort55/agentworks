@@ -365,7 +365,7 @@ def main() -> int:
                 return 0
             if args.command == "reconcile":
                 sys.path.insert(0, str(local.candidate / "automation"))
-                from agentworks.roles import reconcile
+                from agentworks.roles import publication_history
 
                 os.environ.clear()
                 os.environ.update(client)
@@ -379,7 +379,8 @@ def main() -> int:
                     operation="draft",
                     pr=None,
                 )
-                print(reconcile(["timeout", "10"], permission))
+                head, match = publication_history(["timeout", "10"], permission)
+                print(json.dumps(dict(head=head, draft=match["html_url"] if match else None)))
                 return 0
             command = ["gh", "api", args.endpoint, "-X", args.X]
             if args.paginate:

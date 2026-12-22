@@ -384,7 +384,14 @@ def reply(task: JsonObject, publication: JsonObject) -> JsonObject:
 def reconcile(
     run: list[str], permission: JsonObject, *, saved: JsonObject | None = None
 ) -> str | None:
-    """Read all matching refs and PRs from gh, including closed PRs."""
+    tip, _ = publication_history(run, permission, saved=saved)
+    return tip
+
+
+def publication_history(
+    run: list[str], permission: JsonObject, *, saved: JsonObject | None = None
+) -> tuple[str | None, JsonObject | None]:
+    """Check all matching refs and PRs, including closed PRs, and return the tip and match."""
     import json
     import subprocess
     from urllib.parse import quote
@@ -437,4 +444,4 @@ def reconcile(
             or (p["operation"] == "draft" and (saved or not p["pr"]) and pr["draft"] is not True)
         ):
             raise ValueError("Wrong PR or branch. Reconcile before writing")
-    return tip
+    return tip, matches[0] if matches else None

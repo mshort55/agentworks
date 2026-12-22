@@ -326,6 +326,40 @@ def exercise(
     )
 
 
+def supervise(
+    local: Environment, evidence: Path, args: argparse.Namespace, result: dict[str, Any]
+) -> None:
+    # Fork before the loopback provider starts any threads. The supervisor
+    # inherits the lease and enforces the deadline even if the terminal dies.
+    report = evidence / "result.json"
+    supervisor = os.fork()
+    if not supervisor:
+        try:
+            os.setsid()
+            with open(os.devnull, "r+b") as detached:
+                for fd in (0, 1, 2):
+                    os.dup2(detached.fileno(), fd)
+            try:
+                exercise(local, evidence, args, result)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                result["error"] = str(exc)
+            report.write_text(json.dumps(result))
+        except BaseException:
+            os._exit(1)
+        os._exit(0)
+
+    while True:
+        try:
+            _, status = os.waitpid(supervisor, 0)
+            break
+        except KeyboardInterrupt:
+            os.kill(supervisor, signal.SIGINT)
+    if status:
+        result.update(status="failed", termination="uncertain", error="Lost Codex supervisor")
+    else:
+        result.update(json.loads(report.read_text()))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -362,11 +396,7 @@ def main() -> None:
             isolate()
             evidence = Path(tempfile.mkdtemp(dir=local.root, prefix="codex-"))
             result["evidence"] = str(evidence)
-            try:
-                exercise(local, evidence, args, result)
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-                result["error"] = str(exc)
-            (evidence / "result.json").write_text(json.dumps(result))
+            supervise(local, evidence, args, result)
     except (ValueError, OSError) as exc:
         result.update(status="failed", error=str(exc))
     print(json.dumps(result))

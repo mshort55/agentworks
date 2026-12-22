@@ -88,6 +88,14 @@ def test_lost_link_reply_and_rejected_write(tmp_path: Path) -> None:
     assert lost["error"] == "MCP link reply lost"
     assert jira(local, "get", key)["links"] == [pr]
     assert jira(local, "link", key, pr, fails=True)["error"] == "Gate refused update_issue"
+    after_retry = jira(local, "inspect")
+    assert [entry for entry in after_retry["gate"] if entry["operation"] == "link"] == [
+        dict(operation="link", target=key, value=pr, verdict="allowed"),
+        dict(operation="link", target=key, value=pr, verdict="refused"),
+    ]
+    assert [entry["status"] for entry in after_retry["history"] if entry["method"] == "PUT"] == [
+        204
+    ]
     rejected = jira(local, "link", key, second, "--fault", "reject", fails=True)
     assert rejected["error"] == "Jira rejected link"
     assert jira(local, "get", key)["links"] == [pr]
@@ -112,7 +120,7 @@ def test_cleanup_is_scoped_to_one_environment(tmp_path: Path) -> None:
     first.run("stop")
     assert jira(first, "inspect")["issues"]["ENG-1"]["summary"] == "Discard"
     first.run("reset")
-    assert jira(first, "inspect") == {"issues": {}, "history": []}
+    assert jira(first, "inspect") == {"issues": {}, "history": [], "gate": []}
     first.run("remove")
     assert jira(first, "inspect", fails=True)["error"] == "Run agentworks local start first"
     assert jira(second, "inspect") == before

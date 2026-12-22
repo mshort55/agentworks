@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tools import ROOT
 from tools.local import Environment
 
@@ -170,6 +172,39 @@ def test_interrupt_a_running_tool(tmp_path: Path) -> None:
             fcntl.flock(witness, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert witness.read() == "running\n"
             assert (Path(stopped["evidence"]) / "events.jsonl").is_file()
+
+
+def test_killed_launcher_preserves_lease_until_tool_deadline(tmp_path: Path) -> None:
+    env = start_environment(tmp_path)
+    marker = env.source / "active"
+    deadline = time.monotonic() + 5
+    with subprocess.Popen(
+        [sys.executable, "-SB", "-m", "tools.local_codex", "start", "--hold", "--timeout", "5"],
+        cwd=env.worktree,
+        stdout=subprocess.DEVNULL,
+    ) as client:
+        while not marker.exists() or not marker.stat().st_size:
+            assert time.monotonic() < deadline and client.poll() is None
+            time.sleep(0.02)
+        with marker.open() as witness:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(witness, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            client.kill()
+            client.wait(timeout=2)
+            for action in ("stop", "reset", "remove"):
+                with pytest.raises(BlockingIOError):
+                    env.run(action)
+            while True:
+                try:
+                    stopped = env.run("stop")
+                    break
+                except BlockingIOError:
+                    assert time.monotonic() < deadline + 3
+            assert stopped["termination"] == "verified"
+            fcntl.flock(witness, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert witness.read() == "running\n"
+            [result] = env.root.glob("codex-*/result.json")
+            assert json.loads(result.read_text())["status"] == "timeout"
 
 
 def test_incomplete_session_keeps_private_diagnostics(tmp_path: Path) -> None:
