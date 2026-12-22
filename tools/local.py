@@ -1,0 +1,381 @@
+"""Reduced local development environment. Only trusted checkout code runs here."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from tools import ROOT
+
+
+class Environment:
+    def __init__(self, worktree: Path) -> None:
+        self.worktree = worktree.resolve()
+        self.root = self.worktree / ".build/local"
+        self.home = self.root / "home"
+        scope = hashlib.sha256(os.fsencode(self.worktree)).hexdigest()[:12]
+        self.identity = f"developer-{scope}@example.invalid"
+        self._owner = self.root.parent / ".local-owner"
+        self.source = self.root / "source"
+        self.remote = self.root / "origin.git"
+        self.database = self.root / "runs.sqlite3"
+        self._record = self.root / "history.json"
+
+    @contextmanager
+    def locked(self) -> Generator[None]:
+        """Serialize local changes. Foreground probes keep the lease if a client dies."""
+        build = self.root.parent
+        build.mkdir(exist_ok=True, mode=0o700)
+        fd = os.open(build, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            parent = os.fstat(fd)
+            if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+                raise ValueError("Use an owned .build directory without shared write access")
+            if self.root.is_symlink() or self._owner.is_symlink():
+                raise ValueError("Refusing redirected local state")
+            if self.root.exists():
+                info = self.root.stat()
+                if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise ValueError("Use a private local environment")
+                if not self._owner.is_file() or self._owner.read_text() != self._ownership():
+                    raise ValueError("Refusing to modify an unowned local environment")
+            elif self._owner.exists():
+                # A previous remove may have finished deleting the tree before it died.
+                match json.loads(self._owner.read_text()):
+                    case [str(owner), int(), int()] if owner == str(self.worktree):
+                        pass
+                    case _:
+                        raise ValueError("Unexpected local ownership marker")
+            self._fd = fd
+            yield
+        finally:
+            os.close(fd)
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {
+            "HOME": str(self.home),
+            "CODEX_HOME": str(self.home / ".codex"),
+            "PATH": os.defpath,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+
+    def _seed(self) -> None:
+        self.home.mkdir(mode=0o700)
+        self.source.mkdir(mode=0o700)
+        (self.home / ".gitconfig").write_text(
+            f"[user]\n\tname = Local Developer\n\temail = {self.identity}\n"
+        )
+        (self.source / "plan.md").write_text("Deliver a local change for review.\n")
+        for command in (
+            ["init", "-b", "main", "--template="],
+            ["add", "plan.md"],
+            ["commit", "-m", "Seed local source"],
+            ["clone", "--bare", "--no-local", ".", str(self.remote)],
+            ["remote", "add", "origin", str(self.remote)],
+        ):
+            subprocess.run(
+                ["git", *command],
+                env=self.env
+                | {
+                    "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                    "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+                },
+                cwd=self.source,
+                check=True,
+                capture_output=True,
+                timeout=5,
+                pass_fds=(self._fd,),
+            )
+
+    def _probe(
+        self,
+        command: str,
+        args: list[str],
+        data: str,
+        processes: list[dict[str, object]],
+        *,
+        decline: bool = False,
+    ) -> str:
+        with subprocess.Popen(
+            [sys.executable, "-ISB", *args],
+            text=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            pass_fds=(self._fd,),
+            cwd=self.source,
+            env=self.env,
+        ) as child:
+            try:
+                output, error = child.communicate(data, timeout=5)
+            except BaseException:
+                child.kill()
+                raise
+        processes.append(
+            dict(
+                command=command,
+                pid=child.pid,
+                exited=True,
+                exit_code=child.returncode,
+                entrypoint_sha256=hashlib.sha256(Path(args[0]).read_bytes()).hexdigest(),
+                python=sys.version.split()[0],
+            )
+        )
+        if (
+            not output.strip()
+            or child.returncode != int(decline)
+            or (decline and error.strip() != "agentworks: Submission cancelled")
+        ):
+            raise ValueError(f"Failed local readiness check for {command}")
+        return output.strip()
+
+    def _history(self) -> list[dict[str, Any]]:
+        if self._record.exists():
+            return json.loads(self._record.read_bytes())
+        return []
+
+    @property
+    def candidate(self) -> Path:
+        history = self._history()
+        if not history:
+            raise ValueError("Run agentworks local start first")
+        path = Path(history[-1]["candidate"])
+        if path.parent != self.root / "candidates" or path.resolve() != path:
+            raise ValueError("Refusing redirected candidate")
+        return path
+
+    def require_ready(self) -> dict[str, Any]:
+        """Under locked(), check the active candidate before starting local work."""
+        result = self._operate("status")
+        if not result["ready"]:
+            raise ValueError(result.get("blocker", "Run agentworks local start first"))
+        return result
+
+    def _experiment(self, operation: str) -> dict[str, Any]:
+        experiment = uuid.uuid4().hex
+        candidate = self.root / "candidates" / experiment
+        code, skills = snapshot(self.worktree, candidate)
+        available = sorted(p.parent.name for p in (candidate / "skills").glob("*/SKILL.md"))
+        processes: list[dict[str, object]] = []
+        self._probe(
+            "agentworks submit (declined)",
+            [
+                str(candidate / "bin/agentworks"),
+                "submit",
+                "--plan",
+                "plan.md",
+                "--file",
+                "plan.md",
+                "--target",
+                "local/source",
+            ],
+            "n\n",
+            processes,
+            decline=True,
+        )
+        advice = self._probe(
+            "ask-agentworks/recommend.py",
+            [
+                str(candidate / "skills/ask-agentworks/recommend.py"),
+            ],
+            json.dumps(dict(intent="plan", skills=available)),
+            processes,
+        )
+        for process in processes:
+            process.update(code=code, skills=skills)
+        return dict(
+            operation=operation,
+            identity=self.identity,
+            limits="Reset cannot undo external effects or model charges.",
+            experiment=experiment,
+            ready=True,
+            mode="reduced",
+            advice=advice,
+            home=str(self.home),
+            source=str(self.source),
+            remote=str(self.remote),
+            candidate=str(candidate),
+            processes=processes,
+            available_skills=available,
+            observed_skill_use=[],
+            substitutions={"identity": "synthetic", "origin": "local bare Git repository"},
+            unavailable=["Docker", "OpenShell", "GitHub", "Jira", "Codex", "Actions"],
+        )
+
+    def _ownership(self) -> str:
+        info = self.root.stat()
+        return json.dumps([str(self.worktree), info.st_dev, info.st_ino])
+
+    def run(self, operation: str) -> dict[str, Any]:
+        with self.locked():
+            return self._operate(operation)
+
+    def _operate(self, operation: str) -> dict[str, Any]:
+        if operation in {"reset", "remove"}:
+            if self.root.exists():
+                shutil.rmtree(self.root)
+            self._owner.unlink(missing_ok=True)
+            if operation == "remove":
+                return {"removed": True}
+        paths = (
+            self.home,
+            self.source,
+            self.remote,
+            self.database,
+            self._record,
+            self.root / "candidates",
+        )
+        if any(path.is_symlink() for path in paths):
+            raise ValueError("Refusing redirected local state")
+        history = self._history()
+        if operation == "logs":
+            return {"history": history}
+        if not history:
+            if operation not in {"start", "reset"}:
+                raise ValueError("Run agentworks local start first")
+            if self.root.exists() or self._owner.exists():
+                raise ValueError("Incomplete environment. Inspect before agentworks local remove.")
+            self.root.mkdir(mode=0o700)
+            with self._owner.open("x") as marker:
+                marker.write(self._ownership())
+            self._seed()
+        previous = history[-1] if history else None
+        if not previous or operation == "refresh":
+            history.append(self._experiment(operation))
+        elif operation == "stop" and previous["ready"]:
+            history.append(
+                previous | dict(operation=operation, ready=False, termination="verified")
+            )
+        elif operation == "start" and not previous["ready"]:
+            new = previous | dict(operation=operation, ready=True)
+            new.pop("termination")
+            history.append(new)
+        if previous is not history[-1]:
+            pending = self._record.with_suffix(".tmp")
+            pending.unlink(missing_ok=True)
+            with pending.open("x") as file:
+                json.dump(history, file)
+            pending.replace(self._record)
+        result = history[-1]
+        code, skills = snapshot(self.worktree)
+        loaded = result["processes"][0]
+        if result["ready"]:
+            if snapshot(self.candidate) != (loaded["code"], loaded["skills"]):
+                result.update(
+                    ready=False, blocker="Candidate changed. Run agentworks local refresh."
+                )
+            elif not all(p.is_dir() for p in (self.home, self.source / ".git", self.remote)):
+                result.update(
+                    ready=False, blocker="Missing disposable inputs. Inspect before reset."
+                )
+        result["stale"] = [
+            key for key, digest in (("code", code), ("skills", skills)) if loaded[key] != digest
+        ]
+        return result
+
+
+def snapshot(root: Path, destination: Path | None = None) -> tuple[str, str]:
+    code = hashlib.sha256()
+    skills = hashlib.sha256()
+    for name in ("bin", "automation", "skills"):
+        folder = root / name
+        if folder.is_symlink():
+            raise ValueError("Use regular directories in the local candidate")
+        digest = skills if name == "skills" else code
+        for path in sorted(folder.rglob("*")):
+            if "__pycache__" in path.parts:
+                continue
+            if path.is_symlink():
+                raise ValueError("Use regular files in the local candidate")
+            if path.is_file():
+                relative = path.relative_to(root)
+                data = path.read_bytes()
+                executable = bool(path.stat().st_mode & 0o111)
+                digest.update(
+                    bytes([executable])
+                    + os.fsencode(relative)
+                    + b"\0"
+                    + hashlib.sha256(data).digest()
+                )
+                if destination:
+                    target = destination / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    target.chmod(0o700 if executable else 0o600)
+    return code.hexdigest(), skills.hexdigest()
+
+
+def display(result: dict[str, Any]) -> None:
+    if "history" in result:
+        for event in result["history"]:
+            display(event)
+        return
+    if "error" in result or "removed" in result:
+        print(result.get("error", "Removed local environment."))
+        if "termination" in result:
+            print(f"Termination {result['termination']}")
+        return
+    state = "ready" if result["ready"] else "unavailable"
+    print(f"{result['operation']} · {result['mode']} · {state} · experiment {result['experiment']}")
+    if result.get("stale"):
+        print(f"stale {', '.join(result['stale'])}. Run agentworks local refresh to use edits.")
+    if "termination" in result:
+        print(f"Termination {result['termination']}")
+    if "blocker" in result:
+        print(result["blocker"])
+    for field in ("candidate", "home", "source", "remote", "identity"):
+        print(f"{field}  {result[field]}")
+    for proc in result["processes"]:
+        print(f"PID {proc['pid']}  {proc['command']} exited {proc['exit_code']}")
+        print(f"  Python {proc['python']} entry point {proc['entrypoint_sha256']}")
+        print(f"  code {proc['code']}  skills {proc['skills']}")
+    print("Available skills  " + ", ".join(result["available_skills"]))
+    print("Observed skill use  " + (", ".join(result["observed_skill_use"]) or "none"))
+    print("Substitutions  " + ", ".join(result["substitutions"].values()))
+    print("Unavailable  " + ", ".join(result["unavailable"]))
+    print(result["advice"])
+    print(result["limits"])
+
+
+def main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(
+        prog="agentworks local",
+        description="Start a reduced development environment for this trusted worktree.",
+        epilog="Start previews a local submission and declines it. Refresh stages edits as a "
+        "new experiment. Stop preserves state. Reset replaces all disposable data. Remove "
+        "destroys it. These controls do not manage external effects or model charges.",
+    )
+    parser.add_argument(
+        "operation", choices=["start", "status", "logs", "refresh", "reset", "stop", "remove"]
+    )
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    environment = Environment(ROOT)
+    try:
+        result = environment.run(args.operation)
+    except BlockingIOError:
+        result = {
+            "error": "Local environment is busy. Check again before cleanup.",
+            "termination": "uncertain",
+        }
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        result = {"error": str(exc)}
+    if args.json:
+        print(json.dumps(result))
+    else:
+        display(result)
+    if "error" in result:
+        raise SystemExit(1)
