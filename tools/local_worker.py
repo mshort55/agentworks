@@ -36,6 +36,10 @@ def main() -> None:
                 os._exit(0)
             store.observe(result["run"], dict(kind="child", pid=pid, **identity))
         result.update(outcome="complete", evidence=task["plan"])
+    elif "clients" in task:
+        from tools.local_delivery import perform
+
+        perform(task)
     else:
         result.update(
             outcome="wait",

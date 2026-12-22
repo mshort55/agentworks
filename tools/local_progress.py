@@ -30,6 +30,8 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
         plan=plan,
         lease=env.lease,
     )
+    if ticket == "ui" and env.scripted:
+        task.update(clients=env.scripted)
     script = "local_worker.py" if ticket else "local_supervisor.py"
     with subprocess.Popen(
         [sys.executable, "-ISB", Path(__file__).with_name(script)],
@@ -166,9 +168,12 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         return
     node: JsonObject
     if ticket:
+        stages = ("implement", "prerequisite", "release")
+        if env.scripted and ticket == "ui":
+            stages += ("verify", "draft", "review")
         if (
             previous["status"] != "queued"
-            or previous["stage"] not in ("implement", "prerequisite", "release")
+            or previous["stage"] not in stages
             or previous["item"]["id"] != ticket
             or previous.get("run") != run
         ):
@@ -184,6 +189,12 @@ def advance(env: Environment, run: str, ticket: str) -> None:
                 previous = updated
             if not previous["released"]:
                 return
+        if (
+            ticket == "ui"
+            and request["selection"].get("tickets") == "delivery.json"
+            and not env.scripted
+        ):
+            return
         node = dict(previous, status="running")
         claim_barrier(env, ticket, view["version"])
     elif previous.get("stage") == "validate" and previous.get("status") == "running":
@@ -265,6 +276,12 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
             local_dependencies.require_current(env, dispatched, scope["tickets"])
         with execute(env, dispatched, ticket, plan) as raw:
             accepted = deepcopy(dispatched)
+            if env.scripted and ticket == "ui":
+                accepted.update(
+                    issue=dict(key=node["item"]["key"], visibility="90001"),
+                    destinations={"local/source": {"visibility": "90001"}},
+                    targets=["local/source"],
+                )
             results.accept(accepted, raw)
             if accepted["stage"] == "validated":
                 if accepted["plan"] != scope["tickets"]:
@@ -302,7 +319,7 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
 
 def progress(env: Environment, *, automatic: bool = False) -> JsonObject:
     store = Store(env.database)
-    runs = store.runs()
+    runs = [env.scripted["run"]] if env.scripted else store.runs()
     errors: list[str] = []
     for run in runs:
         try:
@@ -315,6 +332,11 @@ def progress(env: Environment, *, automatic: bool = False) -> JsonObject:
                     if automatic and env.paused.exists():
                         break
                     advance(env, run, ticket)
+                    if env.scripted and ticket == "ui":
+                        for stage in ("verify", "draft", "review"):
+                            node = store.inspect(run)["receipt"]["issues"][ticket]
+                            if node["stage"] == stage and node["status"] == "queued":
+                                advance(env, run, ticket)
         except ValueError as exc:
             view = store.inspect(run)
             notice = dict(kind="blocked", version=view["version"], reason=str(exc))

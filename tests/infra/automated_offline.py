@@ -1,0 +1,258 @@
+"""Explicit reduced Automated exercise. Linux, Codex, gh and a dedicated Jira adapter."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.connected.test_local import checkout, local
+from tests.connected.test_local_progress import wait_for
+from tests.connected.test_local_recovery import interrupt
+from tests.connected.test_local_run import client
+from tests.infra.test_local_guided import git, jira_writes, run
+from tools import ROOT
+from tools.local import Environment
+from tools.local_effects import Provider
+from tools.local_run import Store
+
+
+def prepare(env: Environment) -> str:
+    [item] = json.loads((env.source / "tickets.json").read_text())
+    tickets = [dict(item, id=name, pr=name) for name in ("api", "data")]
+    tickets.append(
+        dict(
+            item,
+            id="ui",
+            type="Bug",
+            key="ENG-1",
+            verified=True,
+            title="Show the page count",
+            outcome="Add page.txt containing Page 1 of 2",
+            pr="Display pagination",
+            branch="fix/pages",
+            depends_on=["merge:api", "merge:data"],
+            required_checks=["check page.txt"],
+        )
+    )
+    (env.source / "delivery.json").write_text(json.dumps(tickets))
+    (env.source / "plan.md").write_text(
+        "Simulate API and data merges. Fix ENG-1, link its draft and comment on the tested change.\n"
+    )
+    preview = client(env.worktree, "preview", "--tickets", "delivery.json")
+    assert preview["tickets"] == tickets
+    assert preview["files"]["plan.md"] == (env.source / "plan.md").read_text()
+    return preview["digest"]
+
+
+def test_review_scripted_scope(tmp_path: Path) -> None:
+    env = Environment(checkout(tmp_path / "candidate"))
+    local(env.worktree, "start")
+    prepare(env)
+
+
+def progress(
+    env: Environment, digest: str, *, error: str = "", python: str | None = None
+) -> dict[str, Any]:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-ISB",
+            env.worktree / "bin/agentworks",
+            "local",
+            "progress",
+            "--scripted",
+            digest,
+            "--jira-python",
+            python or os.environ["AGENTWORKS_JIRA_PYTHON"],
+            "--json",
+        ],
+        cwd=env.worktree,
+        env=env.env | {"PATH": os.environ["PATH"]},
+        timeout=90,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(bool(error)), (result.stdout, result.stderr)
+    report = json.loads(result.stdout)
+    if error:
+        assert error in report["error"]
+    return report
+
+
+def submitted(repo: Path) -> tuple[Environment, str]:
+    env = Environment(checkout(repo))
+    fixture = Path("tests/agentworks/acceptance/loopback.py")
+    (repo / fixture.parent).mkdir(parents=True)
+    shutil.copyfile(ROOT / fixture, repo / fixture)
+    cold = time.monotonic()
+    state = local(repo, "start")
+    warm = time.monotonic()
+    assert state["ready"] and state["mode"] == "reduced"
+    assert local(repo, "start") == state
+    print(
+        json.dumps(
+            dict(
+                reduced_cold_s=warm - cold,
+                reduced_warm_s=time.monotonic() - warm,
+                snapshot=state["snapshot"],
+            )
+        )
+    )
+    local(repo, "pause")
+    digest = prepare(env)
+    drop_args = ["submit", "--tickets", "delivery.json", "--approve", digest, "--disconnect"]
+    result = subprocess.run(
+        [sys.executable, "-ISB", repo / "bin/agentworks", "local", *drop_args],
+        env={},
+        capture_output=True,
+        timeout=5,
+    )
+    assert result.returncode and b"Disconnected after saving" in result.stderr
+    saved = client(repo, "inspect", digest)
+    assert client(repo, "submit", "--tickets", "delivery.json")["link"] == saved["link"]
+    assert saved == client(repo, "inspect", saved["link"]) == client(repo, "inspect", digest)
+    assert "paused" in saved["blocker"] and not saved["observations"]
+    return env, digest
+
+
+def test_missing_adapter_and_changed_approval_stop_before_clients(tmp_path: Path) -> None:
+    env, digest = submitted(tmp_path / "candidate")
+    progress(env, digest, error="adapter", python="/absent")
+    (env.source / "delivery.json").write_text("[]")
+    progress(env, digest, error="Approved inputs changed")
+    assert not client(env.worktree, "inspect", digest)["observations"]
+    assert not run(env, "github", "history")
+    assert not jira_writes(env)
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
+    began = time.monotonic()
+    env, digest = submitted(tmp_path / "candidate")
+    repo = env.worktree
+    neighbor, other = submitted(tmp_path / "neighbor")
+    untouched = client(neighbor.worktree, "inspect", other)
+    initial = git(neighbor, neighbor.remote, "show-ref")
+    assert env.identity != neighbor.identity
+    assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
+    original = client(repo, "inspect", digest)
+    if interrupted:
+        first = interrupt(env, digest)
+        stopped = client(repo, "inspect", digest)
+        assert stopped["receipt"]["execution"] == first and "progress" in stopped["next_action"]
+    local(repo, "progress")
+    client(repo, "merge", digest, "api")
+    local(repo, "progress")
+    before = client(repo, "inspect", digest)
+    assert "data" in before["blocker"]
+    assert not any(e.get("ticket") == "ui" and e["kind"] == "start" for e in before["observations"])
+    merge = client(repo, "merge", digest, "data")
+    try:
+        local(repo, "resume")
+        wait_for(repo, digest, "release", "ui")
+        local(repo, "pause")
+    finally:
+        local(repo, "stop")
+    local(repo, "start")
+    eligible = client(repo, "inspect", digest)
+    assert "--scripted" in eligible["next_action"]
+    assert not any(e.get("ticket") == "ui" and e["kind"] == "claim" for e in eligible["attempts"])
+    start = time.monotonic()
+    report = progress(env, digest)
+    saved = client(repo, "inspect", digest)
+    assert saved["request"] == original["request"] and saved["link"] == original["link"]
+    assert report["mode"] == "reduced" and report["full_local"] == "blocked"
+    assert "OpenShell" in report["unavailable"] and "Docker" in report["unavailable"]
+    assert "hosted" in report["unverified"]
+    assert set(report["observed_clients"]) == {"gh", "jira", "codex"}
+    print(json.dumps(dict(report=report, elapsed_to_draft_inspection_s=time.monotonic() - start)))
+    ui = saved["receipt"]["issues"]["ui"]
+    change = ui["implementation"]
+    assert change["start"] == merge["merge"]
+    assert change["tested"] == git(env, env.source, "rev-parse", "fix/pages")
+    assert git(env, env.source, "show", "fix/pages:page.txt") == "Page 1 of 2"
+    assert run(env, "jira", "inspect")["issues"]["ENG-1"]["status"]["name"] == "In Progress"
+    assert ui["verification"]["tested"] == change["tested"]
+    draft = ui["draft"]
+    assert draft["tested"] == change["tested"]
+    published = tmp_path / "published"
+    git(env, env.source, "clone", "--no-local", "-b", "fix/pages", str(env.remote), str(published))
+    assert git(env, published, "rev-parse", "HEAD") == change["tested"]
+    assert git(env, published, "rev-parse", "HEAD^") == merge["merge"]
+    assert git(env, published, "diff", "--name-only", "HEAD^", "HEAD") == "page.txt"
+    assert (published / "page.txt").read_bytes() == b"Page 1 of 2\n"
+    assert run(env, "jira", "inspect")["issues"]["ENG-1"]["customfield_10875"] == draft["pr"]
+    progress(env, digest)
+    assert client(repo, "inspect", saved["link"]) == saved
+    history = run(env, "github", "history")
+    assert [(w["method"], w["actor"], w["outcome"]) for w in history] == [
+        ("push", "author", "accepted"),
+        ("POST", "author", "accepted"),
+        ("POST", "reviewer", "accepted"),
+    ]
+    assert history[0]["sha"] == change["tested"] and history[0]["branch"] == "fix/pages"
+    assert history[1]["pull"]["draft"] and history[1]["pull"]["merged_at"] is None
+    assert history[2]["review"]["commit_id"] == change["tested"]
+    assert history[2]["review"]["state"] == "COMMENTED"
+    assert "final review" in saved["next_action"]
+    assert "merge" in saved["next_action"] and "issue closure" in saved["next_action"]
+    assert [(w["actor"], w["method"], w["status"]) for w in jira_writes(env)] == [
+        ("developer", "POST", 201),
+        ("developer", "POST", 204),
+        ("developer", "PUT", 204),
+    ]
+    starts = [e for e in saved["observations"] if e["kind"] == "start"]
+    validations = [e["execution"] for e in starts if e["ticket"] == ""]
+    assert len(validations) == 1 + int(interrupted)
+    assert Provider(env, digest).inspect()["attempts"] == [validations[0]]
+    assert [e["stage"] for e in starts if e["ticket"] == "ui"] == [
+        "implement",
+        "verify",
+        "draft",
+        "review",
+    ]
+    assert [e["ticket"] for e in starts if e["ticket"] in ("api", "data")] == ["api", "data"]
+    assert len({e["execution"] for e in starts}) == len(starts)
+    for kind in ("claim", "dispatch"):
+        for collection in ("attempts", "progress"):
+            assert [e["execution"] for e in saved[collection] if e["kind"] == kind] == [
+                e["execution"] for e in starts
+            ]
+    [codex] = [e for e in saved["observations"] if e["kind"] == "codex"]
+    assert codex["client"].startswith("codex-cli") and codex["interfaces"] == ["lo"]
+    assert codex["termination"] == "verified" and codex["adapter"]["jira-mcp-server"]
+    local(repo, "remove")
+    assert not env.root.exists()
+    assert client(neighbor.worktree, "inspect", other) == untouched
+    assert git(neighbor, neighbor.remote, "show-ref") == initial
+    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
+    local(neighbor.worktree, "remove")
+    print(
+        json.dumps(
+            dict(
+                total_s=time.monotonic() - began,
+                external_wait_s=0,
+                inference_s=0,
+                interrupted=interrupted,
+            )
+        )
+    )
+
+
+def test_revoked_after_release_cannot_start_clients(tmp_path: Path) -> None:
+    env, digest = submitted(tmp_path / "candidate")
+    local(env.worktree, "progress")
+    for ticket in ("api", "data"):
+        client(env.worktree, "merge", digest, ticket)
+    local(env.worktree, "progress")
+    Store(env.database).observe(digest, dict(kind="revoked"))
+    progress(env, digest, error="Approval revoked")
+    saved = client(env.worktree, "inspect", digest)
+    assert not any(e["kind"] == "start" and e["ticket"] == "ui" for e in saved["observations"])
+    assert not run(env, "github", "history") and not jira_writes(env)

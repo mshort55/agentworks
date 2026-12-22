@@ -22,7 +22,9 @@ from tools.inputs import inputs
 
 
 class Environment:
-    def __init__(self, worktree: Path) -> None:
+    def __init__(self, worktree: Path, *, inherited_lease: int = -1) -> None:
+        self._fd = inherited_lease
+        self.scripted: dict[str, str] | None = None
         self.worktree = worktree.resolve()
         self.root = self.worktree / ".build/local"
         self.home = self.root / "home"
@@ -442,6 +444,17 @@ def main(argv: list[str]) -> None:
     ):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        if name == "progress":
+            command.add_argument(
+                "--scripted",
+                metavar="RUN",
+                help="Exercise the approved delivery.json with scripted Codex, gh and Jira MCP. Reduced Linux workers only.",
+            )
+            command.add_argument(
+                "--jira-python",
+                type=Path,
+                help="Trusted dedicated Jira MCP interpreter for this invocation",
+            )
         if name == "merge":
             command.add_argument("run")
             command.add_argument(
@@ -478,7 +491,8 @@ def main(argv: list[str]) -> None:
         if args.operation in lifecycle:
             result = environment.run(args.operation)
         else:
-            with environment.locked(shared=True):
+            scripted = args.operation == "progress" and (args.scripted or args.jira_python)
+            with environment.locked(shared=not scripted):
                 if args.operation == "inspect":
                     environment.status()
                     root = environment.worktree
@@ -501,7 +515,14 @@ def main(argv: list[str]) -> None:
                 elif args.operation == "progress":
                     from tools import local_progress
 
-                    result = local_progress.progress(environment)
+                    if scripted:
+                        from tools.local_delivery import configure, report
+
+                        configure(environment, args.scripted, args.jira_python)
+                        result = local_progress.progress(environment)
+                        result.update(report(environment, args.scripted))
+                    else:
+                        result = local_progress.progress(environment)
                 else:
                     result = local_run.command(environment, args)
     except BlockingIOError:

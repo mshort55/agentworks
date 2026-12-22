@@ -89,7 +89,13 @@ def reconcile(env: Environment, node: JsonObject, tickets: list[JsonObject]) -> 
             raise ValueError(f"Prerequisite evidence changed for {upstream}")
         gates[upstream] = gate
     stage = dependencies.next_stage(node["item"], gates)
-    updated.update(stage=stage, released=stage == "implement")
+    if (
+        node.get("released")
+        and stage == "implement"
+        and node["stage"] in ("verify", "draft", "review")
+    ):
+        stage = node["stage"]
+    updated.update(stage=stage, released=stage not in ("prerequisite", "release"))
     if node.get("released") and updated != node:
         raise ValueError("Prerequisite release changed")
     return updated

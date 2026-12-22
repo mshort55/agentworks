@@ -23,7 +23,13 @@ def destinations(env: Environment, selection: intake.Selection) -> JsonObject:
         raise ValueError("Use synthetic local/REPOSITORY targets")
     return {
         name: dict(
-            selection=digest, base="main", push_target=name, project="LOCAL", owner=env.identity
+            selection=digest,
+            base="main",
+            push_target=name,
+            project="ENG"
+            if selection.get("tickets") == "delivery.json" and name == "local/source"
+            else "LOCAL",
+            owner=env.identity,
         )
         for name in selection["targets"]
     }
@@ -320,6 +326,20 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
             for ticket, node in receipt["issues"].items():
+                if (
+                    ticket == "ui"
+                    and request["selection"].get("tickets") == "delivery.json"
+                    and node.get("released")
+                ):
+                    if node.get("status") == "waiting":
+                        blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
+                    elif node.get("status") == "queued":
+                        blocker = "Scripted UI needs explicit offline client opt-in."
+                        action = f"Use local progress --scripted {run} --jira-python PATH."
+                    else:
+                        blocker = "Scripted UI activity uncertain."
+                        action = "Inspect worker and provider history before any further action."
+                    break
                 if node["stage"] == "prerequisite":
                     missing = [
                         name for name, gate in node["gates"].items() if not gate.get("merge")
