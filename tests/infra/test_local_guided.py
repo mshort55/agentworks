@@ -226,6 +226,11 @@ def test_lost_link_is_reused_and_review_requires_current_head(
     assert jira_writes(local) == [*before, link]
     issue = run(local, "jira", "get", "ENG-1")
     assert issue["status"] == "In Progress" and issue["links"] == [URL]
+    assert [
+        (entry["target"], entry["value"], entry["verdict"])
+        for entry in run(local, "jira", "inspect")["gate"]
+        if entry["operation"] == "link"
+    ] == [("ENG-1", URL, "allowed")]
 
 
 def test_altered_destination_and_changed_commit_cannot_use_prior_approval(
