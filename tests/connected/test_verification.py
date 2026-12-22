@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.verification_project import candidate, release_plan, run, verify
+from tests.verification_project import candidate, commit, release_plan, run, verify
 
 repo = pytest.fixture(candidate)
 
@@ -101,6 +101,8 @@ def test_rehearsal_executes_additional_release_checks_and_cannot_reuse_proof(rep
     assert report["state"] == "passed"
     assert report["expected"] == [
         "tests/unit/test_demo.py::test_demo",
+        "tests/fast/test_fast.py::test_fast",
+        "tests/connected/test_connected.py::test_connected",
         "tests/release/test_package.py::test_package",
     ]
     assert report["plan"] == hashlib.sha256(plan.read_bytes()).hexdigest()
@@ -154,18 +156,7 @@ def test_demo():
 
 def test_release_rejects_ambient_omissions(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (repo / "tests/unit/test_extra.py").write_text("def test_extra(): assert False\n")
-    run(repo, "git", "add", ".").check_returncode()
-    run(
-        repo,
-        "git",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "add required case",
-    ).check_returncode()
+    commit(repo)
     plan = release_plan(repo)
     monkeypatch.setenv("PYTEST_ADDOPTS", "--ignore=tests/unit/test_extra.py")
     report = verify(repo, "--release", str(plan))
