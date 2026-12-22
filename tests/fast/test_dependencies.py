@@ -19,7 +19,13 @@ PATH = "runs/example.json"
 TARGET = "team/app"
 
 
+class Interrupted(Exception):
+    """Stop the synthetic coordinator at a committed state."""
+
+
 class Actions(Repository):
+    stop_after: str | None = None
+
     def __init__(self, issues: JsonObject) -> None:
         super().__init__("dev")
         self.data = json.dumps(dict(stage="delivery", issues=issues)).encode()
@@ -33,17 +39,26 @@ class Actions(Repository):
         assert (path, sha) == (PATH, str(self.version))
         self.data = data
         self.version += 1
+        node = self.ui()
+        if (
+            node["stage"] == self.stop_after
+            and node["status"] == "queued"
+            and all("merge" in gate for gate in node["gates"].values())
+        ):
+            self.stop_after = None
+            raise Interrupted
         return str(self.version)
 
     def ui(self) -> JsonObject:
         return load_record(self.data)["issues"]["ui"]
 
 
+@pytest.mark.parametrize("stop_after", [None, "prerequisite", "implement", "changed-after-claim"])
 @pytest.mark.parametrize(
     "order", [("api", "data"), ("data", "api")], ids=["api-first", "data-first"]
 )
 def test_dispatch_once_after_both_merges(
-    order: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+    order: tuple[str, str], stop_after: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_RUN_ID", "1")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
@@ -76,6 +91,7 @@ def test_dispatch_once_after_both_merges(
         stage="prerequisite",
         status="queued",
         sandbox="test",
+        github="dev",
         history=[],
         recovery=False,
         issue=dict(key="TEST-3", visibility="private"),
@@ -84,6 +100,7 @@ def test_dispatch_once_after_both_merges(
         item=dict(id="ui", target=TARGET, type="Task", depends_on=["merge:api", "merge:data"]),
     )
     repo = Actions(issues)
+    repo.stop_after = stop_after
     dispatches: list[str] = []
 
     def execute(workspace: object, task: JsonObject, files: object, *, retained: object) -> bytes:
@@ -98,6 +115,11 @@ def test_dispatch_once_after_both_merges(
         )
         return json.dumps(reply).encode()
 
+    def before_launch(*args: object) -> None:
+        if stop_after == "changed-after-claim":
+            assert repo.ui()["status"] == "running"
+            pulls["data"]["merge_commit_sha"] = "f" * 40
+
     config = Mock()
     config.__getitem__ = Mock(return_value="synthetic")
     with (
@@ -106,7 +128,7 @@ def test_dispatch_once_after_both_merges(
             connect=Mock(),
             inspect=Mock(),
             inside=Mock(return_value=[]),
-            confirm_stopped=Mock(),
+            confirm_stopped=before_launch,
             execute=execute,
         ),
         patch.object(github, "api", side_effect=AssertionError("Unexpected GitHub request")),
@@ -123,6 +145,26 @@ def test_dispatch_once_after_both_merges(
             assert not dispatches
             pulls[name].update(state="closed", merged=True, merge_commit_sha=str(index) * 40)
             expected = [] if index == 1 else ["implement"]
+            if index == 2 and stop_after == "changed-after-claim":
+                portfolio.check_watch(repo, PATH, config, targets[name], {})
+                assert not dispatches
+                assert repo.ui()["status"] == "failed"
+                assert "Inspect" in repo.ui()["error"]
+                return
+            if index == 2 and stop_after:
+                with pytest.raises(Interrupted):
+                    portfolio.check_watch(repo, PATH, config, targets[name], {})
+                assert not dispatches
+                [watch] = watchers.targets(load_record(repo.data))
+                other = "data" if watch["portfolio_id"] == "api" else "api"
+                with (
+                    patch.dict(pulls[other], merge_commit_sha="c" * 40),
+                    pytest.raises(ValueError, match="prerequisite"),
+                ):
+                    portfolio.check_watch(repo, PATH, config, watch, {})
+                assert not dispatches and not repo.ui()["history"]
+                portfolio.check_watch(repo, PATH, config, watch, {})
+                assert dispatches == expected
             for _ in range(2):
                 portfolio.check_watch(repo, PATH, config, targets[name], {})
                 assert dispatches == expected

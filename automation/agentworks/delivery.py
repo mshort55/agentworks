@@ -195,6 +195,21 @@ def confirm_checkout(
         subprocess.run(git + ["merge-base", "--is-ancestor", start, result["tested"]], check=True)
 
 
+def require_dependencies(workspace: Workspace, repo: Store, path: str, record: JsonObject) -> None:
+    if record["stage"] != "implement" or not record["item"].get("depends_on"):
+        return
+    from . import dependencies
+    from .portfolio import IssueRepository
+
+    if not isinstance(repo, IssueRepository) or not record.get("released"):
+        raise ValueError("Inspect missing prerequisite release")
+    root = load_record(repo.repo.read(path)[0])
+    current = repo.current(root)
+    if any(current.get(k) != record.get(k) for k in ("item", "execution", "gates", "released")):
+        raise ValueError("Inspect superseded prerequisite release")
+    dependencies.verify(workspace, record, root["issues"])
+
+
 def dispatch(
     workspace: Workspace,
     record: JsonObject,
@@ -273,6 +288,7 @@ Use permission.prefix at the start of the Playground title and add permission.la
 Include playground.run, playground.scenario and reference on creation. Match all
 three, prefix and label through MCP before edits. Never reuse a different issue."""
     task = dict(record, goal=goal)
+    require_dependencies(workspace, repo, path, record)
     return gateway.execute(workspace, task, files, retained=sandbox)
 
 
@@ -367,6 +383,7 @@ def advance(
             record.pop("blocker", None)
         elif record["status"] != "queued":
             return
+        require_dependencies(workspace, repo, path, record)
         execution = uuid.uuid4().hex
         if fresh:
             record["sandbox"] = ownership.reserve(workspace, execution, "coding")

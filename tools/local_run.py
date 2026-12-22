@@ -250,6 +250,22 @@ def check_authority(env: Environment, request: JsonObject) -> JsonObject:
 def command(env: Environment, args: Namespace) -> JsonObject:
     store = Store(env.database)
     prefix = f"local://{env.identity}/runs/"
+    if args.operation == "merge":
+        from tools.local_dependencies import Pull
+
+        view = store.inspect(args.run)
+        if not view["request"] or not valid_request(
+            env, view["request"], view["receipt"], args.run
+        ):
+            raise ValueError("Inspect the saved submission before simulating a merge")
+        scope = check_authority(env, view["request"])
+        if not any(
+            e["kind"] == "accepted" and e.get("ticket") == args.ticket for e in view["progress"]
+        ):
+            raise ValueError("Wait for the synthetic ticket worker first")
+        merged = Pull(env, args.run, scope["tickets"], args.ticket).merge()
+        store.observe(args.run, dict(kind="merge-notification", ticket=args.ticket, **merged))
+        return merged
     if args.operation == "inspect":
         run = args.run.removeprefix(prefix)
         if not re.fullmatch("[0-9a-f]{64}", run):
@@ -280,12 +296,30 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         ]:
             blocker = reasons[-1]
             action = (
-                "Check the original selection and current authority before requesting progress."
+                "Inspect the prerequisite PRs and verified merges before requesting progress."
+                if "prerequisite" in blocker.lower()
+                else "Check the original selection and current authority before requesting progress."
             )
         elif receipt.get("stage") == "delivery":
             blockers = [node["blocker"] for node in receipt["issues"].values() if "blocker" in node]
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
+            for ticket, node in receipt["issues"].items():
+                if node["stage"] == "prerequisite":
+                    missing = [
+                        name for name, gate in node["gates"].items() if not gate.get("merge")
+                    ]
+                    blocker = f"{ticket} awaits prerequisite merges for {', '.join(missing)}."
+                    action = (
+                        f"Inspect the upstream work before simulating local merge {run} TICKET."
+                    )
+                    break
+                if node["stage"] == "release":
+                    blocker = f"{ticket} requires verified package installation after merge."
+                    action = (
+                        "Inspect the release condition. Local merges cannot prove installation."
+                    )
+                    break
         elif receipt.get("stage") == "queued":
             blocker = (
                 "Queued. Automatic dispatch is paused."

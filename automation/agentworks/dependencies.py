@@ -7,15 +7,90 @@ import re
 from typing import TYPE_CHECKING
 
 from . import gateway, integration, results
-from .contracts import load_record
+from .contracts import is_object, load_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from typing import Literal
 
     from .contracts import Config, JsonObject
+    from .gateway import Workspace
     from .github import Repository
     from .portfolio import IssueRepository
+
+
+def next_stage(item: JsonObject, gates: JsonObject) -> str:
+    """Decide from every approved edge, even after recording a release."""
+    stage = "implement"
+    for edge in item["depends_on"]:
+        condition, upstream = edge.split(":")
+        gate = gates.get(upstream, {})
+        if not gate.get("merge"):
+            return "prerequisite"
+        release = gate.get("release", {})
+        if condition == "release" and (
+            release.get("merge") != gate["merge"]
+            or release.get("installed") is not True
+            or release.get("contains_change") is not True
+        ):
+            stage = "release"
+    return stage
+
+
+def merged(draft: JsonObject, actual: JsonObject) -> str | None:
+    """Bind a merge to the expected PR, destination and base."""
+    base = actual.get("base")
+    if (
+        actual.get("html_url") != draft["pr"]
+        or not is_object(base)
+        or not is_object(repo := base.get("repo"))
+        or repo.get("full_name") != draft["destination"]
+        or base.get("ref") != draft["base"]
+    ):
+        raise ValueError("Unexpected prerequisite PR")
+    if actual.get("state") == "open":
+        return None
+    if actual.get("state") != "closed" or type(actual.get("merged")) is not bool:
+        raise ValueError("Unverified prerequisite state")
+    if not actual["merged"]:
+        return None
+    sha = actual.get("merge_commit_sha")
+    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Missing prerequisite merge commit")
+    return sha
+
+
+def verify(workspace: Workspace, node: JsonObject, issues: JsonObject) -> None:
+    """A saved release cannot authorize implementation on stale upstream evidence."""
+    from . import checks
+
+    gates = node.get("gates", {})
+    if not node.get("linked") or next_stage(node["item"], gates) != "implement":
+        raise ValueError("Inspect incomplete prerequisite evidence")
+    gateway.inspect(workspace, node["sandbox"], "coding")
+    command = gateway.inside(workspace, node["sandbox"])
+    for edge in node["item"]["depends_on"]:
+        condition, upstream = edge.split(":")
+        gate = gates[upstream]
+        issue = issues[upstream]
+        item = issue["item"]
+        draft = issue["draft"]
+        expected = gate.get("replacement", draft["pr"])
+        if (
+            gate["condition"] != condition
+            or gate.get("closed")
+            or gate.get("pr") != expected
+            or gate["target"] != draft["destination"]
+            or gate["base"] != draft["base"]
+            or gate["target"] != item["target"]
+            or gate["base"] != item["base"]
+        ):
+            raise ValueError("Inspect changed prerequisite destination")
+        draft = dict(draft, pr=expected)
+        source = checks.Source(command, dict(issue, draft=draft))
+        actual = source.fetch(source.root + "/pulls/" + source.number)
+        if merged(draft, actual) != gate["merge"]:
+            raise ValueError("Inspect changed prerequisite merge before Retry")
 
 
 def eligible(view: IssueRepository, path: str, config: Config, files: dict[str, str]) -> bool:
@@ -23,9 +98,13 @@ def eligible(view: IssueRepository, path: str, config: Config, files: dict[str, 
     node = load_record(data)
     if node["stage"] not in ("implement", "prerequisite") or not node["item"]["depends_on"]:
         return True
-    if node.get("released"):
-        return True
     issues = load_record(view.repo.read(path)[0])["issues"]
+    if node.get("released"):
+        if next_stage(node["item"], node.get("gates", {})) != "implement":
+            raise ValueError("Inspect incomplete prerequisite release")
+        if node.get("children") and node["status"] != "running":
+            verify(gateway.connect(config), node, issues)
+        return True
     gates = node.setdefault("gates", {})
     for edge in node["item"]["depends_on"]:
         condition, identity = edge.split(":")
@@ -49,14 +128,16 @@ def eligible(view: IssueRepository, path: str, config: Config, files: dict[str, 
         integration.run_step(gateway.connect(config), node, node, "links", files, save)
         if "linked" not in node:
             return False
-    if not all("merge" in gate for gate in gates.values()):
+    stage = next_stage(node["item"], gates)
+    if stage == "prerequisite":
         node.update(status="waiting")
         save()
         return False
-    if any(g["condition"] == "release" and not g.get("release") for g in gates.values()):
+    if stage == "release":
         node.update(stage="release", status="queued")
         integration.run_step(gateway.connect(config), node, node, "question", files, save)
         return False
+    verify(gateway.connect(config), node, issues)
     node.update(stage="implement", status="queued", released=True)
     save()
     return True
@@ -64,7 +145,19 @@ def eligible(view: IssueRepository, path: str, config: Config, files: dict[str, 
 
 def pending(root: JsonObject) -> Iterator[tuple[str, str, str]]:
     for identity, consumer in root.get("issues", {}).items():
-        if consumer["stage"] != "prerequisite" or not consumer.get("linked"):
+        if not consumer.get("linked"):
+            continue
+        # A coordinator can stop after the last merge or the release write.
+        # Retain one upstream watch until the consumer has claimed its work.
+        if (
+            consumer["stage"] in ("prerequisite", "implement")
+            and consumer["status"] == "queued"
+            and next_stage(consumer["item"], consumer["gates"]) != "prerequisite"
+        ):
+            upstream = next(iter(consumer["gates"]))
+            yield identity, upstream, consumer["gates"][upstream]["pr"]
+            continue
+        if consumer["stage"] != "prerequisite":
             continue
         for upstream, gate in consumer["gates"].items():
             source = root["issues"][upstream]
@@ -96,18 +189,9 @@ def observe(
     source = checks.Source(gateway.inside(workspace, consumer["sandbox"]), record)
     actual = source.fetch(source.root + "/pulls/" + source.number)
     draft = record["draft"]
-    if (
-        actual["html_url"] != url
-        or actual["base"]["repo"]["full_name"] != draft["destination"]
-        or actual["base"]["ref"] != draft["base"]
-    ):
-        raise ValueError("Unexpected dependency PR")
+    merge = merged(draft, actual)
     if actual["state"] == "open":
         return False
-    if actual["state"] != "closed" or type(actual["merged"]) is not bool:
-        raise ValueError("Unverified dependency state")
-    if actual["merged"] and not re.fullmatch("[0-9a-f]{40}", actual.get("merge_commit_sha") or ""):
-        raise ValueError("Missing merge commit")
     # An early manual closure also ends automated work on this PR.
     if not record.get("replacement_watch"):
         view = view_for(record["portfolio_id"])
@@ -126,11 +210,15 @@ def observe(
 
             files = controls.snapshot(repo, node)
         gate = node["gates"][upstream]
-        if gate.get("closed") or gate.get("merge") or node["stage"] != "prerequisite":
+        if gate.get("merge"):
+            if node["status"] == "queued" and node["stage"] in ("prerequisite", "implement"):
+                released.append(identity)
+            continue
+        if gate.get("closed") or node["stage"] != "prerequisite":
             continue
         gate.update(pr=url, at=results.timestamp())
-        if actual["merged"]:
-            gate["merge"] = actual["merge_commit_sha"]
+        if merge:
+            gate["merge"] = merge
             node.update(status="queued")
             view.put(path, json.dumps(node).encode(), sha)
             if eligible(view, path, config, files):
