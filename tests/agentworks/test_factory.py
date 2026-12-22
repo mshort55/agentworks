@@ -28,8 +28,11 @@ class Installations:
 
     def __init__(self) -> None:
         self._template: Readiness | None = None
+        self._inputs = b""
+        self._environment = b""
         self._started = 0.0
         self.builds = 0
+        self.misses = 0
         self.hits = 0
 
     def clear(self) -> None:
@@ -52,13 +55,41 @@ class Installations:
             raise
         return fixture
 
+    @staticmethod
+    def _stage_inputs() -> bytes:
+        """Bind reuse to staged sources, Worker skills and synthetic service inputs."""
+        digest = sha256()
+        for directory in ("bin", "automation", "skills", "tests/agentworks"):
+            for path in sorted((ROOT / directory).rglob("*")):
+                if "__pycache__" in path.parts:
+                    continue
+                if path.is_symlink():
+                    raise ValueError("Unsafe installation input")
+                if path.is_file():
+                    digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
+                    digest.update(sha256(path.read_bytes()).digest())
+        return digest.digest()
+
+    @staticmethod
+    def _credentials(template: Readiness) -> bytes:
+        return sha256(json.dumps(template.env, sort_keys=True).encode()).digest()
+
     def copy_to(self, home: Path) -> dict[str, str]:
         # Registry and permissions evidence use wall time and expire after one hour.
         now = time()
         template = self._template
-        if template is None or not 0 <= now - self._started < 1800:
+        inputs = self._stage_inputs()
+        if (
+            template is None
+            or not 0 <= now - self._started < 1800
+            or self._inputs != inputs
+            or self._environment != self._credentials(template)
+        ):
             self.clear()
+            self.misses += 1
             template = self._build()
+            self._inputs = inputs
+            self._environment = self._credentials(template)
             self._template = template
             self._started = now
             self.builds += 1
