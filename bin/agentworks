@@ -3,7 +3,14 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "automation"))
-from agentworks.cli import main  # noqa: E402 - load from the checkout path set above
+root = Path(__file__).resolve().parents[1]
+if sys.argv[1:2] == ["local"] and (root / "tools/local.py").is_file():
+    sys.path.insert(0, str(root))
+    from tools.local import main as local_main
 
-main()
+    local_main(sys.argv[2:])
+else:
+    sys.path.insert(0, str(root / "automation"))
+    from agentworks.cli import main
+
+    main()
