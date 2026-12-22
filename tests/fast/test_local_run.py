@@ -6,7 +6,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.fast.test_local import checkout, local
+from tools.local import Environment
+from tools.local_run import Store, check_authority
 
 
 def client(repo: Path, *args: str, status: int = 0) -> dict[str, Any]:
@@ -85,9 +89,6 @@ def test_lost_queued_reply_replays_without_writes_or_dispatch(tmp_path: Path) ->
 
 
 def test_active_replay_preserves_claim_without_inventing_a_start(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store
-
     repo = checkout(tmp_path / "checkout")
     local(repo, "start")
     run = client(repo, "preview")["digest"]
@@ -118,9 +119,6 @@ def test_active_replay_preserves_claim_without_inventing_a_start(tmp_path: Path)
 
 
 def test_only_exact_queued_reservation_is_repairable_after_approval(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store
-
     repo = checkout(tmp_path / "checkout")
     local(repo, "start")
     run = client(repo, "preview")["digest"]
@@ -138,9 +136,6 @@ def test_only_exact_queued_reservation_is_repairable_after_approval(tmp_path: Pa
 
 
 def test_missing_active_request_stops_without_attempting_repair(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store
-
     repo = checkout(tmp_path / "checkout")
     local(repo, "start")
     run = client(repo, "preview")["digest"]
@@ -153,17 +148,19 @@ def test_missing_active_request_stops_without_attempting_repair(tmp_path: Path) 
     assert client(repo, "inspect", run) == before
 
 
-def test_conflicting_saved_destination_cannot_be_replayed_or_repaired(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store
-
+@pytest.mark.parametrize(
+    ("field", "value"), [("selection", "0" * 64), ("push_target", "foreign/target")]
+)
+def test_conflicting_saved_destination_cannot_be_replayed_or_repaired(
+    tmp_path: Path, field: str, value: str
+) -> None:
     repo = checkout(tmp_path / "checkout")
     local(repo, "start")
     run = client(repo, "preview")["digest"]
     client(repo, "submit", "--approve", run)
     saved = client(repo, "inspect", run)
     request = saved["request"]
-    request["destinations"]["local/source"]["selection"] = "0" * 64
+    request["destinations"]["local/source"][field] = value
     local(repo, "reset")
     store = Store(Environment(repo).database)
     store.create_once(f"runs/{run}.json", json.dumps(saved["receipt"]).encode())
@@ -175,9 +172,6 @@ def test_conflicting_saved_destination_cannot_be_replayed_or_repaired(tmp_path: 
 
 
 def test_changed_inputs_and_candidate_block_progress_until_restored(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store, check_authority
-
     repo = checkout(tmp_path / "checkout")
     state = local(repo, "start")
     source = Path(state["source"])
@@ -195,34 +189,9 @@ def test_changed_inputs_and_candidate_block_progress_until_restored(tmp_path: Pa
             file.write("\n# edited")
         if path != plan:
             local(repo, "refresh")
-        with env.locked():
-            try:
-                check_authority(env, request)
-            except ValueError as exc:
-                assert "changed" in str(exc)
-            else:
-                raise AssertionError("Stale submission remained authorized")
+        with env.locked(), pytest.raises(ValueError, match="changed"):
+            check_authority(env, request)
         plan.write_bytes(original)
-
-
-def test_same_digest_does_not_authorize_another_destination(tmp_path: Path) -> None:
-    from tools.local import Environment
-    from tools.local_run import Store
-
-    repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
-    run = client(repo, "preview")["digest"]
-    client(repo, "submit", "--approve", run)
-    saved = client(repo, "inspect", run)
-    request = saved["request"]
-    request["destinations"]["local/source"]["push_target"] = "foreign/target"
-    local(repo, "reset")
-    store = Store(Environment(repo).database)
-    store.create_once(f"runs/{run}.json", json.dumps(saved["receipt"]).encode())
-    store.create_once(f"requests/{run}.json", json.dumps(request).encode())
-    before = client(repo, "inspect", run)
-    assert "Conflicting" in client(repo, "submit", "--approve", run, status=1)["error"]
-    assert client(repo, "inspect", run) == before
 
 
 def test_stopped_run_remains_inspectable_without_dispatch(tmp_path: Path) -> None:
@@ -233,3 +202,25 @@ def test_stopped_run_remains_inspectable_without_dispatch(tmp_path: Path) -> Non
     before = client(repo, "inspect", run)
     local(repo, "stop")
     assert client(repo, "inspect", run) == before
+
+
+def test_breakdown_change_needs_a_new_approval(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "checkout")
+    source = Path(local(repo, "start")["source"])
+    path = source / "tickets.json"
+    [one] = json.loads(path.read_text())
+    two = one | dict(id="followup", pr="Follow-up", target="local/ui", push_target="local/ui")
+    path.write_text(json.dumps([one, two]))
+    targets = ["--target", "local/source", "--target", "local/ui"]
+    old = client(repo, "preview", *targets)
+    two["depends_on"] = ["merge:change"]
+    path.write_text(json.dumps([one, two]))
+    assert (
+        "approve" in client(repo, "submit", *targets, "--approve", old["digest"], status=1)["error"]
+    )
+    assert Store(Environment(repo).database).runs() == []
+    preview = client(repo, "preview", *targets)
+    assert preview["tickets"] == [one, two]
+    assert preview["digest"] != old["digest"]
+    link = client(repo, "submit", *targets, "--approve", preview["digest"])["link"]
+    assert client(repo, "inspect", link)["files"]["tickets.json"] == path.read_text()

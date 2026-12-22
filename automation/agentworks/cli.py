@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from . import controls, release, targets, watchers
-from .contracts import is_object, load_record
+from .contracts import is_object, is_rows, load_record
 from .github import Repository, api
 from .intake import Playground, Selection, identifier, matching_receipt, reservation, validation_id
 
@@ -156,9 +156,19 @@ class SubmissionRecords(Protocol):
 def matching_submission(
     request: JsonObject, record: JsonObject | None, selection: Selection, run: str
 ) -> bool:
+    if record is None:
+        return False
+    original = record
+    if record.get("snapshot"):
+        snapshots = record.get("snapshots")
+        if not is_rows(snapshots) or not snapshots or snapshots[0].get("run") != run:
+            return False
+        original = snapshots[0]
     destinations = request.get("destinations")
     return (
-        request.get("selection") == selection
+        original.get("digest", run) == run
+        and original.get("destinations", destinations) == destinations
+        and request.get("selection") == selection
         and request.get("operation") == "submit"
         and set(request) == {"operation", "selection", "release", "destinations"}
         and isinstance(request["release"], str)
