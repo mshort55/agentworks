@@ -51,6 +51,7 @@ def candidate(root: Path) -> str:
                 "--porcelain=v2",
                 "--branch",
                 "--no-ahead-behind",
+                "--untracked-files=normal",
             ],
             cwd=root,
             stderr=subprocess.DEVNULL,
@@ -78,6 +79,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--child-cpu", action="store_true", help="Attribute waited-for child CPU to cases."
     )
+    parser.addoption("--verification-record", type=Path, help="Write to a fresh private record.")
     parser.addoption("--case-digest", help="Rerun a case without revealing its parameter values.")
 
 
@@ -96,17 +98,27 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     config = session.config
-    if not config.option.collectonly and config.pluginmanager.hasplugin("terminalreporter"):
+    if (config.option.collectonly and config.getoption("--verification-record")) or (
+        not config.option.collectonly and config.pluginmanager.hasplugin("terminalreporter")
+    ):
         config.pluginmanager.register(Monitor(config))
 
 
 class Monitor:
     def __init__(self, config: pytest.Config) -> None:
+        self.preview = config.option.collectonly
         self.fd: int | None = None
         self.detail = "unavailable"
+        record: Path | None = config.getoption("--verification-record")
+        self.record = record
+        self.collected: list[str] | None = [] if record else None
         directory = config.rootpath / ".build/pytest"
         try:
-            if not directory.parent.is_symlink() and not directory.is_symlink():
+            if record:
+                self.fd = os.open(record, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+                config.add_cleanup(partial(os.close, self.fd))
+                self.detail = str(record)
+            elif not directory.parent.is_symlink() and not directory.is_symlink():
                 directory.mkdir(mode=0o700, parents=True, exist_ok=True)
                 self.fd, name = tempfile.mkstemp(suffix=".jsonl", dir=directory)
                 config.add_cleanup(partial(os.close, self.fd))
@@ -132,6 +144,8 @@ class Monitor:
     def emit(self, **fields: object) -> None:
         if self.fd is None:
             return
+        if self.record:
+            fields["record"] = self.record.name
         line = (json.dumps(fields) + "\n").encode()
         try:
             if os.write(self.fd, line) == len(line):
@@ -141,7 +155,15 @@ class Monitor:
         self.fd = None
         self.detail = "unavailable"
 
+    def pytest_itemcollected(self, item: pytest.Item) -> None:
+        if self.collected is not None:
+            self.collected.append(item.nodeid)
+
     def pytest_collection_finish(self, session: pytest.Session) -> None:
+        if self.collected is not None:
+            missing = set(self.collected) - {i.nodeid for i in session.items}
+            if missing:
+                self.emit(omitted=sorted(selector(s) for s in missing))
         self.startup = elapsed()
         self.selected = len(session.items)
         self.emit(
@@ -159,6 +181,8 @@ class Monitor:
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
             self.failure_at(report.nodeid, "collection")
+        elif report.skipped and self.collected is not None:
+            self.emit(skipped=selector(report.nodeid), phase="collection")
 
     def pytest_runtest_logstart(self, nodeid: str) -> None:
         self.active = selector(nodeid)
@@ -203,6 +227,8 @@ class Monitor:
             self.outcome = "passed"
 
     def pytest_sessionfinish(self, exitstatus: int) -> None:
+        if self.preview:
+            return
         if self.active:
             self.emit(interrupted=self.active, phases=self.times)
         child_cpu = children_cpu()
