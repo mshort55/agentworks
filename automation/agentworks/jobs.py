@@ -260,7 +260,7 @@ def restoration(repo: Repository, record: JsonObject) -> JsonObject:
     require(_active["binding"].get("run") == record["run"], "workflow")
     permitted = repo.protected("AGENTWORKS_RESTORE_SHA256").split()
     if not re.fullmatch("[a-f0-9]{64}", record["release"]) or record["release"] not in permitted:
-        raise ValueError("Approve the original pinned runtime before Retry.")
+        raise release.UnsupportedRecovery("The pinned runtime lacks current approval")
     return dict(_active["binding"], runtime=record["release"])
 
 

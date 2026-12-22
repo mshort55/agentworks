@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 import pytest
 from agentworks import cli, github
+from agentworks.intake import Selection
+
+from tools.local_run import Store
 
 RUN = "6f4d358df911fea58a0233ea871d3946fa0a3a6f98a8a4818c74a7b76bacbe15"
 ROOT = "repos/dev/agentworks-actions"
@@ -111,3 +114,26 @@ def test_submission_retry_never_writes(
                 cli.submit(args)
             assert capsys.readouterr().out == ""
     assert writes == []
+
+
+def test_lost_reply_reuses_saved_pair_from_two_fresh_clients(tmp_path: Path) -> None:
+    database = tmp_path / "runs.sqlite3"
+    selection = Selection(files={"plan.txt": "cGxhbg=="}, plans=["plan.txt"], targets=["team/app"])
+    approvals = 0
+
+    def approve() -> tuple[str, dict[str, dict[str, str]]]:
+        nonlocal approvals
+        approvals += 1
+        return "pin", DESTINATIONS
+
+    cli.automated(Store(database), selection, approve)  # Discard the first reply.
+    saved = Store(database).inspect(RUN)
+    assert saved["receipt"] == QUEUED
+    assert saved["request"]["selection"] == selection
+    assert [event["kind"] for event in saved["attempts"]] == ["runs", "requests"]
+
+    for _ in range(2):
+        assert cli.automated(Store(database), selection, approve) == RUN
+        assert Store(database).runs() == [RUN]
+        assert Store(database).inspect(RUN) == saved
+    assert approvals == 1
