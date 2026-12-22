@@ -429,9 +429,23 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--json", action="store_true")
     commands = parser.add_subparsers(dest="operation", required=True)
     lifecycle = ("start", "status", "logs", "refresh", "reset", "stop", "remove")
-    for name in (*lifecycle, "preview", "submit", "inspect", "progress", "pause", "resume"):
+    for name in (
+        *lifecycle,
+        "preview",
+        "submit",
+        "inspect",
+        "merge",
+        "progress",
+        "pause",
+        "resume",
+    ):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        if name == "merge":
+            command.add_argument("run")
+            command.add_argument(
+                "ticket", help="Simulate a developer merge in disposable local/source"
+            )
         if name == "inspect":
             command.add_argument("run")
         if name == "submit":

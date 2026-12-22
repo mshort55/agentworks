@@ -11,7 +11,7 @@ from pathlib import Path
 from agentworks import intake, results
 from agentworks.contracts import JsonObject
 
-from tools import local_effects
+from tools import local_dependencies, local_effects
 from tools.local import Environment
 from tools.local_run import Store, VersionConflict, check_authority, preview
 
@@ -62,7 +62,7 @@ def transition(
     """Merge only a sibling edit. A different ticket token supersedes this work."""
     store = Store(env.database)
     run = replacement["run"]
-    event = dict(kind=kind, ticket=ticket, execution=replacement["execution"])
+    event = dict(kind=kind, ticket=ticket, execution=replacement.get("execution"))
     request = view["request"]
     if intake.identifier(request["selection"]) != run:
         raise ValueError("Run differs from the approved selection.")
@@ -81,6 +81,8 @@ def transition(
             raise ValueError("Ticket differs from the approved breakdown.")
         if kind in ("dispatch", "accepted"):
             local_effects.require_issue(env, run)
+        if ticket:
+            local_dependencies.require_current(env, replacement, scope["tickets"])
         try:
             store.update(run, view["version"], root, event)
             return True
@@ -124,12 +126,22 @@ def advance(env: Environment, run: str, ticket: str) -> None:
     if ticket:
         if (
             previous["status"] != "queued"
-            or previous["stage"] != "implement"
-            or previous["item"]["depends_on"]
+            or previous["stage"] not in ("implement", "prerequisite", "release")
             or previous["item"]["id"] != ticket
             or previous.get("run") != run
         ):
             return
+        if previous["item"]["depends_on"]:
+            tickets = check_authority(env, request)["tickets"]
+            updated = local_dependencies.reconcile(env, previous, tickets)
+            if updated != previous:
+                kind = "release" if updated["released"] else "prerequisite"
+                if not transition(env, view, ticket, previous, updated, kind):
+                    return
+                view = store.inspect(run)
+                previous = updated
+            if not previous["released"]:
+                return
         node = dict(previous, status="running")
         claim_barrier(env, ticket, view["version"])
     else:
@@ -168,6 +180,8 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
             return
         node = dispatched
         local_effects.recheck(env, run, ticket, execution)
+        if ticket:
+            local_dependencies.require_current(env, dispatched, scope["tickets"])
         raw = execute(env, dispatched, ticket, plan)
         accepted = deepcopy(dispatched)
         results.accept(accepted, raw)
