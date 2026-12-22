@@ -82,9 +82,12 @@ arguments as data. Never send credentials, adjacent notes or a whole directory.
 - For submission run `agentworks submit --file PATH --plan PATH --target OWNER/REPO --yes`.
   Repeat each flag as needed. Select every approved file explicitly and designate
   at least one selected file as the breakdown. The same file may be both the
-  spec and plan. Confirm the exact paths, plan designations and targets with
-  the developer and obtain explicit authorization for Automated delivery
-  before using `--yes`. Do not stage, rewrite or commit local files. Report
+  spec and plan. Review the spec, supporting files and each ticket's repository,
+  intended PR and dependencies with the developer. Confirm the exact paths,
+  plan designations and targets. The interactive preview includes a SHA-256
+  digest for each file. Check that the bytes still match the approved inputs
+  and obtain explicit authorization for Automated delivery before using
+  `--yes`. Do not stage, rewrite or commit local files. Report
   validation errors without widening the selection. If the receipt is lost,
   repeat the same command only when the approved files are unchanged.
   The CLI checks every target before queueing. Resolve missing grants,
@@ -114,6 +117,10 @@ arguments as data. Never send credentials, adjacent notes or a whole directory.
 - After access restoration or exhausted recovery run `agentworks retry RUN_LINK --issue ID`.
   Use `--notification EVENT` instead to repair only that alert. Omit the issue
   for a single primary. Never retry on a status request.
+  If recovery after an upgrade is unsupported, report the blocker and keep
+  the original run link and history. Before restarting, verify current authority
+  and reconcile prior pushes and drafts with the approved destination and
+  tested commit. Stop on ambiguity. A new submission needs fresh approval.
 - To request tested fixes after handoff run `agentworks review-pr PR_URL`.
   Review changes since handoff by default. Append `--full` only for an explicit
   whole-PR review. Explain any fallback to full scope. A busy writer keeps the

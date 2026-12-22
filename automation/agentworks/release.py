@@ -169,28 +169,41 @@ def verify_installation(repo: Repository, *, delivery: bool) -> tuple[Config, st
     raise ValueError("Run setup to verify the installed release")
 
 
+class UnsupportedRecovery(ValueError):
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            f"Recovery unsupported. {reason}. Keep the private run history. "
+            "Reconcile previous pushes and drafts under current permissions before restarting."
+        )
+
+
 def restore(repo: Repository, record: JsonObject, directory: Path) -> JsonObject:
     """Materialize only the verified runtime from the original private commit."""
     from . import jobs
     from .intake import strings
 
     binding = jobs.restoration(repo, record)
-    origin = record.get("origin", record["revision"])
-    if not re.fullmatch(r"[a-f0-9]{40}", origin) or not strings(record["runtime"]):
-        raise ValueError("Unrecognized pinned runtime")
+    origin = record.get("origin", record.get("revision"))
+    if (
+        not isinstance(origin, str)
+        or not re.fullmatch(r"[a-f0-9]{40}", origin)
+        or not strings(record.get("runtime"))
+        or "factory.json" not in record["runtime"]
+    ):
+        raise UnsupportedRecovery("Unrecognized pinned runtime")
     files: dict[str, bytes] = {}
     for name in record["runtime"]:
         if not re.fullmatch(
             r"agentworks/[a-z_]+\.py|\.github/workflows/[a-z-]+\.yml|(?:factory|worker)\.json|bootstrap\.py",
             name,
         ):
-            raise ValueError("Unexpected runtime path")
+            raise UnsupportedRecovery("Unexpected pinned runtime path")
         content = repo.read(f"{name}?ref={origin}")[0]
         if content is None:
-            raise ValueError("Missing pinned runtime. Restore the original release before Retry.")
+            raise UnsupportedRecovery("Missing pinned runtime files")
         files[name] = content
     if pin(files) != record["release"]:
-        raise ValueError("Cannot restore pinned runtime")
+        raise UnsupportedRecovery("The pinned runtime failed integrity verification")
     from .installation import validate_config
 
     original = json.loads(files["factory.json"])
@@ -212,7 +225,7 @@ def restore(repo: Repository, record: JsonObject, directory: Path) -> JsonObject
         "sandbox",
     ):
         if current[key] != original[key]:
-            raise ValueError("Restore the original worker authority before Retry.")
+            raise UnsupportedRecovery("The original worker authority has changed")
     for name, content in files.items():
         destination = directory / name
         destination.parent.mkdir(parents=True, exist_ok=True)
