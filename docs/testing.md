@@ -25,7 +25,7 @@ See [verification evidence](verification.md) for required checks and release reh
 | Change | Check | Scope | Dependencies | What to inspect |
 | --- | --- | --- | --- | --- |
 | Receipt validation | `test_receipt.py` | Unit | In-memory examples | An active receipt matches until one required field changes. |
-| Submission retry | `test_submission.py` | Focused integration | Plan file, CLI submission, synthetic GitHub API | Matching records return the original link. Conflicts stop with no link. Neither attempts a write. |
+| [Submission retry](testing/lost-reply.md) | `test_submission.py` | Focused integration | Plan file, CLI submission, synthetic GitHub API or local SQLite | Matching records return the original link. Conflicts stop with no link. Neither attempts a write. |
 | Prerequisite release | `test_dependencies.py` | Focused integration | Portfolio, in-memory Actions records, simulated PRs and gateway | Each first merge leaves UI unclaimed. Both merges allow one claimed dispatch, including after replays. |
 | [Jira assignment](testing/assignment.md) | `test_jira.py`, `test_assignment.py` | Focused integration and unit | MCP gate, local stdio process, worker results | Count create and update attempts, confirm the saved assignee and check which results queue implementation. |
 | Discovery or fixtures | `test_collection.py`, `test_isolation.py`, `test_installations.py` | Focused integration | Child pytest, disposable files, synthetic readiness | Only reviewed examples appear by default. Separate copies preserve isolation through failed setup, retry, expiry and changed inputs. |

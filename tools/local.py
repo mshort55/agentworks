@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -34,13 +35,21 @@ class Environment:
         self._record = self.root / "history.json"
 
     @contextmanager
-    def locked(self) -> Generator[None]:
+    def locked(self, *, shared: bool = False) -> Generator[None]:
         """Serialize local changes. Foreground probes keep the lease if a client dies."""
         build = self.root.parent
         build.mkdir(exist_ok=True, mode=0o700)
         fd = os.open(build, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            deadline = time.monotonic() + 0.25
+            while True:
+                try:
+                    fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if shared or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             parent = os.fstat(fd)
             if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
                 raise ValueError("Use an owned .build directory without shared write access")
@@ -65,6 +74,14 @@ class Environment:
             yield
         finally:
             os.close(fd)
+
+    @property
+    def lease(self) -> int:
+        return self._fd
+
+    @property
+    def paused(self) -> Path:
+        return self.root / "paused"
 
     @property
     def env(self) -> dict[str, str]:
@@ -266,7 +283,11 @@ class Environment:
             processes=processes,
             available_skills=available,
             observed_skill_use=[],
-            substitutions={"identity": "synthetic", "origin": "local bare Git repository"},
+            substitutions={
+                "identity": "synthetic",
+                "worker": "synthetic validation and implementation",
+                "origin": "local bare Git repository",
+            },
             unavailable=["Docker", "OpenShell", "GitHub", "Jira", "Codex", "Actions"],
         )
 
@@ -275,8 +296,15 @@ class Environment:
         return json.dumps([str(self.worktree), info.st_dev, info.st_ino])
 
     def run(self, operation: str) -> dict[str, Any]:
-        with self.locked():
-            return self._operate(operation)
+        from tools import local_daemon
+
+        with self.locked(shared=operation in ("status", "logs")):
+            if operation in ("stop", "refresh", "reset", "remove"):
+                local_daemon.stop(self)
+            result = self._operate(operation)
+            if operation in ("start", "refresh") and result["ready"] and self.database.exists():
+                local_daemon.start(self)
+            return result
 
     def _operate(self, operation: str) -> dict[str, Any]:
         if operation in {"reset", "remove"}:
@@ -394,19 +422,27 @@ def main(argv: list[str]) -> None:
         description="Start a reduced development environment for this trusted worktree.",
         epilog="Start previews a local submission and declines it. Refresh stages edits as a "
         "new experiment. Stop preserves state. Reset replaces all disposable data. Remove "
-        "destroys it. These controls do not manage external effects or model charges.",
+        "destroys it. Pause suspends automatic checks. Resume restarts them. Progress "
+        "checks saved runs once, even when paused. These controls do not manage external "
+        "effects or model charges.",
     )
     parser.add_argument("--json", action="store_true")
     commands = parser.add_subparsers(dest="operation", required=True)
     lifecycle = ("start", "status", "logs", "refresh", "reset", "stop", "remove")
-    for name in (*lifecycle, "preview", "submit", "inspect"):
+    for name in (*lifecycle, "preview", "submit", "inspect", "progress", "pause", "resume"):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if name == "inspect":
             command.add_argument("run")
         if name == "submit":
             command.add_argument("--approve", metavar="DIGEST", help="Digest from local preview")
-            command.add_argument(
+            disconnect = command.add_mutually_exclusive_group()
+            disconnect.add_argument(
+                "--disconnect-after-dispatch",
+                action="store_true",
+                help="Drop the reply after validation dispatch",
+            )
+            disconnect.add_argument(
                 "--disconnect", action="store_true", help="Drop the reply after saving"
             )
         if name in ("preview", "submit"):
@@ -420,7 +456,7 @@ def main(argv: list[str]) -> None:
         if args.operation in lifecycle:
             result = environment.run(args.operation)
         else:
-            with environment.locked():
+            with environment.locked(shared=True):
                 if args.operation == "inspect":
                     environment.status()
                     root = environment.worktree
@@ -430,7 +466,22 @@ def main(argv: list[str]) -> None:
                 sys.path.insert(0, str(root / "automation"))
                 from tools import local_run
 
-                result = local_run.command(environment, args)
+                if args.operation == "pause":
+                    environment.paused.mkdir(exist_ok=True)
+                    result = {"automatic": False}
+                elif args.operation == "resume":
+                    from tools import local_daemon
+
+                    if environment.paused.exists():
+                        environment.paused.rmdir()
+                    local_daemon.start(environment)
+                    result = {"automatic": True}
+                elif args.operation == "progress":
+                    from tools import local_progress
+
+                    result = local_progress.progress(environment)
+                else:
+                    result = local_run.command(environment, args)
     except BlockingIOError:
         result = {
             "error": "Local environment is busy. Check again before cleanup.",
