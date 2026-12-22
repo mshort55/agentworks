@@ -33,6 +33,10 @@ echo "{\"event\":\"COMMENT\",\"body\":\"Checked\",\"commit_id\":\"$sha\"}" |
 python -m tools.local_github --actor reader api "$pulls/1/reviews"
 ```
 
+Compare the `head` and `draft` returned by `reconcile` with the tested SHA
+and the reader's `html_url`. Before draft creation the branch can have the
+same head with `draft` set to `null`.
+
 Create another match by closing the first draft and repeating the POST.
 The active candidate's Automated reconciliation should now stop on ambiguity.
 

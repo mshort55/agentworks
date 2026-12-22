@@ -40,7 +40,10 @@ local_jira get ENG-2
 The lost reply command should exit 1. The service saved the PR link
 (`customfield_10875`) with status 204. The helper discarded the successful
 MCP reply before delivering the command result. Repeating that link
-should fail at the gate without another PUT. Try `--fault reject` with a
+should fail at the gate without another PUT. Compare developer write
+requests in `gate` with the REST traffic in `history`. The two requests for
+the same link should show `allowed` and `refused`. A `pending` entry means
+the gate verdict was never saved. Try `--fault reject` with a
 different link for a 403 without a change. Both faults apply only to the
 current command. Confirm the fault marker on the PUT and check the next
 attempt independently.
