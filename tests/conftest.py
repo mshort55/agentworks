@@ -11,7 +11,7 @@ import pytest
 
 
 def reviewed(path: Path) -> bool:
-    return path.relative_to(Path(__file__).parent).parts[0] in {"unit", "fast"}
+    return path.relative_to(Path(__file__).parent).parts[0] in {"unit", "fast", "connected"}
 
 
 @pytest.hookimpl(wrapper=True)

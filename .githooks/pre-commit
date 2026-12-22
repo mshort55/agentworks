@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+uv run --locked invoke lint
+uv run --locked pytest

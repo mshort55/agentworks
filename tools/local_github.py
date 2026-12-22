@@ -6,6 +6,8 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -45,7 +47,9 @@ class Store:
             pending.write(json.dumps(self.history).encode())
         Path(pending.name).replace(self.path)
 
-    def push(self, actor: str, branch: str, sha: str, expect: str | None) -> None:
+    def push(
+        self, actor: str, branch: str, sha: str, expect: str | None, *, worktree: Path | None = None
+    ) -> None:
         event = dict(
             method="push", actor=actor, branch=branch, sha=sha, expect=expect, outcome="pending"
         )
@@ -67,7 +71,19 @@ class Store:
             # A shared clone reads the source objects without inheriting local
             # configuration such as a pushInsteadOf redirect to another worktree.
             with tempfile.TemporaryDirectory(dir=self.local.root) as staging:
-                git("clone", "--bare", "--shared", "--template=", str(self.local.source), ".")
+                source = self.local.source
+                if worktree is not None:
+                    common = git(
+                        "-C",
+                        str(worktree),
+                        "rev-parse",
+                        "--path-format=absolute",
+                        "--git-common-dir",
+                    )
+                    if Path(common) != source / ".git":
+                        raise ValueError("Unexpected source worktree")
+                    source = worktree
+                git("clone", "--bare", "--shared", "--template=", str(source), ".")
                 if actor != "author" or branch == "main" or sha != git("rev-parse", "HEAD"):
                     raise ValueError(
                         "Expected author, a feature branch and the current source HEAD"
@@ -101,7 +117,9 @@ class Store:
         return latest
 
     def draft(self, actor: str, data: dict[str, Any]) -> dict[str, Any]:
-        owner, branch = data["head"].split(":", 1)
+        owner, separator, branch = data["head"].partition(":")
+        if not separator:
+            owner, branch = "local", data["head"]
         base = data["base"]
         heads = refs(self.local)
         if owner != "local" or base not in heads or data["draft"] is not True:
@@ -123,7 +141,7 @@ class Store:
             draft=True,
             title=data["title"],
             body=data["body"],
-            maintainer_can_modify=data["maintainer_can_modify"],
+            maintainer_can_modify=data.get("maintainer_can_modify", True),
             head=dict(ref=branch, sha=heads[branch], repo=dict(full_name=REPO)),
             base=dict(ref=base, repo=dict(full_name=REPO)),
         )
@@ -242,6 +260,13 @@ def handler(store: Store, actor: str, drop: bool) -> type[BaseHTTPRequestHandler
                 )
             elif path == PREFIX + "pulls":
                 self.list_pulls()
+            elif path.startswith(PREFIX + "issues/"):
+                number, _, suffix = path.removeprefix(PREFIX + "issues/").partition("/")
+                if suffix == "comments" and number.isdigit() and int(number) in store.pulls():
+                    # The local service has no issue comment writers.
+                    self.reply([])
+                else:
+                    self.send_error(404)
             elif path.startswith(PREFIX + "pulls/"):
                 number, _, suffix = path.removeprefix(PREFIX + "pulls/").partition("/")
                 if not number.isdigit() or not (row := store.pulls().get(int(number))):
@@ -262,6 +287,25 @@ def handler(store: Store, actor: str, drop: bool) -> type[BaseHTTPRequestHandler
                 self.send_error(404)
 
     return API
+
+
+@contextmanager
+def github_client(
+    store: Store, actor: str, drop: bool = False
+) -> Generator[dict[str, str], None, None]:
+    with (
+        serve(handler(store, actor, drop)) as (host, cert),
+        tempfile.TemporaryDirectory() as home,
+    ):
+        client = store.local.env | dict(
+            HOME=home,
+            GH_ENTERPRISE_TOKEN="synthetic-" + actor,
+            GH_HOST=host,
+            SSL_CERT_FILE=cert,
+            GH_NO_UPDATE_NOTIFIER="1",
+            GH_PROMPT_DISABLED="1",
+        )
+        yield client
 
 
 def main() -> int:
@@ -302,18 +346,8 @@ def main() -> int:
         if args.command == "push":
             store.push(args.actor, args.branch, args.sha, args.expect)
             return 0
-        with (
-            serve(handler(store, args.actor, args.drop_draft_reply)) as (host, cert),
-            tempfile.TemporaryDirectory() as home,
-        ):
-            client = local.env | dict(
-                HOME=home,
-                GH_ENTERPRISE_TOKEN="synthetic-" + args.actor,
-                GH_HOST=host,
-                SSL_CERT_FILE=cert,
-                GH_NO_UPDATE_NOTIFIER="1",
-                GH_PROMPT_DISABLED="1",
-            )
+        with github_client(store, args.actor, args.drop_draft_reply) as client:
+            home = client["HOME"]
             if args.command == "status":
                 version = subprocess.check_output(
                     ["gh", "version"], cwd=home, env=client, text=True, timeout=5
@@ -331,7 +365,7 @@ def main() -> int:
                 return 0
             if args.command == "reconcile":
                 sys.path.insert(0, str(local.candidate / "automation"))
-                from agentworks.roles import reconcile
+                from agentworks.roles import publication_history
 
                 os.environ.clear()
                 os.environ.update(client)
@@ -345,7 +379,8 @@ def main() -> int:
                     operation="draft",
                     pr=None,
                 )
-                print(reconcile(["timeout", "10"], permission))
+                head, match = publication_history(["timeout", "10"], permission)
+                print(json.dumps(dict(head=head, draft=match["html_url"] if match else None)))
                 return 0
             command = ["gh", "api", args.endpoint, "-X", args.X]
             if args.paginate:
