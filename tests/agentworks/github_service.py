@@ -22,6 +22,12 @@ def gh() -> JsonObject | list[list[JsonObject]] | None:
     p = json.loads(Path("assignment.json").read_bytes())["permission"]
     assert "github-write" in json.loads(Path("providers").read_bytes())
     path = sys.argv[2]
+    writes = home / "github-writes"
+    if writes.is_file() and "-X" in sys.argv:
+        method = sys.argv[sys.argv.index("-X") + 1]
+        if method != "GET":
+            with writes.open("a") as log:
+                print(method, path, file=log)
     data = json.load(sys.stdin) if "--input" in sys.argv else None
     if path == "user":
         return dict(login="dev")

@@ -28,7 +28,7 @@ from . import (
 )
 from .contracts import load_record
 from .github import Repository, api
-from .intake import Selection, identifier, matching_receipt, reservation, validation_id
+from .intake import Selection, identifier, initial_validation, matching_receipt, validation_id
 from .openshell import unique
 
 if TYPE_CHECKING:
@@ -96,21 +96,18 @@ def submit(repo: Repository, config: Config, request: Submission, commit: str, r
     previous = json.loads(data, object_pairs_hook=unique) if data else None
     if previous is None or not matching_receipt(previous, run, pinned, delivery_enabled):
         raise ValueError("Conflicting or missing private receipt")
-    if previous == reservation(run, delivery_enabled):
+    initial = initial_validation(
+        previous,
+        run,
+        delivery_enabled,
+        pinned,
+        commit,
+        repo.link(run, collection=collection),
+        selection,
+    )
+    if initial is not None:
         record: JsonObject = dict(
-            run=run,
-            url=repo.link(run, collection=collection),
-            revision=commit,
-            release=pinned,
-            runtime=list(release.bundle(config, installed=True)),
-            matt=release.MATT,
-            stage="validate",
-            delivery_enabled=delivery_enabled,
-            status="running",
-            history=[],
-            files=list(selection["files"]),
-            plans=selection["plans"],
-            targets=selection["targets"],
+            initial, runtime=list(release.bundle(config, installed=True)), matt=release.MATT
         )
     elif (
         previous["stage"] == "validate"
