@@ -1,25 +1,55 @@
-name: Python lint
+name: Verification
 
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
 
 jobs:
-  lint:
+  required:
+    name: ${{ matrix.group }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [lint, tests]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &setup
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
           python-version: "3.12"
-      - name: Lint, format and type check first-party Python
-        run: uv run --locked invoke lint
-      - name: Verify imported skills stay excluded
-        run: uv run --locked invoke test --case tests.test_imports.Imports.test_lint_scope
+          enable-cache: false
+      - &run
+        name: Run reviewed checks
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" UV_PYTHON=3.12 \
+            uv run --locked python -m tools.ci "$GROUP"
+
+  nightly:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [compatibility, simulations, installation, activation, github, quarantine]
+    steps:
+      - *checkout
+      - *setup
+      - name: Report gaps in deterministic coverage
+        if: matrix.group == 'compatibility'
+        run: |
+          echo "::warning::Unavailable on this runner: dedicated Jira MCP client, offline Codex and pinned OpenShell worker."
+          echo "::warning::Unreviewed groups remain outside the schedule. Check docs/testing.md for release and merge requirements."
+      - *run
