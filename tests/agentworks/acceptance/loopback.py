@@ -21,6 +21,8 @@ class Message(TypedDict):
 
 
 class Request(TypedDict):
+    model: NotRequired[str]
+    reasoning: NotRequired[dict[str, str]]
     input: list[Message]
     client_metadata: NotRequired[dict[str, str]]
 

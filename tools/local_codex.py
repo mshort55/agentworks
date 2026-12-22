@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -123,7 +123,7 @@ def inspect_input(
         return [
             part["text"]
             for item in body["input"]
-            if item.get("role") == role
+            if item["type"] == "message" and item.get("role") == role
             for part in item["content"]
         ]
 
@@ -148,10 +148,17 @@ def inspect_input(
 
 
 @dataclass(frozen=True)
+class Setting:
+    model: str = "gpt-5.5"
+    effort: str = "medium"
+
+
+@dataclass(frozen=True)
 class ScriptedTurn:
     prompt: str
     tool: str
     response: str
+    setting: Setting | None = None
 
 
 def exercise(
@@ -198,6 +205,14 @@ def exercise(
     prompt, tool = script(args, current, name, helper)
     if turn:
         prompt, tool = turn.prompt, turn.tool
+    if turn and turn.setting:
+        result.update(
+            requested=asdict(turn.setting),
+            observed_requests=[],
+            observed_model=None,
+            observed_effort=None,
+            prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
+        )
     names: dict[str, str] = {}
     activity: list[tuple[int, str]] = []
 
@@ -210,6 +225,10 @@ def exercise(
         if session and body.get("client_metadata", {}).get("thread_id") != session:
             raise ValueError("Unexpected resumed session")
 
+        if turn and turn.setting:
+            result["observed_requests"].append(
+                dict(model=body.get("model"), effort=body.get("reasoning", {}).get("effort"))
+            )
         if len(activity) == 1:
             available, injected = inspect_input(body, prompt, home, skill)
             names.update(available)
@@ -250,6 +269,15 @@ def exercise(
         "--sandbox",
         "workspace-write",
     ]
+    if turn and turn.setting:
+        argv.extend(
+            [
+                "-c",
+                f'model="{turn.setting.model}"',
+                "-c",
+                f'model_reasoning_effort="{turn.setting.effort}"',
+            ]
+        )
     if session:
         argv.extend(["resume", session])
     argv.append(prompt)

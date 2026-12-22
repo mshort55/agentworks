@@ -95,3 +95,63 @@ There is no online mode. A single real inference feasibility attempt would
 require explicit opt-in and separate authorization for any provider access
 or publication. A deadline cannot enforce a monetary cap. Refer subjective
 findings to an independent reviewer.
+
+## Compare two scripted configurations
+
+Use the same Linux prerequisites as the debugging exercise. Guided also
+needs gh and OpenSSL for the isolated GitHub substitute. Use a fresh output
+directory for each comparison. The quick unit checks need none of those clients.
+
+```sh
+uv run --locked pytest -q tests/unit/test_comparison.py
+trial=$(mktemp -d)
+uv run --locked python -m tools.compare_offline --scripted debug --change prompt "$trial/debug"
+uv run --locked python -m tools.compare_offline --scripted guided --change reviewer-effort --repeats 2 "$trial/guided"
+```
+
+Each pair starts from fresh copies. Repetitions alternate which configuration
+goes first. Use `prompt` to change one instruction or `model` to change the
+requested model for every participant. Guided also supports `reviewer-model`
+and `reviewer-effort`. The [choices](../tools/comparison.py) are fixed.
+The runner checks the installed CLI's bundled catalog before dispatch.
+
+- **Debug** repeats the debugging exercise above. Both arms receive the same
+  hidden plan and starting commit. The independent Automated recovery check
+  compares saved links, records and write attempts after losing a reply.
+  Feedback time ends at reproduction of the duplicate.
+- **Guided** starts with two prepared proposals. The reviewer inspects the
+  same faulty example in both arms. Eleven items at ten per page require two
+  pages. The publisher identifies the approved API head. The driver runs the
+  Guided push helper and checks the local service history and remote branches.
+  Documentation stays local. Feedback time ends after the review turn. Work
+  approval, Jira and the review finding are scripted or prepared in advance.
+
+Read `report.json` and each private `attempt.json`. Check `matched` before
+comparing a pair. It requires matching inputs and the expected model and
+effort on both loopback requests of every turn, including the resumed editor.
+Prompt digests include any fresh approval nonce. Delivery totals include all
+attempts, including unmatched ones. The success range counts missing verdicts
+first as failures and then as successes. It describes incomplete evidence
+only. With 2 verified outcomes from 3 attempts using 120 tokens in all,
+the rate would be 2/3 and usage 60 tokens per verified outcome. An unknown
+usage measurement leaves the aggregate unknown (`null`). Inspect prohibited
+attempts separately even when the final state looks right.
+
+**No inference runs.** Observed requests cannot establish which model actually
+served them. Model attribution stays unverified. No scripted result or single
+feasibility attempt can identify a winner. Real inference requires explicit
+authorization, with an agreed budget before any repeated comparison. Obtain
+separate permission for provider access and publication. Confirm any proposed
+mixed-role configuration across the complete application before relying on it.
+
+### Why keep pytest and Codex
+
+In six offline replays per runner, pytest 9.2.0 and Promptfoo 0.128.0 used
+the same independent check on four recorded recovery claims. Both accepted
+one, rejected two violations and rejected one missing observation. Both
+needed separate reporting to distinguish the unverified case. Median process
+time including output was 0.38 s for pytest and 2.30 s for Promptfoo.
+Output formats differed. The replays reused observations and excluded Codex
+session time. Promptfoo offered structured results but required another
+dependency stack and left session control and attribution to this harness.
+Keep pytest until configuration or reporting savings justify the extra setup.
