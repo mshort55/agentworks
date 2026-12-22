@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from agentworks.contracts import JsonObject
 
-from tests.fast.test_local import checkout, local
-from tests.fast.test_local_progress import wait_for
-from tests.fast.test_local_run import client, paused
+from tests.connected.test_local import checkout, local
+from tests.connected.test_local_progress import wait_for
+from tests.connected.test_local_run import client, paused
 from tools.local import Environment
 from tools.local_run import Store
 
