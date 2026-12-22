@@ -8,8 +8,9 @@ uv run pytest
 uv run pytest -k receipt
 uv run pytest tests/unit
 uv run pytest tests/fast/test_jira.py tests/unit/test_assignment.py
-uv run pytest 'tests/fast/test_dependencies.py::test_dispatch_once_after_both_merges[data-first]'
+uv run pytest 'tests/fast/test_dependencies.py::test_dispatch_once_after_both_merges[data-first-None]'
 uv run pytest tests/connected -k lost_reply
+uv run pytest tests/connected/test_verification.py tests/connected/test_ci.py
 uv run pytest tests/unit tests/fast tests/connected
 ```
 
@@ -35,6 +36,8 @@ Use the last command above to run all three reviewed directories together.
 | Prerequisite release | `test_dependencies.py` | Focused integration | Portfolio, in-memory Actions records, simulated PRs and gateway | Each first merge leaves UI unclaimed. Both merges allow one claimed dispatch, including after replays. |
 | [Jira assignment](testing/assignment.md) | `test_jira.py`, `test_assignment.py` | Focused integration and unit | MCP gate, local stdio process, worker results | Count create and update attempts, confirm the saved assignee and check which results queue implementation. |
 | Local lifecycle and Automated delivery | `tests/connected` | Connected workflow | Disposable checkout, independent CLI processes, Git, SQLite, synthetic workers and notifications | Check restart and isolation, count writes and worker starts, and compare saved claims with observed effects. |
+| Verification scope and CI inputs | `tests/fast/test_verification.py`, `tests/fast/test_ci.py` | Focused integration | Disposable Git checkout, verifier or CI command | Check collection gaps, rejected plans, group previews and quarantine requirements. |
+| Verification and CI outcomes | `tests/connected/test_verification.py`, `tests/connected/test_ci.py` | Connected workflow | Separate collection and execution processes, private proof, synthetic revisions | Compare selections with completed cases, check retries and release decisions, and verify skip and quarantine handling across runs. |
 | Discovery or fixtures | `test_collection.py`, `test_isolation.py`, `test_installations.py` | Focused integration | Child pytest, disposable files, synthetic readiness | Only reviewed examples appear by default. Separate copies preserve isolation through failed setup, retry, expiry and changed inputs. |
 
 Measure cost separately with `uv run pytest --durations=0 -vv`. Compare case
@@ -95,6 +98,9 @@ Require `lint`, `tests` and `connected` in branch protection. Lint covers
 Ruff, formatting, strict Pyright and import scope. The `tests` job checks
 `tests/unit` and `tests/fast`. The `connected` job checks `tests/connected`.
 Both jobs require fresh complete passes on the checked-out commit.
+When testing these jobs themselves, run nested commands in disposable
+checkouts containing only synthetic cases so they cannot select the
+outer suite again.
 
 Nightly jobs run independently. Preview exact commands from the checkout
 root with `uv run --locked python -m tools.ci simulations --preview`.
