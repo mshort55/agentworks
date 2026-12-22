@@ -29,9 +29,11 @@ in force. The rerun command starts fresh without automatic retries.
 
 ## Release rehearsal
 
-Use a reviewed JSON plan supplied independently of the candidate. This
-example shows the required fields. Replace the placeholders and select
-additional release checks that exercise the release-specific risks.
+Use a reviewed JSON plan supplied independently of the candidate. For
+`--release`, include all three [required suites](testing.md#verification-schedule)
+as full directories in `required`. The verifier blocks omitted suites and
+symbolic links in the selected paths before collection. Replace the
+placeholders and select distinct `release_checks` for release-specific risks.
 
 ```json
 {
