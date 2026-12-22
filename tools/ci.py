@@ -42,6 +42,7 @@ PYTEST = {
     "tests": ("tests/unit", "tests/fast"),
     "installation": ("tests/infra/test_installation.py",),
     "github": ("tests/infra/test_local_github.py",),
+    "worker": ("tests/infra/worker_offline.py",),
 }
 
 
@@ -127,7 +128,7 @@ def main() -> int:
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         }
         for command in groups[group]:
-            prefix = ["unshare", "-nr"] if group == "activation" else []
+            prefix = ["unshare", "-nr"] if group in {"activation", "worker"} else []
             cmd = [*prefix, sys.executable, "-m", *command]
             print(shlex.join(cmd), flush=True)
             if not args.preview and (code := subprocess.run(cmd, env=env).returncode):

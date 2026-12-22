@@ -100,6 +100,7 @@ inputs and the necessary Linux tools.
 | `simulations` | Registered staged delivery regressions with simulated services |
 | `installation`, `activation` | Private temporary homes, installer upgrade and interruption with synthetic inputs |
 | `github` | Actual gh client against the local substitute |
+| `worker` | Git transfer, interruption and publication roles with loopback services and a bare remote |
 | `quarantine` | Separate verdicts for tracked unreliable checks |
 
 Missing tools or denied network namespaces leave affected jobs unmet.
@@ -110,6 +111,9 @@ dispatch, real inference and hosted provider operations outside routine CI.
 Review nested commands, isolation, timing and repeatability before adding
 an exact selection to [tools/ci.py](../tools/ci.py). The workflow selects
 groups. Only reviewed unit and fast tests enter default discovery.
+When moving a slower connected workflow out of the default, add a
+separate required CI group in the same change. Keep its coverage on
+pull requests, nightly runs and release plans.
 
 ### Merge and release decisions
 

@@ -91,6 +91,7 @@ def test_preview_separates_reviewed_nightly_groups(project: Path) -> None:
             "--case tests.test_install.Install.test_interrupted_activation",
         ),
         "github": ("--require tests/infra/test_local_github.py",),
+        "worker": ("unshare -nr", "--require tests/infra/worker_offline.py"),
     }.items():
         result = ci(project, group, "--preview")
         assert result.returncode == 0, result.stderr

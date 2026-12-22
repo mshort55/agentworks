@@ -34,7 +34,7 @@ jobs:
         env:
           GROUP: ${{ matrix.group }}
         run: |
-          env -i PATH="$PATH" HOME="$HOME" UV_PYTHON=3.12 \
+          time env -i PATH="$PATH" HOME="$HOME" UV_PYTHON=3.12 \
             uv run --locked python -m tools.ci "$GROUP"
 
   nightly:
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [compatibility, simulations, installation, activation, github, quarantine]
+        group: [compatibility, simulations, installation, activation, github, worker, quarantine]
     steps:
       - *checkout
       - *setup
