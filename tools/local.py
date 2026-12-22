@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,19 @@ class Environment:
             f"[user]\n\tname = Local Developer\n\temail = {self.identity}\n"
         )
         (self.source / "plan.md").write_text("Deliver a local change for review.\n")
+        ticket = dict(
+            id="change",
+            type="Task",
+            title="Local change",
+            outcome="Deliver the approved plan",
+            target="local/source",
+            pr="Local change for review",
+            base="main",
+            push_target="local/source",
+            required_checks=[],
+            depends_on=[],
+        )
+        (self.source / "tickets.json").write_text(json.dumps([ticket], indent=2))
         for command in (
             ["init", "-b", "main", "--template="],
             ["add", "plan.md"],
@@ -382,23 +396,50 @@ def main(argv: list[str]) -> None:
         "new experiment. Stop preserves state. Reset replaces all disposable data. Remove "
         "destroys it. These controls do not manage external effects or model charges.",
     )
-    parser.add_argument(
-        "operation", choices=["start", "status", "logs", "refresh", "reset", "stop", "remove"]
-    )
     parser.add_argument("--json", action="store_true")
+    commands = parser.add_subparsers(dest="operation", required=True)
+    lifecycle = ("start", "status", "logs", "refresh", "reset", "stop", "remove")
+    for name in (*lifecycle, "preview", "submit", "inspect"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        if name == "inspect":
+            command.add_argument("run")
+        if name == "submit":
+            command.add_argument("--approve", metavar="DIGEST", help="Digest from local preview")
+            command.add_argument(
+                "--disconnect", action="store_true", help="Drop the reply after saving"
+            )
+        if name in ("preview", "submit"):
+            command.add_argument("--plan", default="plan.md")
+            command.add_argument("--tickets", default="tickets.json")
+            command.add_argument("--file", action="append", default=[])
+            command.add_argument("--target", action="append")
     args = parser.parse_args(argv)
     environment = Environment(ROOT)
     try:
-        result = environment.run(args.operation)
+        if args.operation in lifecycle:
+            result = environment.run(args.operation)
+        else:
+            with environment.locked():
+                if args.operation == "inspect":
+                    environment.status()
+                    root = environment.worktree
+                else:
+                    environment.require_ready()
+                    root = environment.candidate
+                sys.path.insert(0, str(root / "automation"))
+                from tools import local_run
+
+                result = local_run.command(environment, args)
     except BlockingIOError:
         result = {
             "error": "Local environment is busy. Check again before cleanup.",
             "termination": "uncertain",
         }
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         result = {"error": str(exc)}
-    if args.json:
-        print(json.dumps(result))
+    if args.json or args.operation not in lifecycle:
+        print(json.dumps(result, indent=None if args.json else 2))
     else:
         display(result)
     if "error" in result:
