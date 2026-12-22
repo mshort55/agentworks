@@ -102,3 +102,30 @@ def matching_receipt(record: object, key: str, pin: str, delivery: bool) -> bool
         and record.get("delivery_enabled") is delivery
         and (delivery or record.get("validation") == key)
     )
+
+
+def initial_validation(
+    previous: object,
+    run: str,
+    delivery: bool,
+    release: str,
+    revision: str,
+    url: str,
+    selection: Selection,
+) -> dict[str, object] | None:
+    """Only the exact reservation permits a first validation claim."""
+    if previous != reservation(run, delivery):
+        return None
+    return dict(
+        run=run,
+        url=url,
+        revision=revision,
+        release=release,
+        stage="validate",
+        delivery_enabled=delivery,
+        status="running",
+        history=[],
+        files=list(selection["files"]),
+        plans=selection["plans"],
+        targets=selection["targets"],
+    )

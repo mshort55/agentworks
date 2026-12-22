@@ -13,6 +13,12 @@ from tools.local import Environment
 from tools.local_run import Store, check_authority
 
 
+def paused(repo: Path) -> dict[str, Any]:
+    state = local(repo, "start")
+    local(repo, "pause")
+    return state
+
+
 def client(repo: Path, *args: str, status: int = 0) -> dict[str, Any]:
     result = subprocess.run(
         [sys.executable, "-ISB", repo / "bin/agentworks", "local", *args, "--json"],
@@ -28,7 +34,7 @@ def client(repo: Path, *args: str, status: int = 0) -> dict[str, Any]:
 
 def test_preview_shows_exact_automated_scope(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    source = Path(local(repo, "start")["source"])
+    source = Path(paused(repo)["source"])
     (source / "notes.md").write_text("Allow blue only.\n")
     preview = client(repo, "preview", "--file", "notes.md")
     assert "Automated" in preview["authority"]
@@ -43,7 +49,7 @@ def test_preview_shows_exact_automated_scope(tmp_path: Path) -> None:
 
 def test_selection_cannot_read_outside_the_disposable_source(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    source = Path(local(repo, "start")["source"])
+    source = Path(paused(repo)["source"])
     foreign = tmp_path / "unselected"
     foreign.write_text("foreign private content")
     (source / "redirect").symlink_to(foreign)
@@ -54,7 +60,7 @@ def test_selection_cannot_read_outside_the_disposable_source(tmp_path: Path) -> 
 
 def test_tickets_must_match_the_approved_destinations(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    source = Path(local(repo, "start")["source"])
+    source = Path(paused(repo)["source"])
     path = source / "tickets.json"
     [ticket] = json.loads(path.read_text())
     path.write_text(json.dumps([ticket | {"push_target": "foreign/project"}]))
@@ -63,7 +69,7 @@ def test_tickets_must_match_the_approved_destinations(tmp_path: Path) -> None:
 
 def test_lost_queued_reply_replays_without_writes_or_dispatch(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    source = Path(local(repo, "start")["source"])
+    source = Path(paused(repo)["source"])
     run = client(repo, "preview")["digest"]
     submit = ["submit", "--approve", run]
     disconnect = subprocess.run(
@@ -90,7 +96,7 @@ def test_lost_queued_reply_replays_without_writes_or_dispatch(tmp_path: Path) ->
 
 def test_active_replay_preserves_claim_without_inventing_a_start(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     link = client(repo, "submit", "--approve", run)["link"]
     store = Store(Environment(repo).database)
@@ -120,7 +126,7 @@ def test_active_replay_preserves_claim_without_inventing_a_start(tmp_path: Path)
 
 def test_only_exact_queued_reservation_is_repairable_after_approval(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     store = Store(Environment(repo).database)
     queued = dict(run=run, status="queued", stage="queued")
@@ -137,7 +143,7 @@ def test_only_exact_queued_reservation_is_repairable_after_approval(tmp_path: Pa
 
 def test_missing_active_request_stops_without_attempting_repair(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     store = Store(Environment(repo).database)
     active = dict(run=run, status="running", stage="validate", execution="first")
@@ -155,7 +161,7 @@ def test_conflicting_saved_destination_cannot_be_replayed_or_repaired(
     tmp_path: Path, field: str, value: str
 ) -> None:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     client(repo, "submit", "--approve", run)
     saved = client(repo, "inspect", run)
@@ -173,7 +179,7 @@ def test_conflicting_saved_destination_cannot_be_replayed_or_repaired(
 
 def test_changed_inputs_and_candidate_block_progress_until_restored(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    state = local(repo, "start")
+    state = paused(repo)
     source = Path(state["source"])
     run = client(repo, "preview")["digest"]
     client(repo, "submit", "--approve", run)
@@ -196,7 +202,7 @@ def test_changed_inputs_and_candidate_block_progress_until_restored(tmp_path: Pa
 
 def test_stopped_run_remains_inspectable_without_dispatch(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    local(repo, "start")
+    paused(repo)
     run = client(repo, "preview")["digest"]
     client(repo, "submit", "--approve", run)
     before = client(repo, "inspect", run)
@@ -206,7 +212,7 @@ def test_stopped_run_remains_inspectable_without_dispatch(tmp_path: Path) -> Non
 
 def test_breakdown_change_needs_a_new_approval(tmp_path: Path) -> None:
     repo = checkout(tmp_path / "checkout")
-    source = Path(local(repo, "start")["source"])
+    source = Path(paused(repo)["source"])
     path = source / "tickets.json"
     [one] = json.loads(path.read_text())
     two = one | dict(id="followup", pr="Follow-up", target="local/ui", push_target="local/ui")
