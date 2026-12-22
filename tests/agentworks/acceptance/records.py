@@ -68,7 +68,16 @@ class Verdict(TypedDict):
     proof: str
 
 
+class FixtureObservation(TypedDict):
+    fixture: str
+    origin_check: str
+    reused: bool
+    counts: dict[str, int] | None
+
+
 class Result(Details, Outcome):
+    observations: NotRequired[list[FixtureObservation]]
+    substitutions: NotRequired[list[str]]
     attempt: NotRequired[int]
     finished: NotRequired[str]
     area: str

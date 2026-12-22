@@ -30,7 +30,7 @@ def cache(request: pytest.FixtureRequest) -> Iterator[test_factory.Installations
     installations.clear()
 
 
-@pytest.mark.parametrize("change", ["candidate", "dependency", "credential", "expiry"])
+@pytest.mark.parametrize("change", ["candidate", "mode", "dependency", "credential", "expiry"])
 def test_installation_rebuilt_on_change(
     tmp_path: Path, change: str, cache: test_factory.Installations
 ) -> None:
@@ -58,6 +58,8 @@ def test_installation_rebuilt_on_change(
             initial.env["AGENTWORKS_WORKER_CLIENT_SECRET"] = "rotated"
         elif change == "candidate":
             source.write_text("second")
+        elif change == "mode":
+            source.chmod(0o700)
         elif change == "dependency":
             dependency.write_text("second")
         cache.copy_to(third)

@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Generator
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tools import ROOT
+from tools.inputs import inputs
 
 
 class Environment:
@@ -57,7 +59,9 @@ class Environment:
                 info = self.root.stat()
                 if info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise ValueError("Use a private local environment")
-                if not self._owner.is_file() or self._owner.read_text() != self._ownership():
+                if not self._owner.is_file() or self._owner.read_text() != self._ownership(
+                    self.root
+                ):
                     raise ValueError("Refusing to modify an unowned local environment")
             elif self._owner.exists():
                 # A previous remove may have finished deleting the tree before it died.
@@ -140,8 +144,9 @@ class Environment:
         *,
         decline: bool = False,
     ) -> str:
-        with subprocess.Popen(
-            [sys.executable, "-ISB", *args],
+        child = subprocess.Popen(
+            [sys.executable, "-ISB", Path(__file__).with_name("local_probe.py"), *args],
+            start_new_session=True,
             text=True,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -149,16 +154,20 @@ class Environment:
             pass_fds=(self._fd,),
             cwd=self.source,
             env=self.env,
-        ) as child:
-            try:
-                output, error = child.communicate(data, timeout=5)
-            except BaseException:
-                child.kill()
-                raise
+        )
+        try:
+            output, diagnostics = child.communicate(data, timeout=6)
+        except subprocess.TimeoutExpired as exc:
+            # Do not kill the witness or release its lease on a timeout.
+            raise BlockingIOError("Waiting for local probe descendants") from exc
+        error, _, pid = diagnostics.strip().rpartition("\n")
+        if not pid.isdecimal():
+            raise ValueError("Cannot verify local probe termination")
         processes.append(
             dict(
                 command=command,
-                pid=child.pid,
+                pid=int(pid),
+                supervisor=child.pid,
                 exited=True,
                 exit_code=child.returncode,
                 entrypoint_sha256=hashlib.sha256(Path(args[0]).read_bytes()).hexdigest(),
@@ -188,12 +197,40 @@ class Environment:
             raise ValueError("Refusing redirected candidate")
         return path
 
+    def _git_blocker(self) -> str | None:
+        def read(directory: Path, *args: str) -> str:
+            return subprocess.check_output(
+                ["git", "--git-dir", directory, *args],
+                env=self.env,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+                pass_fds=(self._fd,),
+            ).strip()
+
+        source = self.source / ".git"
+        config = self.home / ".gitconfig"
+        try:
+            if source.is_symlink() or config.is_symlink():
+                return "Redirected Git inputs. Inspect before reset."
+            if not config.is_file() or not read(source, "var", "GIT_AUTHOR_IDENT").startswith(
+                f"Local Developer <{self.identity}> "
+            ):
+                return "Missing synthetic identity. Inspect before reset."
+            if read(source, "remote", "get-url", "origin") != str(self.remote):
+                return "Unexpected Git origin. Inspect before reset."
+            for directory in (source, self.remote):
+                read(directory, "rev-parse", "--verify", "HEAD^{commit}")
+        except (OSError, subprocess.SubprocessError):
+            return "Unavailable local Git inputs. Inspect before reset."
+        return None
+
     def status(self) -> dict[str, Any]:
         return self._operate("status")
 
     def require_ready(self) -> dict[str, Any]:
         """Under locked(), check the active candidate before starting local work."""
-        result = self._operate("status")
+        result = self.status()
         if not result["ready"]:
             raise ValueError(result.get("blocker", "Run agentworks local start first"))
         return result
@@ -201,7 +238,7 @@ class Environment:
     def _experiment(self, operation: str) -> dict[str, Any]:
         experiment = uuid.uuid4().hex
         candidate = self.root / "candidates" / experiment
-        code, skills = snapshot(self.worktree, candidate)
+        loaded = snapshot(self.worktree, candidate)
         available = sorted(p.parent.name for p in (candidate / "skills").glob("*/SKILL.md"))
         processes: list[dict[str, object]] = []
         self._probe(
@@ -229,12 +266,13 @@ class Environment:
             processes,
         )
         for process in processes:
-            process.update(code=code, skills=skills)
+            process.update(loaded)
         return dict(
             operation=operation,
             identity=self.identity,
             limits="Reset cannot undo external effects or model charges.",
             experiment=experiment,
+            snapshot=loaded,
             ready=True,
             mode="reduced",
             advice=advice,
@@ -253,8 +291,8 @@ class Environment:
             unavailable=["Docker", "OpenShell", "GitHub", "Jira", "Codex", "Actions"],
         )
 
-    def _ownership(self) -> str:
-        info = self.root.stat()
+    def _ownership(self, directory: Path) -> str:
+        info = directory.stat()
         return json.dumps([str(self.worktree), info.st_dev, info.st_ino])
 
     def run(self, operation: str) -> dict[str, Any]:
@@ -293,9 +331,13 @@ class Environment:
                 raise ValueError("Run agentworks local start first")
             if self.root.exists() or self._owner.exists():
                 raise ValueError("Incomplete environment. Inspect before agentworks local remove.")
-            self.root.mkdir(mode=0o700)
-            with self._owner.open("x") as marker:
-                marker.write(self._ownership())
+            # Publish ownership first. A crash before either rename leaves
+            # no unmarked environment and no disposable inputs to recover.
+            stage = Path(tempfile.mkdtemp(dir=self.root.parent, prefix=".local-init-"))
+            marker = stage / "owner"
+            marker.write_text(self._ownership(stage))
+            marker.rename(self._owner)
+            stage.rename(self.root)
             self._seed()
         previous = history[-1] if history else None
         if not previous or operation == "refresh":
@@ -315,52 +357,31 @@ class Environment:
                 json.dump(history, file)
             pending.replace(self._record)
         result = history[-1]
-        code, skills = snapshot(self.worktree)
-        loaded = result["processes"][0]
+        current = snapshot(self.worktree)
+        loaded = result["snapshot"]
         if result["ready"]:
-            if snapshot(self.candidate) != (loaded["code"], loaded["skills"]):
+            if snapshot(self.candidate) != loaded:
                 result.update(
                     ready=False, blocker="Candidate changed. Run agentworks local refresh."
                 )
-            elif not all(p.is_dir() for p in (self.home, self.source / ".git", self.remote)):
-                result.update(
-                    ready=False, blocker="Missing disposable inputs. Inspect before reset."
-                )
-        result["stale"] = [
-            key for key, digest in (("code", code), ("skills", skills)) if loaded[key] != digest
-        ]
+            elif blocker := self._git_blocker():
+                result.update(ready=False, blocker=blocker)
+        result["stale"] = [key for key, digest in current.items() if loaded[key] != digest]
         return result
 
 
-def snapshot(root: Path, destination: Path | None = None) -> tuple[str, str]:
+def snapshot(root: Path, destination: Path | None = None) -> dict[str, str]:
     code = hashlib.sha256()
     skills = hashlib.sha256()
-    for name in ("bin", "automation", "skills"):
-        folder = root / name
-        if folder.is_symlink():
-            raise ValueError("Use regular directories in the local candidate")
-        digest = skills if name == "skills" else code
-        for path in sorted(folder.rglob("*")):
-            if "__pycache__" in path.parts:
-                continue
-            if path.is_symlink():
-                raise ValueError("Use regular files in the local candidate")
-            if path.is_file():
-                relative = path.relative_to(root)
-                data = path.read_bytes()
-                executable = bool(path.stat().st_mode & 0o111)
-                digest.update(
-                    bytes([executable])
-                    + os.fsencode(relative)
-                    + b"\0"
-                    + hashlib.sha256(data).digest()
-                )
-                if destination:
-                    target = destination / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-                    target.chmod(0o700 if executable else 0o600)
-    return code.hexdigest(), skills.hexdigest()
+    for item in inputs(root, "bin", "automation", "skills"):
+        digest = skills if item.path.parts[0] == "skills" else code
+        digest.update(item.identity())
+        if destination:
+            target = destination / item.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(item.data)
+            target.chmod(0o700 if item.executable else 0o600)
+    return {"code": code.hexdigest(), "skills": skills.hexdigest()}
 
 
 def display(result: dict[str, Any]) -> None:

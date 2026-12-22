@@ -28,6 +28,12 @@ def readable(data: Report) -> str:
                 f"{key}  {c['passed']} passed, {c['completed']} completed, "
                 f"{c['selected']} selected, {c['outstanding']} outstanding of {c['planned']}"
             )
+    if rerun := data.get("rerun"):
+        lines.append("New run after authorization  " + rerun)
+    if fixtures := data.get("simulation_fixtures"):
+        lines.append(
+            f"Simulation fixtures  {fixtures['executed']} executed, {fixtures['reused']} reused"
+        )
     for row in data["results"]:
         lines.extend(
             [
@@ -37,6 +43,11 @@ def readable(data: Report) -> str:
             ]
         )
         if "attempts" in row:
+            lines.append("  Expected  " + row["expected"])
+            if substitutions := row.get("substitutions"):
+                lines.append("  Simulated  " + ", ".join(substitutions))
+            for observation in row.get("observations", []):
+                lines.append("  Observed  " + json.dumps(observation))
             if reviewer_path := row.get("reviewer_path"):
                 lines.append("  Reviewer only  " + reviewer_path)
             for assessment in row.get("assessments", []):
