@@ -1,9 +1,46 @@
 # Can the local gateway run the worker?
 
-**Blocked at the CLI version check.** No disposable engine or gateway was
-authorized for this trial. The worker image, startup time, resource use,
-execution, policy enforcement and cleanup after interrupted provisioning
-remain unverified. The procedure below needs no HyperShell access.
+**Local execution remains unverified.** Use a developer-owned Docker
+gateway independently of HyperShell. The ARM64 development base below
+prepares the toolchain. The [real trial](#smallest-real-trial-once-authorized)
+still needs a finished worker and matching OpenShell components.
+
+## Prepare the ARM64 development base
+
+The [development Dockerfile](../tools/arm64-base/Dockerfile) pins an ARM64
+Python image, signed [Debian snapshots](https://snapshot.debian.org/) and
+the published [Node](https://nodejs.org/en/blog/release/v24.21.0) and
+[gh](https://github.com/cli/cli/releases/expanded_assets/v2.100.0) archives.
+Review those pins together when updating the toolchain. The build checks
+versions and exercises `flock` as the `sandbox` user in `/sandbox`.
+
+From the repository root, check the inventory script offline with synthetic
+tools. This leaves Docker and the actual package installation untested.
+
+```sh
+uv run --offline --locked pytest -x tests/fast/test_arm64_base.py
+```
+
+Only after authorization for downloads and builds on a dedicated ARM64
+Docker engine, set `DEV_DOCKER_SOCKET` to its absolute socket path. Run
+from the repository root with Docker and its system Buildx plugin
+installed. This loads an untagged base locally without pushing it.
+
+```sh
+set -eu
+work=$(mktemp -d)
+env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
+  docker --host "unix://${DEV_DOCKER_SOCKET:?dedicated socket required}" \
+  buildx build --platform linux/arm64 --load --iidfile "$work/base.id" \
+  tools/arm64-base
+cat "$work/base.id"
+```
+
+Keep the local ID for inspection. A finished ARM64 worker still needs
+the reviewed Jira MCP source at a full commit, locked dependencies,
+the [ARM64 Codex archive](https://github.com/openai/codex/releases/expanded_assets/rust-v0.175.0)
+and its own build ID and image digest. The [release builder](../automation/agentworks/image.py)
+continues to target AMD64 and can push images. Keep it out of this build.
 
 ## Repeat the offline checks
 
@@ -30,7 +67,7 @@ These are offline costs only.
 | Observation | Result |
 | --- | --- |
 | CLI version | Failed. PATH returned `0.1.11-rhaiv.1`. The [CLI and gateway pin](../automation/agentworks/openshell.py) requires `0.1.12-rhaiv.3`. No other installation was examined. |
-| Installed packages | Moby CLI and engine 29.10.1, Buildx 0.39.1. The engine's running version, driver support and availability are unknown. |
+| Installed packages | Moby CLI and engine 29.10.1, Buildx 0.39.1. This command reads installed packages only. |
 | Listener policy | The older CLI parsed the coding base with a single test route and rejected a string for the numeric policy version. No request was made. |
 | [Staged worker](../tools/staging.py) | Two synthetic Jira source revisions produced different build tags. The output image digest is unknown. |
 | Interrupted staging | SIGINT after the staged Dockerfile appeared left zero temporary entries and an adjacent marker unchanged. This covers Python staging only. |
@@ -58,25 +95,30 @@ after a gateway interruption unverified.
 
 ## Smallest real trial, once authorized
 
-1. Reserve a disposable Linux VM with Landlock and native AMD64 execution
-   or verified emulation. Give it its own Docker socket, data root, build
-   cache, gateway storage, ports and private CLI home. Disable external
-   egress. Preload the matching downstream CLI, gateway, supervisor and
-   runtime artifacts. Check their approved digests and the CLI checksum.
-   Verify the version using the dedicated endpoint. The older CLI's
-   `gateway add` registers an endpoint, so a server must already exist.
+1. Reserve a disposable Linux host or VM with Landlock and native AMD64
+   execution or verified emulation. Give it its own Docker socket, data
+   root, build cache, gateway storage, ports and private CLI home. Disable external
+   egress. Preload the matching downstream CLI, gateway,
+   [Docker driver](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/crates/openshell-gateway/src/docker.rs),
+   supervisor and runtime. Check their approved digests and the CLI checksum.
+   [Configure the gateway](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/gateways/configuration)
+   with the dedicated socket and pinned runtime and supervisor images.
+   Start it before registering its endpoint with `gateway add`. Verify
+   the CLI and gateway versions against the downstream pin.
 2. Preload the approved [worker](../automation/worker/Dockerfile) and
-   verify the gateway resolves its immutable digest. Use a private,
-   VM-local registry if necessary, with pull-only access for the gateway.
+   verify the gateway resolves its immutable digest. Use a private
+   local registry if necessary, with pull-only access for the gateway.
    Rebuilding requires the [pinned base](../automation/agentworks/image.py),
    locked wheels, reviewed Jira Git revision and checksum-pinned x86_64
    Codex archive. The production builder pushes on a miss. Even reuse requires
    registry inspection and access evidence. Keep it out of
    this preloaded trial.
 3. Provide local DNS and trusted TLS for a disposable `worker.test:443`
-   listener. Serve a fresh challenge on `/permitted`. Verify both that
-   path and `/denied` respond from a control client, then start a fresh
-   request log. Serialize the tested policy with
+   listener. Resolve it to a private address reachable by the supervisor.
+   [Network policy](https://docs.nvidia.com/openshell/v0.1.12/how-it-works/policies/network-rules)
+   blocks outbound loopback. Serve a fresh challenge on `/permitted`. Verify both
+   paths (`/permitted` and `/denied`) from a control client, then start a
+   fresh request log. Serialize the tested policy with
    `python3 -B -c 'import json; from tests.infra.openshell_offline import trial_policy; print(json.dumps(trial_policy()))'`.
 4. Use explicit gateway and workspace arguments on every operation.
    Record a unique owner marker before `sandbox create`. Use the image
@@ -92,8 +134,8 @@ after a gateway interruption unverified.
    `/usr/bin/python3.12` GET the challenge, write its SHA-256 to
    `/sandbox/result` and try GET on `/denied`. Download the file separately
    and compare against the listener's challenge. Require exactly one
-   permitted request, an explicit policy denial in independent sandbox
-   telemetry and zero denied requests at the listener. Timeouts, DNS or
+   permitted request, an explicit policy denial in [supervisor events](https://docs.nvidia.com/openshell/v0.1.12/observability/overview)
+   for this sandbox and zero denied requests at the listener. Timeouts, DNS or
    TLS failures leave enforcement unverified.
 6. Record cold and warm time to verified output, CPU, peak memory, disk
    usage and cleanup duration. Repeat with interruption during create.
