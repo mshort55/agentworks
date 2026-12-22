@@ -16,7 +16,24 @@ for line in sys.stdin:
     name, args = params["name"], params["arguments"]
     with Path("calls").open("a") as log:
         print(name, file=log)
-    if name == "update_issue":
+    if name == "create_issue":
+        Path("create").write_text(json.dumps(args))
+        saved = dict(
+            key="ENG-42",
+            project=args["project_key"],
+            type=args["issue_type"],
+            description=args["description"],
+            assignee="developer" if args["assignee"] == "tenant:developer" else args["assignee"],
+            links=[],
+            parent=None,
+            points=args["story_points"],
+            activity=args["activity_type"],
+            visibility="90001",
+            priority=args["priority"],
+        )
+        Path("jira.json").write_text(json.dumps(saved))
+        value = dict(key="ENG-42")
+    elif name == "update_issue":
         # Deliberately accept a stale assignment so a broken gate changes the issue.
         assert args == dict(issue_key="ENG-42", assignee="tenant:developer")
         path = Path("jira.json")
@@ -25,4 +42,6 @@ for line in sys.stdin:
     else:
         value = jira_service.invoke(name, args)
     result = dict(content=[dict(type="text", text=json.dumps(value))])
+    if name == "create_issue" and Path("mode").read_text() == "lost-create":
+        result = dict(isError=True, content=[])
     print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result=result)), flush=True)

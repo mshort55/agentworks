@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
+from collections.abc import Generator
 from functools import partial
 from pathlib import Path
 from resource import RUSAGE_CHILDREN, RUSAGE_SELF, getrusage
@@ -14,6 +15,7 @@ from time import CLOCK_BOOTTIME, clock_gettime, process_time
 
 import pytest
 
+EDIT_TARGET = 10
 CASE_TARGETS = {"unit": 0.010, "fast": 1.0}
 SUITE_TARGETS = {"unit": 5, "fast": 60}
 
@@ -73,6 +75,33 @@ def selector(nodeid: str) -> str:
         return name
     digest = hashlib.sha256(nodeid.encode()).hexdigest()
     return f"{name} --case-digest={digest}".strip()
+
+
+def pytest_make_parametrize_id(val: object, argname: str) -> str | None:
+    # Explicit IDs are public names. Avoid deriving names from raw text.
+    if isinstance(val, str | bytes):
+        digest = hashlib.sha256(repr(val).encode()).hexdigest()
+        return f"{argname}-{digest[:12]}"
+    return None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    # Assertion rewriting and tracebacks can still print raw arguments.
+    if (
+        report.failed
+        and isinstance(item, pytest.Function)
+        and hasattr(item, "callspec")
+        and any(isinstance(value, str | bytes) for value in item.callspec.params.values())
+    ):
+        reason = call.excinfo.typename if call.excinfo else "failure"
+        path, line, _ = item.location
+        report.longrepr = f"{path}:{(line or 0) + 1}: {reason} (text parameters hidden)"
+        report.sections.clear()
+    return report
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -264,10 +293,11 @@ class Monitor:
             f"misses {misses if misses is not None else 'unavailable'}, "
             f"retries {self.counts['retry']}, slow {self.slow}"
         )
-        if wall > 10:
-            write("advisory: pytest alone exceeded the 10s edit-to-result target")
+        if wall > EDIT_TARGET:
+            write(f"advisory: pytest alone exceeded the {EDIT_TARGET}s edit-to-result target")
         if self.slow:
-            write("advisory: cases over 10 ms (unit) or 1 s (fast integration)")
+            limits = [f"{seconds * 1000:g} ms ({scope})" for scope, seconds in CASE_TARGETS.items()]
+            write("advisory: cases over " + " or ".join(limits))
         for scope, target in SUITE_TARGETS.items():
             if self.suites[scope] > target:
                 write(f"advisory: selected {scope} cases exceeded the {target}s suite target")

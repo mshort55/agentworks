@@ -28,8 +28,11 @@ phases or a file without a final row. Keep that file as incomplete evidence.
   no retries reported. JSON `null` means absent or unmeasured.
 - The monitor saves public test names and timings, omitting raw parameters,
   arguments, output, environment and tracebacks. Use synthetic values and
-  public test names. pytest itself can display values and cache test IDs.
-  Keep terminal output and the pytest cache private.
+  public test names, including explicit parameter IDs. The default disables
+  pytest's ID cache. The monitor hashes generated text and byte parameter IDs
+  and limits failures in those cases to a location and exception type.
+  Other output, including uncaptured prints, can still expose values.
+  Keep terminal output private.
 
 ## Comparing feedback
 
@@ -45,8 +48,7 @@ when timing those workflows separately.
 Compare serial runs on the same machine, revision, environment, inputs,
 selection, coverage and concurrency. Check individual verdicts. With
 dependencies installed, run the same command twice with an empty temporary
-`PYTHONPYCACHEPREFIX` and `-o cache_dir=PATH` to sample cold then warm
-Python and pytest caches. Use fresh directories for each pair. Alternate
+`PYTHONPYCACHEPREFIX` to sample cold then warm Python caches. Use fresh directories for each pair. Alternate
 pairs with and without `-p no:tools.pytest_monitor` to estimate overhead.
 Keep medians, ranges and outliers for each condition. Report downloads,
 external waits and inference separately. Establish this baseline before

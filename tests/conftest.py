@@ -3,16 +3,31 @@
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 
+def reviewed(path: Path) -> bool:
+    return path.relative_to(Path(__file__).parent).parts[0] in {"unit", "fast"}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(
+    collector: pytest.Collector,
+) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
+    # Test modules can load hosted code before fixture setup.
+    if isinstance(collector, pytest.Module) and reviewed(collector.path):
+        with patch.dict(os.environ, {}, clear=True):
+            return (yield)
+    return (yield)
+
+
 @pytest.fixture(autouse=True)
 def private_home(request: pytest.FixtureRequest) -> Iterator[None]:
-    if request.path.relative_to(Path(__file__).parent).parts[0] not in {"unit", "fast"}:
+    if not reviewed(request.path):
         yield
         return
     root: Path = request.getfixturevalue("tmp_path")
