@@ -87,7 +87,14 @@ def running(job: Mapping[str, object], fault: str) -> dict[str, object]:
     return dict(total_count=len(jobs), jobs=jobs)
 
 
-def launch(source: str, command: str, directory: Path, env: Mapping[str, str]) -> None:
+def launch(
+    source: str,
+    command: str,
+    directory: Path,
+    env: Mapping[str, str],
+    *,
+    timeout: float | None = None,
+) -> None:
     """Check the installed bootstrap step and preserve the controlled test clock."""
     import shlex
     import subprocess
@@ -108,4 +115,4 @@ def launch(source: str, command: str, directory: Path, env: Mapping[str, str]) -
             "-c",
             "import runpy, time, os; time.time=lambda: float(os.environ['CLOCK']); runpy.run_path('bootstrap.py')",
         ]
-    subprocess.run(args, cwd=directory, env=env, check=True)
+    subprocess.run(args, cwd=directory, env=env, check=True, timeout=timeout)

@@ -28,3 +28,22 @@ def test_retry_is_bound_to_the_failed_execution_and_revision() -> None:
     assert not recovery.retryable(RUNNING, request)
     for field in request:
         assert not recovery.retryable(failed, dict(request, **{field: "other"}))
+
+
+def test_replacement_retains_interrupted_owner_and_prior_evidence() -> None:
+    evidence = dict(result="prior validation")
+    previous = dict(RUNNING, history=[evidence])
+    replacement = recovery.interrupted(previous, ATTEMPT)
+    assert replacement
+    replacement.update(execution="new-worker", attempt="new-job")
+    prior, stopped = replacement["history"]
+    assert prior == evidence
+    assert (stopped["attempt"], stopped["execution"]) == ("job", "worker")
+    assert previous["history"] == [evidence]
+
+
+def test_interrupted_read_only_report_does_not_offer_delivery_retry() -> None:
+    failed = recovery.interrupted(dict(RUNNING, delivery_enabled=False, recovery=True), ATTEMPT)
+    assert failed and failed["status"] == "failed"
+    assert "Inspect the private report" in failed["error"]
+    assert "Retry" not in failed["error"]

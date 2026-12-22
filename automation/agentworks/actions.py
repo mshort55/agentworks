@@ -127,7 +127,6 @@ def submit(repo: Repository, config: Config, request: Submission, commit: str, r
             repo.put(path, json.dumps(decision).encode(), sha)
             return
         record = decision
-        record["history"].append(dict(at=results.timestamp(), error="Previous job stopped"))
     elif previous.get("revision") == commit and previous.get("release") == pinned:
         if previous.get("delivery_enabled"):
             advance(repo, path, config, selection["files"])
@@ -222,12 +221,15 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
             except (ValueError, TypeError, KeyError) as error:
                 failure = "Rejected worker result: " + str(error)
         if failure:
-            current["history"].append(dict(at=results.timestamp(), error=failure))
             decision = recovery.interrupted(current, record) if stopped else None
-            if decision and decision["status"] == "running":
+            if decision is None:
+                current["history"].append(dict(at=results.timestamp(), error=failure))
+                current.update(status="failed", error=failure)
+            elif decision["status"] == "running":
                 record = decision
                 continue
-            current.update(status="failed", error=failure)
+            else:
+                current = decision
         while True:
             try:
                 repo.put(path, json.dumps(current).encode(), sha)
@@ -384,15 +386,11 @@ def recover_report(
         return
     if failed and (node.get("origin_attempt") != attempt or not node.get("recovery")):
         return
-    node["history"].append(dict(at=results.timestamp(), error="Previous validation job stopped"))
     decision = recovery.interrupted(node, dict(expected, execution=node["execution"]))
     if decision is None:
         return
     if decision["status"] == "failed":
-        node.update(
-            status="failed", error="Validation recovery interrupted. Inspect the private report."
-        )
-        repo.put(path, json.dumps(node).encode(), sha)
+        repo.put(path, json.dumps(decision).encode(), sha)
         return
     readiness.verify(repo, config, pin, delivery=False)
     with jobs.authorized(

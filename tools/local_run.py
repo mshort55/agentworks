@@ -321,6 +321,18 @@ def command(env: Environment, args: Namespace) -> JsonObject:
                 if "prerequisite" in blocker.lower()
                 else "Check the original selection and current authority before requesting progress."
             )
+        elif pending := next(
+            (
+                ticket
+                for ticket, node in receipt.get("issues", {}).items()
+                if node.get("pending_notification")
+            ),
+            None,
+        ):
+            blocker = f"{pending} awaits notification confirmation."
+            action = "Request progress to recheck the notification before dispatch."
+            if pending == "ui" and request["selection"].get("tickets") == "delivery.json":
+                action = f"Recheck with local progress --scripted {run} --jira-python PATH."
         elif receipt.get("stage") == "delivery":
             blockers = [node["blocker"] for node in receipt["issues"].values() if "blocker" in node]
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."

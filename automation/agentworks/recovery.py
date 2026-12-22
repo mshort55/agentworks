@@ -1,6 +1,7 @@
 """Validation decisions after platform-specific checks of authority and activity."""
 
 from .contracts import JsonObject
+from .results import timestamp
 
 
 def interrupted(node: JsonObject, stopped: JsonObject) -> JsonObject | None:
@@ -14,8 +15,18 @@ def interrupted(node: JsonObject, stopped: JsonObject) -> JsonObject | None:
         )
     ):
         return None
+    event = dict(
+        at=timestamp(),
+        error="Previous validation job stopped",
+        attempt=node["attempt"],
+        execution=node["execution"],
+    )
+    node = dict(node, history=[*node.get("history", []), event])
     if node.get("recovery"):
-        return dict(node, status="failed", error="Validation recovery interrupted. Use Retry.")
+        action = (
+            "Inspect the private report" if node.get("delivery_enabled") is False else "Use Retry"
+        )
+        return dict(node, status="failed", error=f"Validation recovery interrupted. {action}.")
     return dict(node, recovery=True, origin_attempt=node["attempt"])
 
 

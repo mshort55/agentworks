@@ -154,28 +154,31 @@ def advance(env: Environment, run: str, ticket: str) -> None:
     previous = current(view["receipt"], ticket)
     if not request or not previous:
         return
+    if ticket and (previous["item"]["id"] != ticket or previous.get("run") != run):
+        return
+    scripted_ui = ticket == "ui" and request["selection"].get("tickets") == "delivery.json"
+    stages = ("implement",) if ticket else ("validate",)
+    if scripted_ui:
+        stages += ("verify", "draft", "review")
     if (
-        not ticket
-        and previous.get("pending_notification")
-        and previous.get("stage") == "validate"
+        previous.get("pending_notification")
+        and previous.get("stage") in stages
         and previous.get("status") == "running"
         and not previous.get("dispatched")
     ):
         if any(e["kind"] == "revoked" for e in view["observations"]):
             local_effects.reconcile(env, run)
             return
+        if scripted_ui and not env.scripted:
+            return
         dispatch(env, previous, ticket, request)
         return
     node: JsonObject
     if ticket:
-        stages = ("implement", "prerequisite", "release")
-        if env.scripted and ticket == "ui":
-            stages += ("verify", "draft", "review")
-        if (
-            previous["status"] != "queued"
-            or previous["stage"] not in stages
-            or previous["item"]["id"] != ticket
-            or previous.get("run") != run
+        if previous["status"] != "queued" or previous["stage"] not in (
+            *stages,
+            "prerequisite",
+            "release",
         ):
             return
         if previous["item"]["depends_on"]:
@@ -189,11 +192,7 @@ def advance(env: Environment, run: str, ticket: str) -> None:
                 previous = updated
             if not previous["released"]:
                 return
-        if (
-            ticket == "ui"
-            and request["selection"].get("tickets") == "delivery.json"
-            and not env.scripted
-        ):
+        if scripted_ui and not env.scripted:
             return
         node = dict(previous, status="running")
         claim_barrier(env, ticket, view["version"])

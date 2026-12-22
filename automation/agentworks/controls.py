@@ -106,9 +106,6 @@ with jobs.authorized(config, binding):
         node = recovery.interrupted(load_record(data), request)
         if node is None:
             return
-        node["history"].append(
-            dict(at=results.timestamp(), error="Previous validation job stopped")
-        )
         if node["status"] == "failed":
             repo.put(path, json.dumps(node).encode(), token)
         else:
