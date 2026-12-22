@@ -70,6 +70,8 @@ def publish(local: Environment) -> str:
 def test_saved_draft_survives_disconnect(tmp_path: Path) -> None:
     local = checkout(tmp_path)
     sha = publish(local)
+    absent = github(local, "reconcile", "fix/pages", sha)
+    assert absent.returncode == 0, absent.stderr
     lost = github(local, "api", PULLS, "-X", "POST", "--drop-draft-reply", data=DRAFT)
     assert lost.returncode == 1 and "EOF" in lost.stderr, lost.stderr
     (attempt,) = json.loads(github(local, "history").stdout)
@@ -82,7 +84,10 @@ def test_saved_draft_survives_disconnect(tmp_path: Path) -> None:
     assert pr["head"]["sha"] == sha and pr["draft"] is True
     assert pr["user"]["login"] == "author"
     recovered = github(local, "reconcile", "fix/pages", sha)
-    assert recovered.returncode == 0 and recovered.stdout.strip() == sha, recovered.stderr
+    assert recovered.returncode == 0, recovered.stderr
+    assert absent.stdout != recovered.stdout
+    assert json.loads(absent.stdout) == {"head": sha, "draft": None}
+    assert json.loads(recovered.stdout) == {"head": sha, "draft": pr["html_url"]}
     assert json.loads(github(local, "history").stdout) == [attempt]
 
 
