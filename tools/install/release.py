@@ -9,11 +9,26 @@ import tempfile
 from pathlib import Path
 from typing import TypedDict
 
+from automation.agentworks.release import MODULES
 from tools import BUILD
 from tools.imports import WORKER
 from tools.organization import Manifest, Verified
 
 COMMAND = Path("cli/bin/agentworks")
+
+# Compare the standalone CLI's output with the source module allowlist and
+# required generated files, shared helpers and Actions workflows.
+BUNDLE_PATHS = (
+    *(f"agentworks/{name}.py" for name in MODULES),
+    "bootstrap.py",
+    "factory.json",
+    "worker.json",
+    "agentworks/observe.py",
+    "agentworks/destination.py",
+    ".github/workflows/agentworks.yml",
+    ".github/workflows/agentworks-watch.yml",
+    ".github/workflows/agentworks-recover.yml",
+)
 
 
 type Inventory = dict[str, list[str | bool]]
@@ -75,7 +90,9 @@ expected = json.load(sys.stdin)
 if sorted(release.WORKER) != sorted(expected['skills']):
     raise ValueError()
 bundle = release.bundle({})
-if len(bundle) != 46 or sorted(json.loads(bundle['worker.json'])) != sorted(expected['files']):
+if sorted(bundle) != sorted(expected['paths']):
+    raise ValueError()
+if sorted(json.loads(bundle['worker.json'])) != sorted(expected['files']):
     raise ValueError()
 print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA256}))
 """
@@ -90,7 +107,7 @@ print(json.dumps({'release': release.pin(bundle), 'worker': release.WORKER_SHA25
     try:
         output = subprocess.check_output(
             ["python3", "-IB", "-c", script],
-            input=json.dumps(dict(skills=names, files=files)).encode(),
+            input=json.dumps(dict(skills=names, files=files, paths=BUNDLE_PATHS)).encode(),
             cwd=root / "cli",
             stderr=subprocess.DEVNULL,
             timeout=30,
