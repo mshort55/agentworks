@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +19,8 @@ def checkout(path: Path) -> Path:
     return path
 
 
-def local(path: Path, operation: str) -> dict[str, Any]:
-    result = subprocess.run(
+def invoke(path: Path, operation: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         [sys.executable, "-ISB", path / "bin/agentworks", "local", operation, "--json"],
         cwd=path,
         text=True,
@@ -27,6 +28,10 @@ def local(path: Path, operation: str) -> dict[str, Any]:
         timeout=5,
         env={"HOME": str(path.parent), "GIT_AUTHOR_EMAIL": "real@example.invalid"},
     )
+
+
+def local(path: Path, operation: str) -> dict[str, Any]:
+    result = invoke(path, operation)
     assert result.returncode == 0, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 
@@ -144,8 +149,6 @@ def test_stopped_environment_remains_inspectable_until_removed(tmp_path: Path) -
 
 
 def test_remove_waits_for_surviving_process_after_interruption(tmp_path: Path) -> None:
-    import time
-
     repo = checkout(tmp_path / "checkout")
     running = tmp_path / "started"
     done = tmp_path / "finish"
@@ -164,17 +167,13 @@ def test_remove_waits_for_surviving_process_after_interruption(tmp_path: Path) -
                 time.sleep(0.01)
             client.kill()
             client.wait(timeout=2)
-            blocked = subprocess.run(
-                [*command, "remove", "--json"], capture_output=True, timeout=2, env={}
-            )
+            blocked = invoke(repo, "remove")
             assert blocked.returncode != 0
             assert json.loads(blocked.stdout)["termination"] == "uncertain"
         finally:
             done.touch()
     for _ in range(20):
-        removed = subprocess.run(
-            [*command, "remove", "--json"], capture_output=True, timeout=2, env={}
-        )
+        removed = invoke(repo, "remove")
         if removed.returncode == 0:
             break
         time.sleep(0.01)
@@ -191,12 +190,7 @@ def test_refresh_refuses_redirected_candidate_storage(tmp_path: Path) -> None:
     foreign = tmp_path / "other"
     foreign.mkdir()
     storage.symlink_to(foreign)
-    result = subprocess.run(
-        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "refresh", "--json"],
-        capture_output=True,
-        timeout=3,
-        env={},
-    )
+    result = invoke(repo, "refresh")
     assert result.returncode != 0
     assert "error" in json.loads(result.stdout)
     assert not list(foreign.iterdir())
@@ -236,12 +230,7 @@ def test_refresh_requires_proof_of_declined_submission(tmp_path: Path) -> None:
         "if sys.argv[1:2] == ['submit']: raise SystemExit(0)\n"
         + (repo / "bin/agentworks").read_text()
     )
-    changed = subprocess.run(
-        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "refresh", "--json"],
-        capture_output=True,
-        timeout=3,
-        env={},
-    )
+    changed = invoke(repo, "refresh")
     assert changed.returncode != 0 and "submit" in json.loads(changed.stdout)["error"]
     assert local(repo, "status")["experiment"] == started["experiment"]
 
@@ -269,3 +258,83 @@ def test_interrupted_removal_can_be_repeated(tmp_path: Path) -> None:
     shutil.rmtree(Path(state["home"]).parent)
     assert local(repo, "remove")["removed"]
     assert local(repo, "start")["ready"]
+
+
+def test_detached_probe_child_prevents_verified_stop_and_reset(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "checkout")
+    started = local(repo, "start")
+    done = tmp_path / "finish"
+    running = tmp_path / "running"
+    script = (
+        "import pathlib, time\n"
+        f"pathlib.Path({str(running)!r}).touch()\n"
+        "deadline = time.monotonic() + 6\n"
+        f"while not pathlib.Path({str(done)!r}).exists() and time.monotonic() < deadline: time.sleep(.01)\n"
+    )
+    (repo / "skills/ask-agentworks/recommend.py").write_text(
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {script!r}], start_new_session=True, "
+        "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "print('done')\n"
+    )
+    command = [sys.executable, "-ISB", repo / "bin/agentworks", "local", "refresh"]
+    with subprocess.Popen(command, env={}, stdout=subprocess.DEVNULL) as client:
+        try:
+            deadline = time.monotonic() + 3
+            while not running.exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            client.kill()
+            client.wait(timeout=2)
+            for operation in ("stop", "reset", "remove"):
+                result = invoke(repo, operation)
+                assert result.returncode != 0
+                assert json.loads(result.stdout)["termination"] == "uncertain"
+        finally:
+            done.touch()
+    deadline = time.monotonic() + 2
+    while (result := invoke(repo, "status")).returncode:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert json.loads(result.stdout)["experiment"] == started["experiment"]
+    assert local(repo, "stop")["termination"] == "verified"
+
+
+def test_interruption_during_initialization_permits_removal(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "checkout")
+    # Simulate process death on the first file open after creating the local directory.
+    script = """
+import os, runpy, sys
+from pathlib import Path
+root = Path(".build/local")
+def interrupt(event, args):
+    if event == "open" and root.exists():
+        os._exit(42)
+sys.addaudithook(interrupt)
+sys.argv = ["bin/agentworks", "local", "start"]
+runpy.run_path("bin/agentworks", run_name="__main__")
+"""
+    result = subprocess.run([sys.executable, "-ISB", "-c", script], cwd=repo, env={}, timeout=3)
+    assert result.returncode == 42
+    assert local(repo, "remove")["removed"]
+    assert local(repo, "start")["ready"]
+
+
+def test_status_requires_synthetic_identity_and_functioning_git_repositories(
+    tmp_path: Path,
+) -> None:
+    repo = checkout(tmp_path / "checkout")
+    state = local(repo, "start")
+    config = Path(state["home"]) / ".gitconfig"
+    original = config.read_bytes()
+    config.unlink()
+    missing = local(repo, "status")
+    assert not missing["ready"] and "identity" in missing["blocker"]
+    config.write_bytes(original)
+    assert local(repo, "status")["ready"]
+    remote = Path(state["remote"])
+    shutil.rmtree(remote)
+    remote.mkdir()
+    unavailable = local(repo, "status")
+    assert not unavailable["ready"] and "Git" in unavailable["blocker"]
+    assert local(repo, "reset")["ready"]

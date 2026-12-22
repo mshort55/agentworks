@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
+from collections.abc import Generator
 from functools import partial
 from pathlib import Path
 from resource import RUSAGE_CHILDREN, RUSAGE_SELF, getrusage
@@ -14,6 +15,7 @@ from time import CLOCK_BOOTTIME, clock_gettime, process_time
 
 import pytest
 
+EDIT_TARGET = 10
 CASE_TARGETS = {"unit": 0.010, "fast": 1.0}
 SUITE_TARGETS = {"unit": 5, "fast": 60}
 
@@ -51,6 +53,7 @@ def candidate(root: Path) -> str:
                 "--porcelain=v2",
                 "--branch",
                 "--no-ahead-behind",
+                "--untracked-files=normal",
             ],
             cwd=root,
             stderr=subprocess.DEVNULL,
@@ -74,10 +77,38 @@ def selector(nodeid: str) -> str:
     return f"{name} --case-digest={digest}".strip()
 
 
+def pytest_make_parametrize_id(val: object, argname: str) -> str | None:
+    # Explicit IDs are public names. Avoid deriving names from raw text.
+    if isinstance(val, str | bytes):
+        digest = hashlib.sha256(repr(val).encode()).hexdigest()
+        return f"{argname}-{digest[:12]}"
+    return None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    # Assertion rewriting and tracebacks can still print raw arguments.
+    if (
+        report.failed
+        and isinstance(item, pytest.Function)
+        and hasattr(item, "callspec")
+        and any(isinstance(value, str | bytes) for value in item.callspec.params.values())
+    ):
+        reason = call.excinfo.typename if call.excinfo else "failure"
+        path, line, _ = item.location
+        report.longrepr = f"{path}:{(line or 0) + 1}: {reason} (text parameters hidden)"
+        report.sections.clear()
+    return report
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--child-cpu", action="store_true", help="Attribute waited-for child CPU to cases."
     )
+    parser.addoption("--verification-record", type=Path, help="Write to a fresh private record.")
     parser.addoption("--case-digest", help="Rerun a case without revealing its parameter values.")
 
 
@@ -96,17 +127,27 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     config = session.config
-    if not config.option.collectonly and config.pluginmanager.hasplugin("terminalreporter"):
+    if (config.option.collectonly and config.getoption("--verification-record")) or (
+        not config.option.collectonly and config.pluginmanager.hasplugin("terminalreporter")
+    ):
         config.pluginmanager.register(Monitor(config))
 
 
 class Monitor:
     def __init__(self, config: pytest.Config) -> None:
+        self.preview = config.option.collectonly
         self.fd: int | None = None
         self.detail = "unavailable"
+        record: Path | None = config.getoption("--verification-record")
+        self.record = record
+        self.collected: list[str] | None = [] if record else None
         directory = config.rootpath / ".build/pytest"
         try:
-            if not directory.parent.is_symlink() and not directory.is_symlink():
+            if record:
+                self.fd = os.open(record, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+                config.add_cleanup(partial(os.close, self.fd))
+                self.detail = str(record)
+            elif not directory.parent.is_symlink() and not directory.is_symlink():
                 directory.mkdir(mode=0o700, parents=True, exist_ok=True)
                 self.fd, name = tempfile.mkstemp(suffix=".jsonl", dir=directory)
                 config.add_cleanup(partial(os.close, self.fd))
@@ -132,6 +173,8 @@ class Monitor:
     def emit(self, **fields: object) -> None:
         if self.fd is None:
             return
+        if self.record:
+            fields["record"] = self.record.name
         line = (json.dumps(fields) + "\n").encode()
         try:
             if os.write(self.fd, line) == len(line):
@@ -141,7 +184,15 @@ class Monitor:
         self.fd = None
         self.detail = "unavailable"
 
+    def pytest_itemcollected(self, item: pytest.Item) -> None:
+        if self.collected is not None:
+            self.collected.append(item.nodeid)
+
     def pytest_collection_finish(self, session: pytest.Session) -> None:
+        if self.collected is not None:
+            missing = set(self.collected) - {i.nodeid for i in session.items}
+            if missing:
+                self.emit(omitted=sorted(selector(s) for s in missing))
         self.startup = elapsed()
         self.selected = len(session.items)
         self.emit(
@@ -159,6 +210,8 @@ class Monitor:
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
             self.failure_at(report.nodeid, "collection")
+        elif report.skipped and self.collected is not None:
+            self.emit(skipped=selector(report.nodeid), phase="collection")
 
     def pytest_runtest_logstart(self, nodeid: str) -> None:
         self.active = selector(nodeid)
@@ -203,6 +256,8 @@ class Monitor:
             self.outcome = "passed"
 
     def pytest_sessionfinish(self, exitstatus: int) -> None:
+        if self.preview:
+            return
         if self.active:
             self.emit(interrupted=self.active, phases=self.times)
         child_cpu = children_cpu()
@@ -238,10 +293,11 @@ class Monitor:
             f"misses {misses if misses is not None else 'unavailable'}, "
             f"retries {self.counts['retry']}, slow {self.slow}"
         )
-        if wall > 10:
-            write("advisory: pytest alone exceeded the 10s edit-to-result target")
+        if wall > EDIT_TARGET:
+            write(f"advisory: pytest alone exceeded the {EDIT_TARGET}s edit-to-result target")
         if self.slow:
-            write("advisory: cases over 10 ms (unit) or 1 s (fast integration)")
+            limits = [f"{seconds * 1000:g} ms ({scope})" for scope, seconds in CASE_TARGETS.items()]
+            write("advisory: cases over " + " or ".join(limits))
         for scope, target in SUITE_TARGETS.items():
             if self.suites[scope] > target:
                 write(f"advisory: selected {scope} cases exceeded the {target}s suite target")

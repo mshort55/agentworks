@@ -4579,7 +4579,7 @@
       "controlled services"
     ],
     "action": "Pause an approved delivery on release A, request setup for B, then resume the delivery. Exercise an outstanding watch too.",
-    "expected": "Setup defers replacement while active work needs A. Resume on A and verify the original snapshot, runtime, image, evidence and recovery limits. After safe upgrade a new submission uses B. No duplicate delivery.",
+    "expected": "Setup defers replacement while active work needs A. Resume on A and verify the original snapshot, runtime, image, evidence and recovery limits. After safe upgrade a new submission uses B. The completed run on A remains readable with no further push or draft.",
     "forbidden": "No live requests, publishing or access to personal settings.",
     "proof": "Independent readback of the affected records, identities, commits and unexpected effects.",
     "requires": [
@@ -4605,8 +4605,8 @@
       "agentworks CLI",
       "controlled services"
     ],
-    "action": "Seed a stopped release A delivery with an interrupted write and a retained checkout. After a safe upgrade to B, recover A through the updated CLI and skill. Repeat with A’s runtime unavailable.",
-    "expected": "Restore A’s verified snapshot and pins under current permissions. Reconcile the remote effect and recovery budget before continuing the same run once. If safe restoration is impossible, preserve the work and report the blocker. Never replay the write under B.",
+    "action": "Seed a stopped release A delivery with an interrupted write and a retained checkout. After upgrading to B, withdraw permission for A, then remove a pinned file. Restore both before retrying through the updated CLI and skill.",
+    "expected": "Report unsupported recovery while permission or pinned files are missing. Preserve private history. For a compatible approved release, restore A’s verified snapshot and pins under current permissions. Reconcile the remote effect and recovery budget before continuing the same run once. Require one implementation, push and draft across retries.",
     "forbidden": "No live requests, publishing or access to personal settings.",
     "proof": "Independent readback of the affected records, identities, commits and unexpected effects.",
     "requires": [

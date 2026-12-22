@@ -4,6 +4,7 @@ import base64
 import json
 import re
 import sqlite3
+import time
 from argparse import Namespace
 from contextlib import closing
 from hashlib import sha256
@@ -173,6 +174,11 @@ class Store:
     def observe(self, run: str, event: JsonObject) -> None:
         with closing(self.connect(write=True)) as db, db:
             db.execute("INSERT INTO events VALUES (?, 'observations', ?)", (run, json.dumps(event)))
+            if event["kind"] == "revoked":
+                # Invalidate outstanding conditional writes in the same transaction.
+                db.execute(
+                    "UPDATE records SET version=version+1 WHERE path=?", (f"runs/{run}.json",)
+                )
 
     def inspect(self, run: str) -> JsonObject:
         if not self.database.exists():
@@ -200,8 +206,8 @@ class Store:
 
 
 def candidate(env: Environment) -> str:
-    process = env.require_ready()["processes"][0]
-    return sha256((process["code"] + process["skills"]).encode()).hexdigest()
+    loaded = env.require_ready()["snapshot"]
+    return sha256((loaded["code"] + loaded["skills"]).encode()).hexdigest()
 
 
 def valid_request(env: Environment, request: JsonObject, receipt: JsonObject, run: str) -> bool:
@@ -216,13 +222,15 @@ def valid_request(env: Environment, request: JsonObject, receipt: JsonObject, ru
         return False
 
 
-def check_authority(env: Environment, request: JsonObject) -> None:
+def check_authority(env: Environment, request: JsonObject) -> JsonObject:
     """Check persisted approval and present inputs under the environment lease."""
     selection = request["selection"]
     run = intake.identifier(selection)
     view = Store(env.database).inspect(run)
     if view["request"] != request or not valid_request(env, request, view["receipt"], run):
         raise ValueError("Submission or local authority changed. Inspect the saved records.")
+    if any(event["kind"] == "revoked" for event in view["observations"]):
+        raise ValueError("Approval revoked. Inspect private history before new work.")
     if candidate(env) != request["release"]:
         raise ValueError("Candidate changed. Inspect the original experiment.")
     current = capture(
@@ -236,7 +244,7 @@ def check_authority(env: Environment, request: JsonObject) -> None:
     )
     if current != selection:
         raise ValueError("Approved inputs changed. Restore the exact selection.")
-    preview(env, current)
+    return preview(env, current)
 
 
 def command(env: Environment, args: Namespace) -> JsonObject:
@@ -262,8 +270,28 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         elif not valid_request(env, request, receipt, run):
             blocker = "Conflicting private submission."
             action = "Inspect private history. Do not resubmit or authorize Retry."
+        elif any(event["kind"] == "revoked" for event in view["observations"]):
+            blocker = "Approval revoked."
+            action = "Inspect private history before new work."
+        elif reasons := [
+            e["reason"]
+            for e in view["observations"]
+            if e["kind"] == "blocked" and e["version"] == view["version"]
+        ]:
+            blocker = reasons[-1]
+            action = (
+                "Check the original selection and current authority before requesting progress."
+            )
+        elif receipt.get("stage") == "delivery":
+            blockers = [node["blocker"] for node in receipt["issues"].values() if "blocker" in node]
+            blocker = blockers[0]["reason"] if blockers else "Delivery pending."
+            action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
         elif receipt.get("stage") == "queued":
-            blocker = "Queued. Automatic dispatch is paused."
+            blocker = (
+                "Queued. Automatic dispatch is paused."
+                if env.paused.exists()
+                else "Queued for validation."
+            )
             action = "Inspect the saved selection before requesting progress."
         else:
             blocker = receipt.get("blocker") or receipt.get("error") or "Activity uncertain."
@@ -286,11 +314,21 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             raise ValueError(
                 "Run local preview and approve the exact selection with --approve DIGEST"
             )
+        from tools import local_daemon
+
+        local_daemon.start(env)
         return candidate(env), destinations(env, selection)
 
     run = cli.automated(
         store, selection, approve, expected_destinations=destinations(env, selection)
     )
+    if args.disconnect_after_dispatch:
+        deadline = time.monotonic() + 4
+        while not any(e["kind"] == "dispatch" for e in store.inspect(run)["progress"]):
+            if time.monotonic() >= deadline:
+                raise ValueError("No dispatch observed")
+            time.sleep(0.02)
+        raise SystemExit("Disconnected after validation dispatch")
     if args.disconnect:
         raise SystemExit("Disconnected after saving the submission")
     return dict(run=run, link=prefix + run)

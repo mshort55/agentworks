@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -88,6 +89,10 @@ def submit(args: Namespace) -> None:
     if not args.yes:
         summary: JsonObject = dict(
             files=list(selection["files"]),
+            sha256={
+                name: hashlib.sha256(base64.b64decode(data)).hexdigest()
+                for name, data in selection["files"].items()
+            },
             plans=selection["plans"],
             targets=selection["targets"],
             digest=run,
