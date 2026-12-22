@@ -200,8 +200,8 @@ class Store:
 
 
 def candidate(env: Environment) -> str:
-    process = env.require_ready()["processes"][0]
-    return sha256((process["code"] + process["skills"]).encode()).hexdigest()
+    loaded = env.require_ready()["snapshot"]
+    return sha256((loaded["code"] + loaded["skills"]).encode()).hexdigest()
 
 
 def valid_request(env: Environment, request: JsonObject, receipt: JsonObject, run: str) -> bool:

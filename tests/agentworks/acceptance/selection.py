@@ -50,6 +50,8 @@ class Report(TypedDict):
     mode: NotRequired[str]
     owner: NotRequired[int]
     evidence: NotRequired[str]
+    rerun: NotRequired[str]
+    simulation_fixtures: NotRequired[dict[str, int]]
     timing: NotRequired[dict[str, float]]
 
 

@@ -7,7 +7,8 @@ import socket
 import struct
 import subprocess
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NotRequired, TypedDict
 
@@ -21,6 +22,7 @@ class Message(TypedDict):
 
 class Request(TypedDict):
     input: list[Message]
+    client_metadata: NotRequired[dict[str, str]]
 
 
 type Reply = tuple[str, str | int]
@@ -82,6 +84,15 @@ def run(
     env: Mapping[str, str] | None = None,
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    with provider(argv, responder) as command:
+        return subprocess.run(
+            command, input=stdin, env=env, capture_output=True, text=True, timeout=timeout
+        )
+
+
+@contextmanager
+def provider(argv: Sequence[str], responder: Callable[[Request], Reply]) -> Generator[list[str]]:
+    """Supply the loopback provider while the caller owns the client lifetime."""
     enable_loopback()
     if "exec" not in argv:
         raise ValueError("Expected a scripted Codex exec invocation")
@@ -132,17 +143,9 @@ def run(
                 "-c",
                 "model_providers.fixture.stream_max_retries=0",
             ]
-            result = subprocess.run(
-                [*argv[:position], *config, *argv[position:]],
-                input=stdin,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
+            yield [*argv[:position], *config, *argv[position:]]
             if errors:
                 raise errors[0]
-            return result
         finally:
             http.shutdown()
             worker.join()

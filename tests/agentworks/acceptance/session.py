@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 from argparse import Namespace
@@ -22,12 +23,14 @@ from .records import (
     SKILL,
     Attempt,
     Check,
+    FixtureObservation,
     Result,
     SavedOutcome,
     assess,
     catalog,
     now,
     read,
+    read_object,
     write,
 )
 from .selection import AUTHORITY, HUMAN, Counts, Query, Report, coverage, diagnosis, exact, query
@@ -48,19 +51,33 @@ class Run(TypedDict):
     authority: str
     skill: str
     python: str
+    dependencies: dict[str, str]
     mode: str
 
 
 class Outcomes(TypedDict):
+    run_sha256: str
     finished: str
     results: dict[str, SavedOutcome]
 
 
 def candidate() -> str | None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if subprocess.check_output(["git", "--no-optional-locks", "status", "--porcelain"], cwd=ROOT):
+    if subprocess.check_output(
+        ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=ROOT,
+    ):
         return None
     return revision
+
+
+def dependencies(checks: list[Check]) -> dict[str, str]:
+    tools = {name for check in checks for name in check.get("requires", [])}
+    versions = {"uv.lock": checksum(ROOT / "uv.lock")}
+    for name in tools | {"unshare"}:
+        source = shutil.which(name)
+        versions[name] = checksum(Path(source)) if source else "unavailable"
+    return versions
 
 
 def create(args: Namespace, base: Path, verified: Verified | None) -> Path:
@@ -83,6 +100,7 @@ def create(args: Namespace, base: Path, verified: Verified | None) -> Path:
         authority=AUTHORITY,
         skill=SKILL,
         python=sys.version.split()[0],
+        dependencies=dependencies(checks),
         mode="isolated",
     )
     write(root / "run.json", run)
@@ -102,6 +120,7 @@ def history(root: Path, group: str) -> list[Path]:
 def perform(
     root: Path, run: Run, group: str, checks: list[Check], lock: TextIO, verified: Verified | None
 ) -> None:
+    run_sha256 = checksum(root / "run.json")
     attempt = max((int(p.name) for p in history(root, group)), default=0) + 1
     path = root / group / str(attempt)
     task = dict(
@@ -158,7 +177,10 @@ def perform(
             isolation.reclaim(root, group)
     for name in {check["group"] for check in checks}:
         results = {c["id"]: outcomes[c["id"]] for c in checks if c["group"] == name}
-        write(root / name / str(attempt) / "outcomes.json", dict(finished=now(), results=results))
+        write(
+            root / name / str(attempt) / "outcomes.json",
+            dict(run_sha256=run_sha256, finished=now(), results=results),
+        )
 
 
 def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
@@ -166,10 +188,11 @@ def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
     attempts: list[Attempt] = []
     for path in history(root, group):
         try:
-            saved = cast(Outcomes, read(path / "outcomes.json"))
+            saved = cast(Outcomes, read_object(path / "outcomes.json"))
+            stale |= saved.get("run_sha256") != checksum(root / "run.json")
             item = saved["results"][key]
             attempts.append({**item, "attempt": int(path.name), "finished": saved["finished"]})
-        except (OSError, KeyError, ValueError):
+        except (OSError, KeyError, ValueError, TypeError):
             attempts.append(
                 Attempt(
                     attempt=int(path.name),
@@ -185,7 +208,9 @@ def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
     )
     if stale:
         latest.update(
-            state="stale", reason="Candidate or catalog changed", next_action="Start a new run."
+            state="stale",
+            reason="Candidate, inputs, dependencies or catalog changed",
+            next_action="Start a new run.",
         )
     elif latest["state"] in ("passed", "partial") and not {"proof", "sha256"} <= latest.keys():
         latest.update(
@@ -212,12 +237,33 @@ def inspect(root: Path, check: Check, run: Run, stale: bool) -> Result:
     }
     if not stale and "assignment_path" in latest and check["scope"] == "control":
         fixtures.assess(root, row)
+    if (
+        check["area"] == "simulations"
+        and "proof" in latest
+        and latest["state"] not in ("stale", "conflicting", "missing")
+    ):
+        path = root / group / str(latest["attempt"]) / (key + ".json")
+        data = read_object(path)["observation"]
+        if "variants" in data:
+            row["substitutions"] = data["simulated"]
+            row["observations"] = [
+                FixtureObservation(
+                    fixture=v["fixture"],
+                    origin_check=v["origin_check"],
+                    reused=v["reused"],
+                    counts=v.get("counts"),
+                )
+                for v in data["variants"]
+            ]
     return row
 
 
 def report(root: Path, run: Run, assignment: str | None, active: bool = False) -> Report:
     current = catalog()
     stale = not run["candidate"] or candidate() != run["candidate"]
+    stale |= run.get("python") != sys.version.split()[0] or run.get("dependencies") != dependencies(
+        [current[c["id"]] for c in run["checks"] if c["id"] in current]
+    )
     results = [
         inspect(root, check, run, stale or current.get(check["id"]) != check)
         for check in run["checks"]
@@ -248,6 +294,16 @@ def report(root: Path, run: Run, assignment: str | None, active: bool = False) -
             next_action="Inspect individual results and outstanding decisions.",
         ),
     )
+    result["rerun"] = (
+        "bin/verify-agentworks run"
+        + "".join(" --check " + c["id"] for c in run["checks"])
+        + (' --org-root "${ORG_ROOT:?}"' if run["inputs"] != "synthetic" else "")
+        + " --json"
+    )
+    observations = [v for row in results for v in row.get("observations", [])]
+    if observations:
+        reused = sum(v["reused"] for v in observations)
+        result["simulation_fixtures"] = dict(executed=len(observations) - reused, reused=reused)
     # A later status or regenerated report describes the last execution.
     with suppress(OSError, ValueError):
         match read(root / "report.json"):
@@ -300,8 +356,14 @@ def session(args: Namespace) -> Report:
             verified = staging.inputs(args.org_root)
         if run.get("inputs") != staging.identity(verified):
             raise ValueError("Use the same input selection to resume.")
-        if run["candidate"] != candidate():
-            raise ValueError("Candidate changed. Retain the evidence and start a new run.")
+        if (
+            run["candidate"] != candidate()
+            or run.get("python") != sys.version.split()[0]
+            or run.get("dependencies") != dependencies(run["checks"])
+        ):
+            raise ValueError(
+                "Candidate or dependencies changed. Retain the evidence and start a new run."
+            )
     groups: dict[str, list[Check]] = {}
     for c in run["checks"]:
         if not re.fullmatch("[a-z0-9_.-]+", c["id"]) or not re.fullmatch(

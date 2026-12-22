@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import agentworks
 import pytest
-from agentworks import controls, gateway, release, watchers
+from agentworks import controls, gateway, github, release, watchers
 from agentworks.contracts import JsonObject, load_record
 from agentworks.github import Repository
 
@@ -109,6 +109,7 @@ def test_dispatch_once_after_both_merges(
             confirm_stopped=Mock(),
             execute=execute,
         ),
+        patch.object(github, "api", side_effect=AssertionError("Unexpected GitHub request")),
         patch.object(release, "bundle", return_value=bundle),
         patch.object(watchers, "schedule"),
         patch.object(controls, "snapshot", return_value={}),

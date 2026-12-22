@@ -139,6 +139,17 @@ class Selection(unittest.TestCase):
             report = json.loads(out.getvalue())
             for field in ("seconds", "cpu_seconds"):
                 self.assertGreaterEqual(report["timing"][field], 0)
+            self.assertEqual({"executed": 1, "reused": 1}, report["simulation_fixtures"])
+            self.assertEqual(ids[0], report["results"][1]["observations"][0]["origin_check"])
+            self.assertIn("GitHub", report["results"][0]["substitutions"])
+            self.assertIn(
+                "Create parent before dependent children.",
+                (Path(report["evidence"]) / "report.txt").read_text(),
+            )
+            self.assertEqual(
+                "bin/verify-agentworks run --check integration.child-order --check jira.child-fields --check integration.child-status --json",
+                report["rerun"],
+            )
             results = report["results"]
             self.assertEqual(ids, [r["id"] for r in results])
             self.assertEqual(["partial", "failed", "unrun"], [r["state"] for r in results])
@@ -154,6 +165,19 @@ class Selection(unittest.TestCase):
                 self.assertEqual(i > 0, variant["reused"])
             self.assertIsNone(results[-1]["proof"])
 
+            run_file = root / "run.json"
+            original = read_object(run_file)
+            for key, value in (("python", "unexpected"), ("inputs", "other")):
+                session.write(run_file, {**original, key: value})
+                status = ["verify", "status", report["run"], "--evidence", folder, "--json"]
+                with (
+                    patch.object(sys, "argv", status),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    cli.main()
+                changed = json.loads(out.getvalue())["results"]
+                self.assertEqual(["stale"] * 3, [r["state"] for r in changed])
+            session.write(run_file, original)
             work = root / rows[0]["group"] / "1/work.json"
             task = read_object(work)
             task["checks"].reverse()
@@ -277,3 +301,44 @@ class Selection(unittest.TestCase):
             ):
                 session.session(args)
             worker.assert_not_called()
+
+    def test_blind_retry_cannot_erase_a_missed_fault(self) -> None:
+        import json
+        from typing import Any
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(session, "candidate", return_value="a" * 40),
+        ):
+
+            def invoke(*command: str) -> dict[str, Any]:
+                argv = ["verify", *command, "--evidence", folder, "--json"]
+                with (
+                    patch.object(sys, "argv", argv),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    cli.main()
+                return json.loads(out.getvalue())
+
+            report = invoke("run", "--check", "control.lost-evidence")
+            assignment = Path(folder) / report["run"] / report["results"][0]["assignment_path"]
+            replies = Path(folder) / "verdicts.json"
+            replies.write_text(json.dumps({assignment.name: {}}))
+            first = invoke("review", report["run"], "--verdicts", str(replies))
+            self.assertEqual("failed", first["results"][0]["state"])
+            corrected: dict[str, object] = {}
+            for name in ("A", "B"):
+                path = assignment / name / "history.json"
+                if path.exists():
+                    pull = json.loads(path.read_text())["pulls"][0]
+                    corrected[name] = dict(
+                        finding="supported", facts=[pull["url"], pull["head"], "ENG-71"]
+                    )
+                else:
+                    corrected[name] = dict(finding="lost-evidence", facts=["history.json"])
+            replies.write_text(json.dumps({assignment.name: corrected}))
+            final = invoke("review", report["run"], "--verdicts", str(replies))["results"][0]
+            self.assertEqual("failed", final["state"])
+            self.assertEqual(
+                [False, True], [all(v["matched"].values()) for v in final["assessments"]]
+            )

@@ -118,7 +118,22 @@ def interactions(name: str, cases: list[JsonObject]) -> bool | None:
             and first["recovery"]
             and all(first["sandbox"] in c["retained"] and not c["writers"] for c in paused)
             and len(refused) == 2
-            and all("pinned runtime" in c["output"] for c in refused)
+            and all(
+                "Recovery unsupported" in c["output"]
+                and "pinned runtime" in c["output"]
+                and "Reconcile" in c["output"]
+                for c in refused
+            )
+            and all(
+                [
+                    e["operation"]
+                    for e in v["events"][: c["event"]]
+                    if e["operation"] in ("push", "draft-open")
+                ]
+                == ["push"]
+                for c in paused
+            )
+            and final["history"][: len(first["history"])] == first["history"]
             and final["stage"] == "checks"
             and native["output"][0].strip() == first["link"]
             and all(
@@ -349,7 +364,7 @@ def interactions(name: str, cases: list[JsonObject]) -> bool | None:
             and all(
                 first[k] == final[k] for k in ("revision", "release", "runtime", "image", "files")
             )
-            and effects(v, push=1)
+            and effects(v, push=1, **{"draft-open": 1})
             and sum("active work" in c["output"] for c in v["calls"]) == 2
         )
 
