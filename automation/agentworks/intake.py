@@ -20,6 +20,7 @@ class Selection(TypedDict):
     plans: list[str]
     targets: list[str]
     playground: NotRequired[Playground]
+    tickets: NotRequired[str]
 
 
 def _mapping(value: object) -> TypeGuard[dict[str, object]]:

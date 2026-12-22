@@ -10,7 +10,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from . import controls, release, targets, watchers
 from .contracts import is_object, load_record
@@ -19,6 +19,7 @@ from .intake import Playground, Selection, identifier, matching_receipt, reserva
 
 if TYPE_CHECKING:
     from argparse import Namespace
+    from collections.abc import Callable, Mapping
     from typing import Never
 
     from .contracts import Config, JsonObject
@@ -40,14 +41,14 @@ def setup(args: Namespace) -> None:
     return hosted.setup(args, authorize)
 
 
-def capture(args: Namespace) -> Selection:
+def capture(args: Namespace, *, directory: Path = Path()) -> Selection:
     if not set(args.plan) <= set(args.file):
         raise ValueError("Each --plan path must also be selected with --file")
     files: dict[str, str] = {}
     for path in sorted(set(args.file)):
-        if not Path(path).is_file():
+        if not (directory / path).is_file():
             raise ValueError(f"Select a readable plan or supporting file: {path}")
-        files[path] = base64.b64encode(Path(path).read_bytes()).decode()
+        files[path] = base64.b64encode((directory / path).read_bytes()).decode()
     selection = Selection(
         files=files, plans=sorted(set(args.plan)), targets=sorted(set(args.target))
     )
@@ -139,34 +140,67 @@ def submit(args: Namespace) -> None:
             repo.put("requests/" + uuid.uuid4().hex + ".json", json.dumps(request).encode())
         print(repo.link(original))
         return
+
+    def approve() -> tuple[str, Mapping[str, object]]:
+        config, pin = release.verify_installation(repo, delivery=True)
+        return pin, targets.approve(config, pin, run, selection)
+
+    print(repo.link(automated(repo, selection, approve)))
+
+
+class SubmissionRecords(Protocol):
+    def read(self, path: str) -> tuple[bytes | None, str | None]: ...
+    def create_once(self, path: str, content: bytes) -> None: ...
+
+
+def matching_submission(
+    request: JsonObject, record: JsonObject | None, selection: Selection, run: str
+) -> bool:
+    destinations = request.get("destinations")
+    return (
+        request.get("selection") == selection
+        and request.get("operation") == "submit"
+        and set(request) == {"operation", "selection", "release", "destinations"}
+        and isinstance(request["release"], str)
+        and bool(request["release"])
+        and is_object(destinations)
+        and destinations.keys() == set(selection["targets"])
+        and all(is_object(d) and d.get("selection") == run for d in destinations.values())
+        and matching_receipt(record, run, request["release"], True)
+    )
+
+
+def automated(
+    repo: SubmissionRecords,
+    selection: Selection,
+    approve: Callable[[], tuple[str, Mapping[str, object]]],
+    *,
+    expected_destinations: Mapping[str, object] | None = None,
+) -> str:
+    """Only a new submission or an exact incomplete reservation needs fresh authority."""
+    run = identifier(selection)
     path = f"requests/{run}.json"
     state = f"runs/{run}.json"
     queued = reservation(run, True)
     prior = saved_record(repo, path)
     record = saved_record(repo, state)
     if prior is not None:
-        if (
-            prior.get("selection") != selection
-            or prior.get("operation") != "submit"
-            or set(prior) != {"operation", "selection", "release", "destinations"}
-            or not prior["destinations"]
-            or not matching_receipt(record, run, prior["release"], True)
+        if not matching_submission(prior, record, selection, run) or (
+            expected_destinations is not None and prior["destinations"] != expected_destinations
         ):
             raise ValueError("Conflicting private submission. Inspect the saved request and run.")
-        print(repo.link(run))
-        return
+        return run
     if record is not None and record != queued:
         raise ValueError("Missing submission request. Inspect the saved run before retrying.")
-    config, pin = release.verify_installation(repo, delivery=True)
-    destinations = targets.approve(config, pin, run, selection)
+    pin, destinations = approve()
     request = dict(operation="submit", selection=selection, release=pin, destinations=destinations)
     if record is None:
         repo.create_once(state, json.dumps(queued).encode())
     repo.create_once(path, json.dumps(request).encode())
-    print(repo.link(run))
+    return run
 
 
-def saved_record(repo: Repository, path: str) -> JsonObject | None:
+def saved_record(repo: SubmissionRecords, path: str) -> JsonObject | None:
     from .openshell import unique
 
     raw, _ = repo.read(path)
