@@ -152,10 +152,11 @@ def advance(env: Environment, run: str, ticket: str) -> None:
     previous = current(view["receipt"], ticket)
     if not request or not previous:
         return
+    if ticket and (previous["item"]["id"] != ticket or previous.get("run") != run):
+        return
     if (
-        not ticket
-        and previous.get("pending_notification")
-        and previous.get("stage") == "validate"
+        previous.get("pending_notification")
+        and previous.get("stage") == ("implement" if ticket else "validate")
         and previous.get("status") == "running"
         and not previous.get("dispatched")
     ):
@@ -166,11 +167,10 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         return
     node: JsonObject
     if ticket:
-        if (
-            previous["status"] != "queued"
-            or previous["stage"] not in ("implement", "prerequisite", "release")
-            or previous["item"]["id"] != ticket
-            or previous.get("run") != run
+        if previous["status"] != "queued" or previous["stage"] not in (
+            "implement",
+            "prerequisite",
+            "release",
         ):
             return
         if previous["item"]["depends_on"]:
