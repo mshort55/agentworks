@@ -13,7 +13,7 @@ from pathlib import Path
 from agentworks import roles
 from agentworks.contracts import JsonObject
 
-from tools import ROOT, local_codex, local_dependencies, local_effects
+from tools import local_codex, local_dependencies, local_effects
 from tools.local import Environment
 from tools.local_github import Store as GitHub
 from tools.local_github import github_client
@@ -97,7 +97,7 @@ def report(env: Environment, run: str) -> JsonObject:
 
 class Delivery:
     def __init__(self, task: JsonObject) -> None:
-        self.env = Environment(ROOT, inherited_lease=task["lease"])
+        self.env = Environment(Path(task["worktree"]), inherited_lease=task["lease"])
         self.clients = task["clients"]
         self.run = self.clients["run"]
         self.tree = self.env.root / "pages"
@@ -107,7 +107,7 @@ class Delivery:
 
     def check(self) -> None:
         preview = scope(self.env, self.run)
-        local_effects.recheck(self.env, self.run, "ui", self.execution)
+        local_effects.Claim(run=self.run, ticket="ui", execution=self.execution).recheck(self.env)
         if (
             self.node != self.store.inspect(self.run)["receipt"]["issues"]["ui"]
             or self.node["item"] != UI

@@ -1,4 +1,4 @@
-"""Actions-authored private run issue. Notification failures never block work."""
+"""Actions-authored private run issue. Reconfirm observed issues before use."""
 
 from __future__ import annotations
 
@@ -80,6 +80,27 @@ def open_run(repo: Repository, record: JsonObject, *, first: bool) -> None:
 
 
 ERRORS = (RuntimeError, ValueError, KeyError, TypeError, OSError)
+
+
+def recheck_run(repo: Repository, record: JsonObject) -> None:
+    """Creation is optional. Once observed, require the same unique issue."""
+    notice = record.get("notification", {})
+    if "url" not in notice:
+        return
+    try:
+        issue = match_issue(
+            api(repo.root + "/issues?state=all", pages=True),
+            run_issue(record["run"], record["url"]),
+            f"https://github.com/{repo.name}/issues",
+        )
+    except ERRORS as error:
+        raise ValueError("Cannot reconfirm the private run issue") from error
+    if (
+        issue is None
+        or issue["html_url"] != notice["url"]
+        or issue["number"] != notice.get("number")
+    ):
+        raise ValueError("Private run issue changed before use")
 
 
 def mention(repo: Repository, issue: int, event: str, action: str, uncertain: bool = False) -> str:
@@ -263,6 +284,7 @@ def sync(repo: Repository, path: str, retry: str | None = None) -> None:
             uncertain = previous == event or detail.get("uncertain", False)
             for index in range(2):
                 try:
+                    recheck_run(repo, root)
                     if event in ("closed", "open"):
                         current = load_record(repo.read(path)[0])
                         if current != root:

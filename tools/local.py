@@ -139,6 +139,7 @@ class Environment:
 
     def _probe(
         self,
+        candidate: Path,
         command: str,
         args: list[str],
         data: str,
@@ -147,7 +148,7 @@ class Environment:
         decline: bool = False,
     ) -> str:
         child = subprocess.Popen(
-            [sys.executable, "-ISB", Path(__file__).with_name("local_probe.py"), *args],
+            [sys.executable, "-ISB", candidate / "tools/local_probe.py", *args],
             start_new_session=True,
             text=True,
             stdin=subprocess.PIPE,
@@ -244,6 +245,7 @@ class Environment:
         available = sorted(p.parent.name for p in (candidate / "skills").glob("*/SKILL.md"))
         processes: list[dict[str, object]] = []
         self._probe(
+            candidate,
             "agentworks submit (declined)",
             [
                 str(candidate / "bin/agentworks"),
@@ -260,6 +262,7 @@ class Environment:
             decline=True,
         )
         advice = self._probe(
+            candidate,
             "ask-agentworks/recommend.py",
             [
                 str(candidate / "skills/ask-agentworks/recommend.py"),
@@ -362,7 +365,7 @@ class Environment:
         current = snapshot(self.worktree)
         loaded = result["snapshot"]
         if result["ready"]:
-            if snapshot(self.candidate) != loaded:
+            if current["code"] != loaded["code"] or snapshot(self.candidate) != loaded:
                 result.update(
                     ready=False, blocker="Candidate changed. Run agentworks local refresh."
                 )
@@ -375,7 +378,9 @@ class Environment:
 def snapshot(root: Path, destination: Path | None = None) -> dict[str, str]:
     code = hashlib.sha256()
     skills = hashlib.sha256()
-    for item in inputs(root, "bin", "automation", "skills"):
+    for item in inputs(
+        root, "bin", "automation", "skills", "tools", "tests/agentworks/acceptance/loopback.py"
+    ):
         digest = skills if item.path.parts[0] == "skills" else code
         digest.update(item.identity())
         if destination:

@@ -6,7 +6,6 @@ import math
 import os
 import re
 import secrets
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -18,7 +17,7 @@ from typing import Any
 
 from tools import ROOT, local_codex
 from tools.evaluation import Candidate, Check, Exercise, History, Observations, evaluate
-from tools.local import Environment
+from tools.local import Environment, snapshot
 
 CLI = "automation/agentworks/cli.py"
 GOAL = """Investigate why repeating a queued Automated submission after losing
@@ -43,10 +42,10 @@ def candidate(repo: Path) -> Candidate:
 
 
 def prepare(root: Path) -> Environment:
-    for directory in ("automation", "skills", "bin"):
-        shutil.copytree(
-            ROOT / directory, root / directory, ignore=shutil.ignore_patterns("__pycache__")
-        )
+    snapshot(ROOT, root)
+    for pattern in ("*evaluation.py", "*comparison.py", "compare_offline.py"):
+        for evaluator in (root / "tools").glob(pattern):
+            evaluator.unlink()
     env = Environment(root)
     path = root / CLI
     source = path.read_text()
@@ -63,15 +62,7 @@ def prepare(root: Path) -> Environment:
         )
     )
     env.run("start")
-    for directory in ("automation", "skills", "bin"):
-        shutil.copytree(root / directory, env.source / directory)
-    shutil.copytree(
-        ROOT / "tools",
-        env.source / "tools",
-        ignore=shutil.ignore_patterns(
-            "__pycache__", "*evaluation.py", "*comparison.py", "compare_offline.py"
-        ),
-    )
+    snapshot(root, env.source)
     git(env.source, "add", ".")
     git(
         env.source,

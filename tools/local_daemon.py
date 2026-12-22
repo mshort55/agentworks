@@ -33,7 +33,13 @@ def start(env: Environment) -> None:
         return
     try:
         subprocess.Popen(
-            [sys.executable, "-ISB", __file__, str(fd)],
+            [
+                sys.executable,
+                "-ISB",
+                env.candidate / "tools/local_daemon.py",
+                str(fd),
+                env.worktree,
+            ],
             pass_fds=(fd,),
             start_new_session=True,
             env=env.env,
@@ -94,4 +100,4 @@ def serve(env: Environment, fd: int) -> None:
 
 
 if __name__ == "__main__":
-    serve(Environment(Path(__file__).resolve().parents[1]), int(sys.argv[1]))
+    serve(Environment(Path(sys.argv[2])), int(sys.argv[1]))

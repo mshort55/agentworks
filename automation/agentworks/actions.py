@@ -198,6 +198,7 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
                 revisions.quiesce(repo, workspace, record)
                 task["goal"] += revisions.COMPARE
                 task["previous_files"] = controls.snapshot(repo, record["previous"])
+            notifications.recheck_run(repo, record)
             raw = gateway.execute(workspace, task, files)
         except gateway.Interrupted:
             stopped = True
@@ -217,6 +218,7 @@ Use branch change/<playground.run>/<playground.scenario>. Never reuse unrelated 
             try:
                 if current["delivery_enabled"]:
                     targets.recheck(config, current)
+                    notifications.recheck_run(repo, current)
                 results.accept(current, raw)
             except (ValueError, TypeError, KeyError) as error:
                 failure = "Rejected worker result: " + str(error)

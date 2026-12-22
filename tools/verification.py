@@ -177,6 +177,8 @@ def save(evidence: Path, report: Record) -> None:
 
 
 def verify(args: argparse.Namespace, evidence: Path, report: Record) -> None:
+    if os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise ValueError("Unset PYTEST_ADDOPTS before verifying the reviewed selection.")
     before = scope(args)
     unknowns = {k: before[k] for k in ("providers", "models") if before.get(k)}
     report.update(

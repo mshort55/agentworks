@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from typing import Literal
 
 from agentworks.contracts import JsonObject
@@ -140,32 +141,37 @@ def reconcile(env: Environment, run: str) -> JsonObject | None:
     return observation
 
 
-def current(env: Environment, run: str, ticket: str, execution: str) -> None:
-    view = Store(env.database).inspect(run)
-    root = view["receipt"]
-    node = root.get("issues", {}).get(ticket, {}) if ticket else root
-    if (
-        node.get("execution") != execution
-        or node.get("status") != "running"
-        or not claimed(view, ticket, execution)
-    ):
-        raise ValueError("Attempt superseded")
-    check_authority(env, view["request"])
+@dataclass(frozen=True, kw_only=True)
+class Claim:
+    run: str
+    ticket: str
+    execution: str
 
+    def require_current(self, env: Environment) -> None:
+        view = Store(env.database).inspect(self.run)
+        root = view["receipt"]
+        node = root.get("issues", {}).get(self.ticket, {}) if self.ticket else root
+        if (
+            node.get("execution") != self.execution
+            or node.get("status") != "running"
+            or not claimed(view, self.ticket, self.execution)
+        ):
+            raise ValueError("Attempt superseded")
+        check_authority(env, view["request"])
 
-def prepare(env: Environment, run: str, ticket: str, execution: str) -> None:
-    issue = reconcile(env, run)
-    current(env, run, ticket, execution)
-    if issue is None:
-        if ticket:
-            raise Changed("Missing private run issue")
-        Provider(env, run).create(run_issue(run, f"local://{env.identity}/runs/{run}"), execution)
-        recheck(env, run, ticket, execution)
+    def prepare(self, env: Environment) -> None:
+        issue = reconcile(env, self.run)
+        self.require_current(env)
+        if issue is None:
+            if self.ticket:
+                raise Changed("Missing private run issue")
+            expected = run_issue(self.run, f"local://{env.identity}/runs/{self.run}")
+            Provider(env, self.run).create(expected, self.execution)
+            self.recheck(env)
 
-
-def recheck(env: Environment, run: str, ticket: str, execution: str) -> None:
-    current(env, run, ticket, execution)
-    require_issue(env, run)
+    def recheck(self, env: Environment) -> None:
+        self.require_current(env)
+        require_issue(env, self.run)
 
 
 def require_issue(env: Environment, run: str) -> None:

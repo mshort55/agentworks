@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from tools import ROOT
+from tools.local import snapshot
 
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 
 
 def checkout(path: Path) -> Path:
-    for name in ("bin", "automation", "skills", "tools"):
-        shutil.copytree(ROOT / name, path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    snapshot(ROOT, path)
     return path
 
 

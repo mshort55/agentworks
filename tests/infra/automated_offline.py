@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -16,7 +15,6 @@ from tests.connected.test_local_progress import wait_for
 from tests.connected.test_local_recovery import interrupt
 from tests.connected.test_local_run import client
 from tests.infra.test_local_guided import git, jira_writes, run
-from tools import ROOT
 from tools.local import Environment
 from tools.local_effects import Provider
 from tools.local_run import Store
@@ -87,9 +85,6 @@ def progress(
 
 def submitted(repo: Path) -> tuple[Environment, str]:
     env = Environment(checkout(repo))
-    fixture = Path("tests/agentworks/acceptance/loopback.py")
-    (repo / fixture.parent).mkdir(parents=True)
-    shutil.copyfile(ROOT / fixture, repo / fixture)
     cold = time.monotonic()
     state = local(repo, "start")
     warm = time.monotonic()

@@ -138,9 +138,26 @@ class Store:
         kind = path.split("/")[0]
         with closing(self.connect(write=True)) as db:
             event = json.dumps(dict(kind=kind))
+
+            def begin() -> None:
+                db.execute("BEGIN IMMEDIATE")
+                if (
+                    kind == "requests"
+                    and db.execute(
+                        "SELECT 1 FROM events WHERE run=? AND category='observations' "
+                        "AND json_extract(event,'$.kind')='revoked'",
+                        (run,),
+                    ).fetchone()
+                ):
+                    raise ValueError("Approval revoked. Inspect private history before new work.")
+
+            # Keep attempted writes even if insertion fails. Revocation can
+            # arrive between the two transactions, so check inside each.
             with db:
+                begin()
                 db.execute("INSERT INTO events VALUES (?, 'attempts', ?)", (run, event))
             with db:
+                begin()
                 inserted = db.execute(
                     "INSERT INTO records VALUES (?, ?, 1) ON CONFLICT(path) DO NOTHING",
                     (path, content),
@@ -295,7 +312,10 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         request: JsonObject = view["request"] or {}
         files = request.get("selection", {}).get("files", {})
         receipt: JsonObject = view["receipt"] or {}
-        if view["request"] is None:
+        if any(event["kind"] == "revoked" for event in view["observations"]):
+            blocker = "Approval revoked."
+            action = "Inspect private history before new work."
+        elif view["request"] is None:
             blocker = "Missing submission request."
             if receipt == intake.reservation(run, True):
                 action = "Preview and approve the same selection to complete the reservation."
@@ -307,9 +327,6 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         elif not valid_request(env, request, receipt, run):
             blocker = "Conflicting private submission."
             action = "Inspect private history. Do not resubmit or authorize Retry."
-        elif any(event["kind"] == "revoked" for event in view["observations"]):
-            blocker = "Approval revoked."
-            action = "Inspect private history before new work."
         elif reasons := [
             e["reason"]
             for e in view["observations"]

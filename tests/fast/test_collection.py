@@ -112,3 +112,11 @@ assert not getattr(sys.modules.get("agentworks.hosted"), "WORKER_SECRET", None)
         timeout=5,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_default_discovery_rejects_linked_subtrees(project: Path) -> None:
+    (project / "tests/fast/extra").symlink_to("../infrastructure")
+    result = collect(project)
+    assert result.returncode != 0
+    assert "test_infrastructure.py" not in result.stdout
+    assert "reviewed directories" in result.stderr

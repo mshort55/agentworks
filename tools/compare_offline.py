@@ -106,7 +106,10 @@ def main() -> None:
             totals[label].append(attempt)
         confirmed = all(
             len(row["turns"]) == 2
-            and all(turn["observed_requests"] == [turn["requested"]] * 2 for turn in row["turns"])
+            and all(
+                "requested" in turn and turn.get("observed_requests") == [turn["requested"]] * 2
+                for turn in row["turns"]
+            )
             for row in rows
         )
         matched = confirmed and rows[0]["inputs"] == rows[1]["inputs"]

@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +10,7 @@ from typing import Any
 import pytest
 
 from tools import ROOT
-from tools.local import Environment
+from tools.local import Environment, snapshot
 
 
 def run(local: Environment, service: str, *args: str, error: str = "", data: object = None) -> Any:  # noqa: ANN401 - JSON object, list or null from these CLIs
@@ -42,8 +41,7 @@ def jira_writes(local: Environment) -> list[dict[str, Any]]:
 
 @pytest.fixture
 def local(tmp_path: Path) -> Environment:
-    for name in ("bin", "automation", "skills", "tools"):
-        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    snapshot(ROOT, tmp_path)
     environment = Environment(tmp_path)
     environment.run("start")
     run(environment, "jira", "open", "Round page counts up")

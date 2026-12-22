@@ -14,15 +14,11 @@ from typing import Any
 import pytest
 
 from tools import ROOT
-from tools.local import Environment
+from tools.local import Environment, snapshot
 
 
 def start_environment(path: Path) -> Environment:
-    for name in ("tools", "bin", "automation", "skills"):
-        shutil.copytree(ROOT / name, path / name, ignore=shutil.ignore_patterns("__pycache__"))
-    fixture = Path("tests/agentworks/acceptance/loopback.py")
-    (path / fixture.parent).mkdir(parents=True)
-    shutil.copyfile(ROOT / fixture, path / fixture)
+    snapshot(ROOT, path)
     env = Environment(path)
     env.run("start")
     return env

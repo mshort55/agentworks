@@ -8,7 +8,6 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from copy import deepcopy
-from pathlib import Path
 
 from agentworks import intake, recovery, results
 from agentworks.contracts import JsonObject
@@ -23,6 +22,7 @@ from tools.local_run import Store, VersionConflict, check_authority, preview
 def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> Generator[bytes]:
     identity = {key: node[key] for key in ("run", "revision", "execution", "stage")}
     task = dict(
+        worktree=str(env.worktree),
         database=str(env.database),
         automation=str(env.candidate / "automation"),
         identity=identity,
@@ -34,7 +34,7 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
         task.update(clients=env.scripted)
     script = "local_worker.py" if ticket else "local_supervisor.py"
     with subprocess.Popen(
-        [sys.executable, "-ISB", Path(__file__).with_name(script)],
+        [sys.executable, "-ISB", env.candidate / "tools" / script],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         env=env.env,
@@ -118,8 +118,10 @@ def claim_barrier(env: Environment, ticket: str, version: int) -> None:
     """A disposable read barrier for reproducing competing local claims."""
     gate = env.root / "hold-claims"
     if ticket and gate.is_dir() and not gate.is_symlink():
-        with (gate / uuid.uuid4().hex).open("x") as marker:
+        pending = env.root / uuid.uuid4().hex
+        with pending.open("x") as marker:
             marker.write(f"{ticket} {version}")
+        pending.rename(gate / pending.name)
         deadline = time.monotonic() + 5
         while gate.exists():
             if time.monotonic() >= deadline:
@@ -258,10 +260,11 @@ def hold(env: Environment, point: str) -> None:
 def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObject) -> None:
     store = Store(env.database)
     run, execution = node["run"], node["execution"]
+    owner = local_effects.Claim(run=run, ticket=ticket, execution=execution)
     try:
         if not ticket:
             hold(env, "claim")
-            local_effects.prepare(env, run, ticket, execution)
+            owner.prepare(env)
         scope = preview(env, request["selection"])
         plan = dict(items=scope["tickets"], examined=list(scope["files"]))
         dispatched = dict(node, dispatched=execution)
@@ -270,7 +273,7 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
         if not transition(env, store.inspect(run), ticket, node, dispatched, "dispatch"):
             return
         node = dispatched
-        local_effects.recheck(env, run, ticket, execution)
+        owner.recheck(env)
         if ticket:
             local_dependencies.require_current(env, dispatched, scope["tickets"])
         with execute(env, dispatched, ticket, plan) as raw:

@@ -77,7 +77,7 @@ def drop(repo: Path, run: str, fault: str) -> None:
     assert "Disconnected after" in result.stderr
 
 
-def wait_for(repo: Path, run: str, kind: str, ticket: str = "") -> dict[str, Any]:
+def wait_for(repo: Path, run: str, kind: str, ticket: str | None = "") -> dict[str, Any]:
     deadline = time.monotonic() + 5
     while True:
         saved = Store(Environment(repo).database).inspect(run)
@@ -300,6 +300,33 @@ signal.pause()
         hold.unlink()
         finished = wait_for(repo, run, "accepted", "change")
         assert finished["receipt"]["issues"]["change"]["status"] == "waiting"
+    finally:
+        hold.unlink(missing_ok=True)
+        local(repo, "remove")
+
+
+def test_edited_runtime_stops_automatic_and_explicit_dispatch(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "checkout")
+    state = local(repo, "start")
+    run = client(repo, "preview")["digest"]
+    hold = Environment(repo).root / "hold-claim"
+    hold.touch()
+    try:
+        client(repo, "submit", "--approve", run)
+        wait_for(repo, run, "claim")
+        for name in ("tools/local_progress.py", "tools/local_worker.py"):
+            with (repo / name).open("a") as file:
+                file.write("\n# local edit\n")
+        hold.unlink()
+        assert local(repo, "status")["stale"] == ["code"]
+        assert "refresh" in client(repo, "progress", status=1)["error"]
+        saved = wait_for(repo, run, "blocked", None)
+        assert "refresh" in saved["observations"][-1]["reason"]
+        assert [e["kind"] for e in saved["attempts"]] == ["runs", "requests", "claim"]
+        fresh = local(repo, "refresh")
+        assert fresh["snapshot"]["code"] != state["snapshot"]["code"]
+        local(repo, "progress")
+        assert client(repo, "inspect", run)["attempts"] == saved["attempts"]
     finally:
         hold.unlink(missing_ok=True)
         local(repo, "remove")

@@ -230,3 +230,17 @@ def test_breakdown_change_needs_a_new_approval(tmp_path: Path) -> None:
     assert preview["digest"] != old["digest"]
     link = client(repo, "submit", *targets, "--approve", preview["digest"])["link"]
     assert client(repo, "inspect", link)["files"]["tickets.json"] == path.read_text()
+
+
+def test_revoked_reservation_cannot_be_repaired(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "checkout")
+    paused(repo)
+    run = client(repo, "preview")["digest"]
+    store = Store(Environment(repo).database)
+    queued = dict(run=run, status="queued", stage="queued")
+    store.create_once(f"runs/{run}.json", json.dumps(queued).encode())
+    store.observe(run, dict(kind="revoked"))
+    before = client(repo, "inspect", run)
+    assert "revoked" in client(repo, "submit", "--approve", run, status=1)["error"]
+    assert "revoked" in before["blocker"]
+    assert client(repo, "inspect", run) == before

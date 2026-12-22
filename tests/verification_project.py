@@ -19,6 +19,7 @@ def run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
             "PYTHONPATH": str(Path(__file__).parents[1]),
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "PYTEST_ADDOPTS": os.environ.get("PYTEST_ADDOPTS", ""),
         },
         capture_output=True,
         text=True,

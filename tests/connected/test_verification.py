@@ -150,3 +150,25 @@ def test_demo():
     (repo.parent / "proof").rename(repo.parent / "original")
     report = verify(repo, "--require", "tests/unit")
     assert report["state"] == "unmet"
+
+
+def test_release_rejects_ambient_omissions(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "tests/unit/test_extra.py").write_text("def test_extra(): assert False\n")
+    run(repo, "git", "add", ".").check_returncode()
+    run(
+        repo,
+        "git",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "add required case",
+    ).check_returncode()
+    plan = release_plan(repo)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--ignore=tests/unit/test_extra.py")
+    report = verify(repo, "--release", str(plan))
+    assert report["state"] == "blocked"
+    assert "PYTEST_ADDOPTS" in report["reason"]
+    assert report["attempts"] == []

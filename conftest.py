@@ -10,6 +10,11 @@ def pytest_configure(config: pytest.Config) -> None:
     # or when no configured testpaths exist.
     if config.args_source != pytest.Config.ArgsSource.ARGS:
         roots = [config.rootpath / name for name in config.getini("testpaths")]
-        if not roots or any(not root.is_dir() or root.resolve() != root for root in roots):
+        if not roots or any(
+            not root.is_dir()
+            or root.resolve() != root
+            or any(path.is_symlink() for path in root.rglob("*"))
+            for root in roots
+        ):
             raise pytest.UsageError("Expected reviewed directories from testpaths")
         config.args = [str(root) for root in roots]

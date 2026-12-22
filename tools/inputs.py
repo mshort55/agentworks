@@ -24,7 +24,7 @@ def inputs(root: Path, *directories: str) -> Iterator[Input]:
         folder = root / name
         if folder.resolve() != folder:
             raise ValueError("Use regular directories for staged inputs")
-        for path in sorted(folder.rglob("*")):
+        for path in [folder] if folder.is_file() else sorted(folder.rglob("*")):
             relative = path.relative_to(root)
             if "__pycache__" in relative.parts:
                 continue

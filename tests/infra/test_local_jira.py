@@ -2,19 +2,17 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 from tools import ROOT
-from tools.local import Environment
+from tools.local import Environment, snapshot
 
 
 def checkout(path: Path) -> Environment:
-    for name in ("bin", "automation", "skills", "tools"):
-        shutil.copytree(ROOT / name, path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    snapshot(ROOT, path)
     local = Environment(path)
     local.run("start")
     return local

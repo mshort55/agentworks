@@ -13,7 +13,7 @@ from tests.connected.test_local import checkout, local
 from tests.connected.test_local_progress import wait_for
 from tests.connected.test_local_run import client, paused
 from tools.local import Environment
-from tools.local_effects import Pending, Provider, prepare, recheck
+from tools.local_effects import Claim, Pending, Provider
 from tools.local_run import Store
 
 
@@ -43,20 +43,21 @@ def test_saved_notification_with_delayed_confirmation_is_never_posted_again(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
     provider.fault("delay")
     with pytest.raises(Pending, match="reply"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     saved = provider.inspect()
     [issue] = saved["issues"]
     assert issue["execution"] == "first"
     assert issue["title"] == "agentworks " + run
     assert saved["attempts"] == ["first"]
     with pytest.raises(Pending, match="confirmation"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     provider.fault(None)
-    prepare(env, run, "", "first")
-    recheck(env, run, "", "first")
+    first.prepare(env)
+    first.recheck(env)
     assert provider.inspect() == saved
     assert Store(env.database).inspect(run)["observations"] == [
         dict(kind="notification", execution="first", url=issue["html_url"])
@@ -67,28 +68,30 @@ def test_conditional_creation_loses_the_race_without_overwriting_or_duplicating(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
     contender = Provider(env, run)
     assert provider.read() == contender.read() == []
-    prepare(env, run, "", "first")
+    first.prepare(env)
     [issue] = provider.inspect()["issues"]
     contender.create(dict(title=issue["title"], body=issue["body"]), "stale")
     assert provider.inspect() == dict(attempts=["first", "stale"], issues=[issue])
-    recheck(env, run, "", "first")
+    first.recheck(env)
 
 
 def test_a_removed_issue_cannot_be_recreated_or_reused(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
-    prepare(env, run, "", "first")
-    recheck(env, run, "", "first")
+    first.prepare(env)
+    first.recheck(env)
     provider.remove()
     with pytest.raises(ValueError, match="changed"):
-        recheck(env, run, "", "first")
+        first.recheck(env)
     with pytest.raises(ValueError, match="changed"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert provider.inspect() == dict(attempts=["first"], issues=[])
 
 
@@ -96,6 +99,7 @@ def test_unrelated_owner_cannot_claim_credit_for_notification(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
     provider.create(
         dict(
@@ -105,7 +109,7 @@ def test_unrelated_owner_cannot_claim_credit_for_notification(
         "stranger",
     )
     with pytest.raises(ValueError, match="owner"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert provider.inspect()["attempts"] == ["stranger"]
     assert not Store(env.database).inspect(run)["observations"]
 
@@ -114,6 +118,7 @@ def test_a_superseded_attempt_cannot_post_or_accept_a_late_result(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     store = Store(env.database)
     view = store.inspect(run)
     store.update(
@@ -123,11 +128,11 @@ def test_a_superseded_attempt_cannot_post_or_accept_a_late_result(
         dict(kind="claim", execution="replacement", ticket=""),
     )
     with pytest.raises(ValueError, match="superseded"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert Provider(env, run).inspect()["attempts"] == []
-    prepare(env, run, "", "replacement")
+    Claim(run=run, ticket="", execution="replacement").prepare(env)
     with pytest.raises(ValueError, match="superseded"):
-        recheck(env, run, "", "first")
+        first.recheck(env)
     assert Provider(env, run).inspect()["attempts"] == ["replacement"]
 
 
@@ -135,20 +140,21 @@ def test_repeat_after_confirmed_absence_requires_current_authority(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
     provider.fault("drop")
     with pytest.raises(Pending, match="reply"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert provider.inspect() == dict(attempts=["first"], issues=[])
     provider.fault(None)
     path = env.source / "plan.md"
     original = path.read_bytes()
     path.write_text("changed")
     with pytest.raises(ValueError, match="changed"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert provider.inspect() == dict(attempts=["first"], issues=[])
     path.write_bytes(original)
-    prepare(env, run, "", "first")
+    first.prepare(env)
     assert provider.inspect()["attempts"] == ["first", "first"]
     assert len(provider.inspect()["issues"]) == 1
 
@@ -158,6 +164,7 @@ def test_conflicting_content_stops_without_a_second_write(
     claimed: tuple[Environment, str], change: JsonObject
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     provider = Provider(env, run)
     provider.create(
         dict(
@@ -168,7 +175,7 @@ def test_conflicting_content_stops_without_a_second_write(
         "first",
     )
     with pytest.raises(ValueError, match="uncertain"):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     assert provider.inspect()["attempts"] == ["first"]
 
 
@@ -294,11 +301,12 @@ def test_replacement_reuses_the_original_owner_even_after_lost_reply(
     claimed: tuple[Environment, str],
 ) -> None:
     env, run = claimed
+    first = Claim(run=run, ticket="", execution="first")
     store = Store(env.database)
     provider = Provider(env, run)
     provider.fault("delay")
     with pytest.raises(Pending):
-        prepare(env, run, "", "first")
+        first.prepare(env)
     view = store.inspect(run)
     store.update(
         run,
@@ -307,8 +315,8 @@ def test_replacement_reuses_the_original_owner_even_after_lost_reply(
         dict(kind="claim", execution="replacement", ticket=""),
     )
     provider.fault(None)
-    prepare(env, run, "", "replacement")
-    recheck(env, run, "", "replacement")
+    Claim(run=run, ticket="", execution="replacement").prepare(env)
+    Claim(run=run, ticket="", execution="replacement").recheck(env)
     assert provider.inspect()["attempts"] == ["first"]
     [notice] = store.inspect(run)["observations"]
     assert notice["execution"] == "first"
@@ -328,7 +336,7 @@ def test_a_receipt_without_the_matching_claim_cannot_create_a_notification(
         dict(kind="edited"),
     )
     with pytest.raises(ValueError, match="superseded"):
-        prepare(env, run, "", "unclaimed")
+        Claim(run=run, ticket="", execution="unclaimed").prepare(env)
     assert Provider(env, run).inspect()["attempts"] == []
 
 

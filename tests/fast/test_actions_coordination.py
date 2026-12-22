@@ -201,3 +201,106 @@ def test_only_current_verified_draft_queues_review(tmp_path: Path) -> None:
     assert draft["status"] == saved["status"] == "queued"
     assert draft["draft"] == saved["draft"] == evidence
     assert len(saved["history"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected_starts"),
+    [
+        ("removed", 0),
+        ("removed-before-replacement", 1),
+        ("intact", 2),
+        ("stale", 0),
+        ("revoked", 0),
+        ("destination", 0),
+    ],
+)
+def test_packaged_validation_rechecks_saved_issue(
+    tmp_path: Path, fault: str, expected_starts: int
+) -> None:
+    checkout, pin = package(tmp_path)
+    plan = intake.Selection(files={"plan": "YQ=="}, plans=["plan"], targets=["team/app"])
+    run = intake.identifier(plan)
+    queue = intake.reservation(run, True)
+    initial = intake.initial_validation(queue, run, True, pin, "rev", "private", plan)
+    assert initial
+    destination = {"team/app": dict(push_target="team/app")}
+    url = "https://github.com/dev/agentworks-actions/issues/1"
+    issue = dict(
+        number=1,
+        title=f"agentworks {run}",
+        body="Co-authored with agentworks AI agents.\n\nprivate",
+        html_url=url,
+        user=dict(login="github-actions[bot]"),
+    )
+    notice = {} if fault == "removed" else dict(number=1, url=url)
+    saved = dict(initial, destinations=destination, notification=notice)
+    request = dict(operation="submit", selection=plan, destinations=destination, release=pin)
+    if fault == "stale":
+        plan["files"]["plan"] = "Yg=="
+    store = tmp_path / "private"
+    receipt = store / f"runs/{run}.json"
+    original = store / f"requests/{run}.json"
+    for path, data in ((receipt, saved), (original, request)):
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(data))
+    operations = store / "operations.jsonl"
+    operations.touch()
+    blocker = dict(reason="Missing scope", affected=["plan"], needed="Clarification")
+    result = replay(checkout, dict(run=run, issue=issue, fault=fault, blocker=blocker))
+    # Reopen the independent records after the packaged coordinator has exited.
+    after = json.loads(receipt.read_text())
+    assert json.loads(original.read_text()) == request
+    assert after["notification"]["url"] == url
+    events = [json.loads(line) for line in operations.read_text().splitlines()]
+    assert all(e["method"] in ("GET", "launch") for e in events)
+    launches = [e for e in events if e["method"] == "launch"]
+    assert len(launches) == expected_starts
+    assert all(e["files"] == plan["files"] for e in launches)
+    if fault == "stale":
+        assert result == {"error": "Unverified approved snapshot"}
+        assert after == saved
+        return
+    assert result == {}
+    if fault == "intact":
+        first, second = launches
+        assert first["execution"] != second["execution"] == after["execution"]
+        assert after["origin_attempt"] == after["history"][1]["attempt"]
+        assert after["history"][1]["execution"] == first["execution"]
+        assert after["history"][-1]["result"]["evidence"]["reason"] == blocker["reason"]
+        assert after["status"] == "waiting"
+    else:
+        assert after["status"] == "failed"
+        reason = "issue" if fault.startswith("removed") else fault
+        assert reason in after["error"].lower()
+
+
+@pytest.mark.parametrize("fault", ["candidate", "actor"])
+def test_workflow_rejects_substitution_before_client_access(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], fault: str
+) -> None:
+    checkout, pin = package(tmp_path)
+    workflow = (checkout / ".github/workflows/agentworks.yml").read_text()
+    command = [line.split("run: ")[1] for line in workflow.splitlines() if "run: " in line][-1]
+    calls = tmp_path / "calls"
+    for client in ("gh", "openshell"):
+        program = tmp_path / client
+        program.write_text('#!/bin/sh\necho "$0" >> "$CALLS"\nexit 1\n')
+        program.chmod(0o700)
+    (tmp_path / "python3").symlink_to(sys.executable)
+    if fault == "candidate":
+        (checkout / "worker.json").write_text("{}")
+    env = dict(
+        PATH=str(tmp_path),
+        CALLS=str(calls),
+        GH_TOKEN="synthetic",
+        AGENTWORKS_RELEASE_SHA256=pin,
+        GITHUB_REPOSITORY="dev/agentworks-actions",
+        GITHUB_ACTOR="other" if fault == "actor" else "dev",
+        GITHUB_TRIGGERING_ACTOR="dev",
+        GITHUB_EVENT_NAME="push",
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        runner.launch(workflow, command, checkout, env, timeout=5)
+    reason = "Unauthorized workflow" if fault == "actor" else "Unexpected agentworks release"
+    assert reason in capfd.readouterr().err
+    assert not calls.exists()

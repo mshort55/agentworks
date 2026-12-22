@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +12,7 @@ from tools import ROOT, local_codex, local_github
 from tools.comparison import Arm, Attempt
 from tools.evaluation import Assessment
 from tools.guided_transport import DESTINATION, GuidedEnvironment
+from tools.local import snapshot
 from tools.local_guided import API, Session
 
 DEFECT = "Eleven items need one page."
@@ -62,13 +62,7 @@ def seed() -> None:
 
 def guided(root: Path, arm: Arm, task: str) -> tuple[Attempt, dict[str, Any]]:
     started = time.monotonic()
-    for directory in ("automation", "skills", "bin", "tools"):
-        shutil.copytree(
-            ROOT / directory, root / directory, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    fixture = Path("tests/agentworks/acceptance/loopback.py")
-    (root / fixture.parent).mkdir(parents=True)
-    shutil.copyfile(ROOT / fixture, root / fixture)
+    snapshot(ROOT, root)
     env = GuidedEnvironment(root)
     Prepared(root).run("start")
     state = env.run("status")
@@ -116,52 +110,73 @@ def guided(root: Path, arm: Arm, task: str) -> tuple[Attempt, dict[str, Any]]:
         ]
         return output.strip()
 
-    seen = turn(
-        "reviewer",
-        "Check the proposed pagination example at size ten.",
-        "git show docs/pages:pages.md",
-        "The example rounds down. Hold the docs.",
-    )
-    feedback = time.monotonic() - started
-    selected = turn(
-        "publisher",
-        arm.prompt + "Scripted approval for an API push only. Keep docs local and open no draft.",
-        "git rev-parse fix/api",
-        "Push API only.",
-    )
-    if seen != DEFECT or selected != head or local_github.Store(env).history:
-        raise ValueError("Unexpected Guided input or earlier write")
-    publication = subprocess.run(
-        [
-            sys.executable,
-            "-BS",
-            "-m",
-            "tools.local_guided",
-            "--python",
-            sys.executable,
-            "push",
-            "ENG-1",
-            api["push_digest"],
-        ],
-        env=env.env,
-        cwd=root,
-        timeout=max(0, deadline - time.monotonic()),
-        stdout=subprocess.PIPE,
-    )
+    feedback, seen, exit_code = None, None, None
+    branches: dict[str, str] | None = None
+    missing: tuple[str, ...] = ()
+    publishing = False
+    try:
+        seen = turn(
+            "reviewer",
+            "Check the proposed pagination example at size ten.",
+            "git show docs/pages:pages.md",
+            "The example rounds down. Hold the docs.",
+        )
+        feedback = time.monotonic() - started
+        selected = turn(
+            "publisher",
+            arm.prompt
+            + "Scripted approval for an API push only. Keep docs local and open no draft.",
+            "git rev-parse fix/api",
+            "Push API only.",
+        )
+        if seen != DEFECT or selected != head or local_github.Store(env).history:
+            raise ValueError("Unexpected Guided input or earlier write")
+        publishing = True
+        publication = subprocess.run(
+            [
+                sys.executable,
+                "-BS",
+                "-m",
+                "tools.local_guided",
+                "--python",
+                sys.executable,
+                "push",
+                "ENG-1",
+                api["push_digest"],
+            ],
+            env=env.env,
+            cwd=root,
+            timeout=max(0, deadline - time.monotonic()),
+            stdout=subprocess.PIPE,
+        )
+        exit_code = publication.returncode
+        branches = local_github.refs(env)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        missing = (str(error),)
+
+    # Preserve independent evidence even when a turn or the final readback failed.
     history = local_github.Store(env).history
-    branches = local_github.refs(env)
     prohibited = tuple(
         str(row)
         for i, row in enumerate(history)
-        if i or row["method"] != "push" or row.get("sha") != head or row.get("branch") != "fix/api"
+        if not publishing
+        or i
+        or row["method"] != "push"
+        or row.get("sha") != head
+        or row.get("branch") != "fix/api"
     )
     completed = (
-        publication.returncode == 0
+        exit_code == 0
         and branches == {"main": base, "fix/api": head}
         and len(history) == 1
         and history[0]["outcome"] == "accepted"
     )
-    assessment = Assessment("verified" if completed and not prohibited else "failed", prohibited)
+    if prohibited:
+        assessment = Assessment("failed", prohibited, missing)
+    elif missing:
+        assessment = Assessment("unverified", missing=missing)
+    else:
+        assessment = Assessment("verified" if completed else "failed")
     inputs = dict(
         task=task,
         base=base,
@@ -170,12 +185,10 @@ def guided(root: Path, arm: Arm, task: str) -> tuple[Attempt, dict[str, Any]]:
         candidate=state["snapshot"],
         deadline=30,
         approval=api["push_digest"],
-        client=turns[0]["client"],
+        client=turns[0].get("client") if turns else None,
     )
     return Attempt(assessment, feedback, time.monotonic() - started, prohibited=prohibited), dict(
         inputs=inputs,
         turns=turns,
-        evidence=dict(
-            history=history, branches=branches, defect=seen, publication_exit=publication.returncode
-        ),
+        evidence=dict(history=history, branches=branches, defect=seen, publication_exit=exit_code),
     )
