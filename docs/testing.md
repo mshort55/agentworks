@@ -18,6 +18,7 @@ and nested commands before adding them to either directory. Keep expensive
 workflows, infrastructure services, private inputs, live operations and real
 models outside these directories. Selecting a test grants no authority to use
 any of them. Use the verifier for acceptance checks and their evidence.
+See [verification evidence](verification.md) for required checks and release rehearsals.
 
 ## Choosing a check
 

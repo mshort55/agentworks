@@ -222,7 +222,7 @@ def assess(root: Path, row: Result) -> None:
             )
         row.update(assessments=assessments, planted_product="invalid")
         if assessments:
-            if all(assessments[-1]["matched"].values()):
+            if all(all(v["matched"].values()) for v in assessments):
                 row.update(
                     state="passed",
                     reason="Specific diagnosis and corrected comparison matched.",
