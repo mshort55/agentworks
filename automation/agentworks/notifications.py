@@ -18,9 +18,36 @@ if TYPE_CHECKING:
 DISCLOSURE = "Co-authored with agentworks AI agents."
 
 
+def run_issue(run: str, url: str) -> JsonObject:
+    return dict(title="agentworks " + run, body=DISCLOSURE + "\n\n" + url)
+
+
+def match_issue(
+    rows: list[JsonObject], expected: JsonObject, destination: str
+) -> JsonObject | None:
+    """Only a unique, exact issue at the approved destination proves creation."""
+    matches = [
+        row for row in rows if "pull_request" not in row and row["title"] == expected["title"]
+    ]
+    if not matches:
+        return None
+    issue = matches[0]
+    number = issue["number"]
+    if (
+        len(matches) != 1
+        or issue["body"] != expected["body"]
+        or issue["user"]["login"] != "github-actions[bot]"
+        or type(number) is not int
+        or number <= 0
+        or issue["html_url"] != f"{destination}/{number}"
+    ):
+        raise ValueError("Issue creation uncertain. Inspect before Retry.")
+    return issue
+
+
 def open_run(repo: Repository, record: JsonObject, *, first: bool) -> None:
-    title = "agentworks " + record["run"]
-    body = DISCLOSURE + "\n\n" + record["url"]
+    expected = run_issue(record["run"], record["url"])
+    destination = f"https://github.com/{repo.name}/issues"
     path = repo.root + "/issues"
     notice = record.setdefault("notification", {})
     if "url" in notice:
@@ -28,23 +55,16 @@ def open_run(repo: Repository, record: JsonObject, *, first: bool) -> None:
     uncertain = not first
     for attempt in range(2):
         try:
-            matches = [
-                i
-                for i in api(path + "?state=all", pages=True)
-                if "pull_request" not in i and i["title"] == title
-            ]
-            if not matches and not uncertain:
+            issue = match_issue(api(path + "?state=all", pages=True), expected, destination)
+            if issue is None and not uncertain:
                 uncertain = True
-                number = api(path, "POST", dict(title=title, body=body))["number"]
-                matches = [api(f"{path}/{number}")]
-            if (
-                len(matches) != 1
-                or matches[0]["title"] != title
-                or matches[0]["body"] != body
-                or matches[0]["user"]["login"] != "github-actions[bot]"
-            ):
+                number = api(path, "POST", expected)["number"]
+                issue = match_issue([api(f"{path}/{number}")], expected, destination)
+            if issue is None:
                 raise ValueError("Issue creation uncertain. Inspect before Retry.")
-            notice.update(url=matches[0]["html_url"], number=matches[0]["number"])
+            for key in ("error", "operation", "destination", "needed", "uncertain"):
+                notice.pop(key, None)
+            notice.update(url=issue["html_url"], number=issue["number"])
             return
         except ERRORS as exc:
             denied = any(x in str(exc) for x in ("HTTP 401", "HTTP 403"))
@@ -238,8 +258,6 @@ def sync(repo: Repository, path: str, retry: str | None = None) -> None:
             raise
         if event == "create":
             first = not notice.get("uncertain")
-            for key in ("error", "operation", "destination", "needed"):
-                notice.pop(key, None)
             open_run(repo, root, first=first)
         else:
             uncertain = previous == event or detail.get("uncertain", False)
