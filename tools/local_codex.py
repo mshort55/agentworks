@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,9 @@ def stop(process: subprocess.Popen[bytes], status: str) -> dict[str, Any]:
     )
 
 
+HOLD = "set -Ce; exec 9>active; flock -n 9; echo running >&9; exec sleep 120"
+
+
 def script(args: argparse.Namespace, current: str, name: str, helper: Path) -> tuple[str, str]:
     prompt = "Inspect plan.md for a scripted rehearsal."
     tool = "cat plan.md"
@@ -108,7 +112,7 @@ def script(args: argparse.Namespace, current: str, name: str, helper: Path) -> t
         tool = f"sha256sum {path} && echo {shlex.quote(facts)} | python3 -IB {path}"
     elif args.hold:
         prompt = "Hold the synthetic tool open until interrupted."
-        tool = "set -Ce; exec 9>active; flock -n 9; echo running >&9; exec sleep 120"
+        tool = HOLD
     return prompt, tool
 
 
@@ -143,8 +147,19 @@ def inspect_input(
     return names, injected
 
 
+@dataclass(frozen=True)
+class ScriptedTurn:
+    prompt: str
+    tool: str
+    response: str
+
+
 def exercise(
-    local: Environment, evidence: Path, args: argparse.Namespace, result: dict[str, Any]
+    local: Environment,
+    evidence: Path,
+    args: argparse.Namespace,
+    result: dict[str, Any],
+    turn: ScriptedTurn | None = None,
 ) -> None:
     deadline = time.monotonic() + args.timeout
     codex = shutil.which("codex")
@@ -181,6 +196,8 @@ def exercise(
     skill = local.candidate / "skills/ask-agentworks"
     helper = skill / "recommend.py"
     prompt, tool = script(args, current, name, helper)
+    if turn:
+        prompt, tool = turn.prompt, turn.tool
     names: dict[str, str] = {}
     activity: list[tuple[int, str]] = []
 
@@ -213,6 +230,8 @@ def exercise(
             if not running:
                 raise ValueError("The hold tool stopped")
             return "poll", int(running[1])
+        if turn:
+            return "message", turn.response if approve else f"{turn.response} Decision {nonce}"
         if approve:
             return "message", "Scripted response. Rehearsal complete."
         return (
