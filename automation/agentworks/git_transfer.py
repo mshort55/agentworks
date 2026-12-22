@@ -246,22 +246,28 @@ def receive(request: JsonObject) -> None:
         check(len(data) == request["size"] and sha256(data).hexdigest() == request["digest"])
     finally:
         connection.close()
-    init(PRODUCT)
-    git(PRODUCT, "index-pack", "--stdin", "--strict", f"--max-input-size={LIMIT}", data=data)
-    check(
-        not git(
-            PRODUCT,
-            "fsck",
-            "--strict",
-            "--full",
-            "--no-reflogs",
-            "--unreachable",
-            request["tested"],
+    # Keep the publisher's product absent until the whole import has passed.
+    with tempfile.TemporaryDirectory(dir=PRODUCT.parent) as tmp:
+        repo = Path(tmp) / "verify"
+        init(repo)
+        git(repo, "index-pack", "--stdin", "--strict", f"--max-input-size={LIMIT}", data=data)
+        check(
+            not git(
+                repo,
+                "fsck",
+                "--strict",
+                "--full",
+                "--no-reflogs",
+                "--unreachable",
+                request["tested"],
+            )
         )
-    )
-    verify(PRODUCT, request)
-    git(PRODUCT, "update-ref", request["ref"], request["tested"])
-    git(PRODUCT, "symbolic-ref", "HEAD", request["ref"])
+        verify(repo, request)
+        git(repo, "update-ref", request["ref"], request["tested"])
+        git(repo, "symbolic-ref", "HEAD", request["ref"])
+        # A directory rename alone would replace an existing empty directory.
+        check(not PRODUCT.exists(follow_symlinks=False))
+        repo.rename(PRODUCT)
     print(request["tested"])
 
 

@@ -124,12 +124,14 @@ def scope(args: argparse.Namespace) -> Record:
                 or any(not isinstance(name, str) or not name.strip() for name in reviewed[key])
                 for key in lists
             )
-            or not reviewed["required"]
             or not reviewed["release_checks"]
             or not isinstance(reviewed["inputs"], dict)
             or not reviewed["inputs"]
         ):
             raise ValueError("Incomplete release scope.")
+        missing = {"tests/unit", "tests/fast", "tests/connected"}.difference(reviewed["required"])
+        if missing:
+            raise ValueError(f"Missing required release suites: {', '.join(sorted(missing))}.")
         reviewed["plan"] = hashlib.sha256(raw).hexdigest()
     else:
         reviewed = dict(required=args.require, release_checks=[], inputs=args.input, plan=None)
@@ -149,6 +151,10 @@ def scope(args: argparse.Namespace) -> Record:
     for i, group in enumerate(groups):
         if any(includes(other, group) or includes(group, other) for other in groups[:i]):
             raise ValueError("Select distinct requirements, including separate release checks.")
+        if args.release:
+            path = Path(group.partition("::")[0])
+            if path.resolve() != path.absolute() or any(p.is_symlink() for p in path.rglob("*")):
+                raise ValueError(f"Unexpected redirected release requirement: {group}.")
     current = identity(list(cast(list[str] | dict[str, str], reviewed["inputs"])))
     if (args.clean or args.release) and current["candidate"].endswith("+dirty"):
         raise ValueError("Use a clean candidate.")

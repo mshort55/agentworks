@@ -35,10 +35,19 @@ def candidate(tmp_path: Path) -> Path:
     (root / "uv.lock").write_text("synthetic dependencies")
     (root / ".gitignore").write_text("__pycache__/\n")
     (suite / "test_demo.py").write_text("def test_demo(): pass\n")
+    for group in ("fast", "connected"):
+        directory = root / "tests" / group
+        directory.mkdir()
+        (directory / f"test_{group}.py").write_text(f"def test_{group}(): pass\n")
     release = root / "tests/release"
     release.mkdir()
     (release / "test_package.py").write_text("def test_package(): pass\n")
     run(root, "git", "init", "-q").check_returncode()
+    commit(root)
+    return root
+
+
+def commit(root: Path) -> None:
     run(root, "git", "add", ".").check_returncode()
     run(
         root,
@@ -51,7 +60,6 @@ def candidate(tmp_path: Path) -> Path:
         "-qm",
         "fixture",
     ).check_returncode()
-    return root
 
 
 def verify(repo: Path, *options: str, code: int = 1) -> dict[str, Any]:
@@ -71,7 +79,7 @@ def release_plan(repo: Path, **changes: object) -> Path:
     plan = repo.parent / "release.json"
     reviewed: dict[str, Any] = dict(
         candidate=run(repo, "git", "rev-parse", "HEAD").stdout.strip(),
-        required=["tests/unit"],
+        required=["tests/unit", "tests/fast", "tests/connected"],
         release_checks=["tests/release"],
         inputs={"../reviewed": hashlib.sha256(b"spec").hexdigest()},
         providers=[],

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
+import pytest
 from agentworks import git_transfer, github_gate, sandbox, transfer
 from agentworks.contracts import JsonObject
 
@@ -272,6 +273,7 @@ def test_publisher_cannot_borrow_close_authority(tmp_path: Path) -> None:
 
 def test_pack_with_unapproved_commit_cannot_set_a_ref(tmp_path: Path) -> None:
     attempt = Transfer(tmp_path)
+    before = set(attempt.publisher.iterdir())
     git(attempt.source, "commit", "--allow-empty", "-qm", "Extra commit with the same tree")
     extra = git(attempt.source, "rev-parse", "HEAD")
     assert extra != attempt.head and git(attempt.source, "rev-parse", "HEAD^{tree}") == attempt.tree
@@ -279,8 +281,35 @@ def test_pack_with_unapproved_commit_cannot_set_a_ref(tmp_path: Path) -> None:
         assert request["tested"] == attempt.head
         result = attempt.worker("receive", request)
         assert proc.wait(timeout=5) == 0
-    product = attempt.publisher / "product"
-    assert not product.exists() or not git(product, "for-each-ref")
     assert result.returncode == 1 and not result.stdout
     assert not attempt.updates.exists()
     assert not git(attempt.fork, "for-each-ref")
+    assert set(attempt.publisher.iterdir()) == before
+
+    git(attempt.source, "update-ref", REF, attempt.head, extra)
+    attempt.receive()
+    attempt.publish()
+    attempt.verify(attempt.fork)
+    assert attempt.updates.read_text().splitlines() == [f"{'0' * 40} {attempt.head} {REF}"]
+
+
+@pytest.mark.parametrize("populated", [False, True], ids=["empty", "prior-import"])
+def test_receive_preserves_existing_product(tmp_path: Path, populated: bool) -> None:
+    attempt = Transfer(tmp_path)
+    product = attempt.publisher / "product"
+    if populated:
+        attempt.receive()
+        (product / "notes").write_text("Keep for review")
+    else:
+        product.mkdir()
+
+    with attempt.export() as (proc, request):
+        result = attempt.worker("receive", request)
+        assert proc.wait(timeout=5) == 0
+    assert result.returncode == 1 and not result.stdout
+    assert not attempt.updates.exists()
+    if populated:
+        attempt.verify(product)
+        assert (product / "notes").read_text() == "Keep for review"
+    else:
+        assert not list(product.iterdir())
