@@ -40,6 +40,20 @@ def index(execution: object, *, publisher: bool = False) -> str:
     return f"sandboxes/{directory}/{execution}.json"
 
 
+PUBLISHING = ("draft", "review-post", "publish-fix")
+RESTORE_PUBLISHER = "Restore the publisher reservation and sandbox index before Retry."
+
+
+def prelaunch(execution: str) -> bytes:
+    return json.dumps(dict(execution=execution, status="not-started")).encode()
+
+
+def prepare_publisher(config: Config, execution: str, stage: str) -> None:
+    """Record that no publisher has started before saving a running claim."""
+    if stage in PUBLISHING:
+        Repository(config["owner"]).put(index(execution, publisher=True), prelaunch(execution))
+
+
 def reserve(workspace: Workspace, execution: str, role: str) -> str:
     """Claim a fresh DNS label and index it before any gateway mutation."""
     repo = Repository(workspace.config["owner"])
@@ -97,14 +111,37 @@ def reservations(config: Config, execution: str) -> list[JsonObject]:
     return records
 
 
-def for_retirement(config: Config, execution: str) -> list[JsonObject]:
+def publication(node: JsonObject) -> bool:
+    stage = node["stage"]
+    if stage == "checks":
+        stage = node.get("checks", {}).get("task")
+    # A queued node can already name the next stage while retaining the prior execution.
+    if node.get("status") == "queued":
+        for entry in reversed(node.get("history", [])):
+            if entry.get("started") == node["execution"]:
+                return entry.get("stage", stage) in PUBLISHING
+    return stage in PUBLISHING
+
+
+def attempted_publisher(claim: JsonObject) -> bool:
+    return claim["role"] == "publisher" and claim["attempted"]
+
+
+def for_retirement(config: Config, node: JsonObject) -> list[JsonObject]:
+    execution = node["execution"]
     claims = reservations(config, execution)
-    # A failure before launch or an older execution may have no independent record.
-    expected, _ = Repository(config["owner"]).read(index(execution, publisher=True))
-    if expected is not None:
-        names = [c["name"] for c in claims if c["role"] == "publisher" and c["attempted"]]
-        if names != [json.loads(expected)]:
-            raise ValueError("Restore the publisher reservation and sandbox index before Retry.")
+    names = [c["name"] for c in claims if attempted_publisher(c)]
+    saved, _ = Repository(config["owner"]).read(index(execution, publisher=True))
+    if saved is None:
+        # Legacy executions can still retire a known publisher. Silence proves nothing.
+        if not names and publication(node):
+            raise ValueError(RESTORE_PUBLISHER)
+    else:
+        expected = json.dumps(names[0]).encode() if names else prelaunch(execution)
+        if saved != expected:
+            raise ValueError(RESTORE_PUBLISHER)
+    if len(names) > 1:
+        raise ValueError(RESTORE_PUBLISHER)
     return claims
 
 
@@ -118,11 +155,15 @@ def start(workspace: Workspace, name: str) -> JsonObject:
     saved, sha = read(repo, workspace.config, name)
     if saved["attempted"] or saved["id"] is not None:
         raise ValueError("Reconcile the previous sandbox creation before retrying")
+    if saved["role"] == "publisher":
+        # Only the first publisher may replace this execution's pre-launch record.
+        key = index(saved["execution"], publisher=True)
+        raw, token = repo.read(key)
+        if not token or raw != prelaunch(saved["execution"]):
+            raise ValueError(RESTORE_PUBLISHER)
+        repo.put(key, json.dumps(name).encode(), token)
     saved["attempted"] = True
     repo.put(path(name), json.dumps(saved).encode(), sha)
-    if saved["role"] == "publisher":
-        # Keep the sole writer's identity even if the execution index loses its entry.
-        repo.put(index(saved["execution"], publisher=True), json.dumps(name).encode())
     return saved
 
 

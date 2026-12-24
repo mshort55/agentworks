@@ -83,7 +83,7 @@ class Transfer(DeliveryFixture):
                 if row[0] == "openshell" and row[5:6] == ["sandbox"]
             ]
 
-        def blocked(expected_deletes: list[str]) -> None:
+        def blocked(expected_deletes: list[str]) -> bytes:
             before = len(self.requests())
             result = subprocess.run(
                 [ROOT / "bin/agentworks", "retry", run["link"]],
@@ -99,6 +99,7 @@ class Transfer(DeliveryFixture):
             self.assertEqual(run, json.loads(self.cli("status", run["link"])))
             self.assertFalse(self.events("push"))
             self.assertFalse(self.events("draft-open"))
+            return result.stderr
 
         blocked([old.name])
         self.assertEqual(original, json.loads(metadata.read_bytes()))
@@ -130,7 +131,18 @@ class Transfer(DeliveryFixture):
                 ),
                 damaged,
             )
+        publisher = self.checkout / f"sandboxes/publishers/{claim['execution']}.json"
+        recorded = publisher.read_bytes()
+        publisher.unlink()
+        # No history, then an older index missing the publisher. Neither proves no launch.
+        blocked([])
+        index.write_text(json.dumps(earlier))
+        blocked([])
         index.write_bytes(saved)
+        publisher.write_bytes(b"")
+        self.assertIn(b"Restore the publisher reservation", blocked([]))
+        self.assertEqual(original, json.loads(metadata.read_bytes()))
+        publisher.write_bytes(recorded)
 
         before = len(self.requests())
         self.cli("retry", run["link"])
