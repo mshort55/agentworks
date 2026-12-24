@@ -160,7 +160,7 @@ def recover(
     ):
         # A failed transfer can leave a publisher alive. Keep the failed
         # execution until we confirm its publisher is gone.
-        for claim in ownership.reservations(config, node["execution"]):
+        for claim in ownership.for_retirement(config, node["execution"]):
             if claim["role"] == "publisher" and claim["attempted"]:
                 gateway.remove(gateway.connect(config), claim["name"])
     if node["stage"] == "removed" or node.get("question"):

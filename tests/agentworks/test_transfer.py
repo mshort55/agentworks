@@ -112,11 +112,17 @@ class Transfer(DeliveryFixture):
         key = f"sandboxes/executions/{claim['execution']}.json"
         index = self.checkout / key
         saved = index.read_bytes()
-        self.assertIn(old.name, json.loads(saved))
-        for damaged in (b"", b"[]", b"{}"):
-            index.write_bytes(damaged)
+        earlier = json.loads(saved)
+        earlier.remove(old.name)
+        self.assertTrue(earlier)
+        for damaged in (b"", b"[]", b"{}", json.dumps(earlier).encode(), None):
+            if damaged is None:
+                index.unlink()
+            else:
+                index.write_bytes(damaged)
             before = len(self.requests())
             blocked([])
+            self.assertEqual(original, json.loads(metadata.read_bytes()))
             self.assertTrue(
                 any(
                     "GET" in row and row[2].endswith("/contents/" + key)
