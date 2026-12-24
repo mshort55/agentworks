@@ -1,9 +1,9 @@
 # Can the local gateway run the worker?
 
 **Local OpenShell execution remains unverified.** Use a developer-owned Docker
-gateway independently of HyperShell. The ARM64 development base below
-prepares the toolchain. The [real trial](#smallest-real-trial-once-authorized)
-still needs a finished worker and matching OpenShell components.
+gateway independently of HyperShell. The [ARM64 worker](#build-the-arm64-development-worker)
+is for development. The [release trial](#smallest-real-trial-once-authorized)
+requires an approved AMD64 worker and matching OpenShell components.
 
 ## Prepare the ARM64 development base
 
@@ -36,6 +36,7 @@ history even with `--no-cache`.
 set -eu
 umask 077
 work=$(mktemp -d)
+printf 'Private build directory: %s\n' "$work"
 mkdir "$work/docker"
 env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
   BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0 BUILDX_NO_DEFAULT_LOAD=1 \
@@ -63,6 +64,7 @@ Use a dedicated socket and isolated storage for this local load.
 ```sh
 set -eu
 work=$(mktemp -d)
+printf 'Private build directory: %s\n' "$work"
 env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
   docker --host "unix://${DEV_DOCKER_SOCKET:?dedicated socket required}" \
   buildx build --platform linux/arm64 --load --iidfile "$work/base.id" \
@@ -70,11 +72,55 @@ env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
 cat "$work/base.id"
 ```
 
-Keep the local ID for inspection. A finished ARM64 worker still needs
-the reviewed Jira MCP source at a full commit, locked dependencies,
-the [ARM64 Codex archive](https://github.com/openai/codex/releases/expanded_assets/rust-v0.175.0)
-and its own build ID and image digest. The [release builder](../automation/agentworks/image.py)
-continues to target AMD64 and can push images. Keep it out of this build.
+Keep the local ID for inspection.
+
+## Build the ARM64 development worker
+
+Get approval to send the reviewed Jira MCP source to the chosen builder,
+fetch release metadata, download the base inputs, locked wheels and Codex,
+and export the image. Use dedicated storage unless the developer accepts
+the [shared cache and history](#check-the-build-on-a-shared-socket). The
+[release builder](../automation/agentworks/image.py) targets AMD64 and
+can push images. Keep it out of this build.
+
+Run from a clean agentworks checkout with Python 3.12+, Git and curl.
+Set `JIRA_ROOT` to the local Jira MCP checkout root, `JIRA_COMMIT` to
+the full reviewed commit and `DEV_DOCKER_SOCKET` to the approved ARM64
+socket path. Run both commands together for each new build. The
+[staging command](../tools/arm64_worker.py) copies committed inputs only
+and resolves the [current stable Codex release](https://github.com/openai/codex/releases/latest)
+once. Its version and archive checksum enter the development build ID.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+printf 'Private build directory: %s\n' "$work"
+mkdir "$work/docker"
+env -i PATH=/usr/bin:/bin HOME="$work" python3 -B -m tools.arm64_worker \
+  "${JIRA_ROOT:?checkout required}" "${JIRA_COMMIT:?commit required}" "$work/context"
+env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
+  BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0 BUILDX_NO_DEFAULT_LOAD=1 \
+  timeout --signal=INT --kill-after=45s 900s \
+  docker --host "unix://${DEV_DOCKER_SOCKET:?approved socket required}" \
+  buildx build --builder default --no-cache --platform linux/arm64 \
+  --provenance=false --output "type=oci,dest=$work/worker.tar" \
+  --progress plain "$work/context"
+```
+
+Compare the final inventory’s build ID and Codex version with the staging
+output. Record the OCI manifest digest separately. The network-disabled
+inventory runs as `sandbox` and imports Jira MCP without starting a server.
+After inspection, remove the printed directory, including its copy of the
+Jira source. If the build fails or stops early, confirm it has ended and
+clean up that same directory. Gateway execution and sandbox enforcement
+require separate authorization.
+
+On 2026-12-24 the shared engine built and exported the worker in 58.28 s.
+BuildKit reused cached source inputs. The inventory reported Jira MCP
+0.3.0 and Codex CLI 0.180.0. Inspection verified all 16 layers, the ARM64
+Codex executable and all five installed Jira modules against the staged
+source. The exported image was removed after inspection.
 
 ## Repeat the offline checks
 
@@ -163,7 +209,7 @@ after a gateway interruption unverified.
    compare `/etc/agentworks-build` with the approved input tag. The
    [installation](../automation/agentworks/installation.py) expects Git
    2.47.3, gh 2.100.0, Python 3.12.16, Node 24.21.0, Jira MCP 0.3.0,
-   Codex CLI 0.175.0 and working `flock`.
+   the Codex CLI version bound to the build and working `flock`.
 5. With `sandbox exec --no-tty --no-login-shell`, have
    `/usr/bin/python3.12` GET the challenge, write its SHA-256 to
    `/sandbox/result` and try GET on `/denied`. Download the file separately
