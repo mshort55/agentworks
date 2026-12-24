@@ -113,9 +113,7 @@ class Transfer(DeliveryFixture):
         calls = sandboxes(before)
         replacement = next(i for i, c in enumerate(calls) if "role=publisher" in c)
         deleted = calls.index(["delete", old.name])
-        checked = next(
-            i for i, c in enumerate(calls) if i > deleted and c[:2] == ["get", old.name]
-        )
+        checked = next(i for i, c in enumerate(calls) if i > deleted and c[:2] == ["get", old.name])
         self.assertTrue(any(c[0] == "list" for c in calls[checked + 1 : replacement]))
         self.assertFalse(old.exists())
         (push,) = self.events("push")
