@@ -85,8 +85,10 @@ def lookup(workspace: Workspace, name: str) -> JsonObject:
 def reservations(config: Config, execution: str) -> list[JsonObject]:
     repo = Repository(config["owner"])
     raw, _ = repo.read(index(execution))
-    names = json.loads(raw or "[]")
-    if not strings(names):
+    if raw is None:
+        return []  # An execution can fail before its first reservation.
+    names = json.loads(raw)
+    if not strings(names) or not names:
         raise ValueError("Cannot verify sandbox index")
     records = [read(repo, config, name)[0] for name in names]
     if any(record["execution"] != execution for record in records):
