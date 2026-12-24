@@ -283,6 +283,7 @@ def remote(
 
 def worker() -> None:
     import http.client
+    import signal
     import subprocess
 
     # Only the HTTPS and Git transports are replaced inside the CLI double.
@@ -295,7 +296,11 @@ def worker() -> None:
     ) -> subprocess.CompletedProcess[bytes]:
         if kwargs.get("env", {}).get("GIT_ALLOW_PROTOCOL") == "https":
             return remote(box, command, kwargs, real)
-        return real(command, **kwargs)
+        result = real(command, **kwargs)
+        if "index-pack" in command and (home / "interrupt-receive").exists():
+            # Kill only the receiver once Git has written the pack and exited.
+            signal.raise_signal(signal.SIGKILL)
+        return result
 
     def connect(host: str, timeout: float) -> http.client.HTTPConnection:
         p = json.loads((box / "assignment.json").read_bytes())["permission"]
