@@ -7,6 +7,8 @@ from collections.abc import Callable
 from typing import TypedDict
 
 from test_delivery import DeliveryFixture
+from test_factory import ROOT
+from transfer_service import git
 
 
 class Transfer(DeliveryFixture):
@@ -51,6 +53,80 @@ class Transfer(DeliveryFixture):
         self.assertEqual(1, len(self.events("push")))
         self.assertEqual(2, len(self.events("delete-service")))
         self.assertFalse(source.exists())
+
+    def test_retry_waits_for_failed_publisher_cleanup(self) -> None:
+        interrupt = self.home / "interrupt-receive"
+        refuse = self.home / "fail-publisher-cleanup"
+        interrupt.touch()
+        refuse.touch()
+        run = self.submit()
+        self.assertEqual(("draft", "failed"), (run["stage"], run["status"]), run.get("error"))
+        source = self.home / run["sandbox"]
+        self.assertEqual("Stopped", json.loads((source / "metadata").read_bytes())["phase"])
+        self.assertFalse((source / "services").exists())
+        tested = run["verification"]["tested"]
+        tree = git(source / "product", "rev-parse", tested + "^{tree}")
+        (old,) = [p.parent for p in self.home.glob("aw-*/role") if p.read_text() == "publisher"]
+        metadata = old / "metadata"
+        original = json.loads(metadata.read_bytes())
+        self.assertEqual("Ready", original["phase"])
+        self.assertTrue(any(old.rglob("*.pack")))
+        self.assertFalse((old / "product").exists())
+        self.assertFalse(self.events("push"))
+        self.assertFalse(self.events("draft-open"))
+        interrupt.unlink()
+
+        def sandboxes(since: int) -> list[list[str]]:
+            return [
+                row[6:]
+                for row in self.requests()[since:]
+                if row[0] == "openshell" and row[5:6] == ["sandbox"]
+            ]
+
+        def blocked(expected_deletes: list[str]) -> None:
+            before = len(self.requests())
+            result = subprocess.run(
+                [ROOT / "bin/agentworks", "retry", run["link"]],
+                env=self.env,
+                cwd=self.home,
+                capture_output=True,
+            )
+            calls = sandboxes(before)
+            self.assertEqual([], [c[c.index("--name") + 1] for c in calls if c[0] == "create"])
+            self.assertFalse(any(c[0] == "exec" for c in calls))
+            self.assertEqual(expected_deletes, [c[1] for c in calls if c[0] == "delete"])
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(run, json.loads(self.cli("status", run["link"])))
+            self.assertFalse(self.events("push"))
+            self.assertFalse(self.events("draft-open"))
+
+        blocked([old.name])
+        self.assertEqual(original, json.loads(metadata.read_bytes()))
+        refuse.unlink()
+        metadata.write_text(json.dumps(dict(original, id="different-owner")))
+        blocked([])
+        self.assertEqual("different-owner", json.loads(metadata.read_bytes())["id"])
+        metadata.write_text(json.dumps(original))
+
+        before = len(self.requests())
+        self.cli("retry", run["link"])
+        calls = sandboxes(before)
+        replacement = next(i for i, c in enumerate(calls) if "role=publisher" in c)
+        deleted = calls.index(["delete", old.name])
+        checked = next(
+            i for i, c in enumerate(calls) if i > deleted and c[:2] == ["get", old.name]
+        )
+        self.assertTrue(any(c[0] == "list" for c in calls[checked + 1 : replacement]))
+        self.assertFalse(old.exists())
+        (push,) = self.events("push")
+        self.assertNotEqual(old.name, push["sandbox"])
+        self.assertEqual(1, len(self.events("implement")))
+        self.assertEqual(1, len(self.events("draft-open")))
+        branch = run["implementation"]["branch"]
+        self.assertEqual(tested, git(self.home / "fork", "rev-parse", branch))
+        self.assertEqual(tree, git(self.home / "fork", "rev-parse", branch + "^{tree}"))
+        self.assertEqual(tested, json.loads((self.home / "draft.json").read_bytes())["head"])
+        self.assertEqual("checks", json.loads(self.cli("status", run["link"]))["stage"])
 
 
 class Metadata(TypedDict):
