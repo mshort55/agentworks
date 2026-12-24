@@ -154,6 +154,15 @@ def recover(
         # The failure recorder has no worker access. Retire the prior
         # validation under fresh authority before spending Retry.
         gateway.stop_validation(gateway.connect(config), node["execution"])
+    elif retry and (
+        node["stage"] in ("draft", "review-post")
+        or (node["stage"] == "checks" and node["checks"].get("task") == "publish-fix")
+    ):
+        # A failed transfer can leave a publisher alive. Keep the failed
+        # execution until we confirm its publisher is gone.
+        for claim in ownership.reservations(config, node["execution"]):
+            if claim["role"] == "publisher" and claim["attempted"]:
+                gateway.remove(gateway.connect(config), claim["name"])
     if node["stage"] == "removed" or node.get("question"):
         from . import revisions
 
