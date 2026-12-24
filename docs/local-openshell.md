@@ -1,6 +1,6 @@
 # Can the local gateway run the worker?
 
-**Local execution remains unverified.** Use a developer-owned Docker
+**Local OpenShell execution remains unverified.** Use a developer-owned Docker
 gateway independently of HyperShell. The ARM64 development base below
 prepares the toolchain. The [real trial](#smallest-real-trial-once-authorized)
 still needs a finished worker and matching OpenShell components.
@@ -21,10 +21,44 @@ tools. This leaves Docker and the actual package installation untested.
 uv run --offline --locked pytest -x tests/fast/test_arm64_base.py
 ```
 
-Only after authorization for downloads and builds on a dedicated ARM64
-Docker engine, set `DEV_DOCKER_SOCKET` to its absolute socket path. Run
-from the repository root with Docker and its system Buildx plugin
-installed. This loads an untagged base locally without pushing it.
+Get explicit permission for the pinned public downloads and build on the
+chosen ARM64 engine. Set `DEV_DOCKER_SOCKET` to its absolute socket path.
+Run from the repository root with Docker and its system Buildx plugin.
+
+### Check the build on a shared socket
+
+Use this only if the developer approves shared storage. The Docker driver
+needs OCI export support. This command writes a private archive without
+loading, tagging or pushing an image. BuildKit can retain cache and build
+history even with `--no-cache`.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+mkdir "$work/docker"
+env -i PATH=/usr/bin:/bin HOME="$work" DOCKER_CONFIG="$work/docker" \
+  BUILDX_GIT_INFO=0 BUILDX_GIT_LABELS=0 BUILDX_NO_DEFAULT_LOAD=1 \
+  timeout --signal=INT --kill-after=45s 900s \
+  docker --host "unix://${DEV_DOCKER_SOCKET:?approved socket required}" \
+  buildx build --builder default --no-cache --platform linux/arm64 \
+  --provenance=false --output "type=oci,dest=$work/base.tar" \
+  --progress plain tools/arm64-base
+```
+
+Check the exported manifest digest against the build output. Verify
+`linux/arm64`, user `sandbox` and working directory `/sandbox` in the image
+config. Remove only the temporary directory after inspection.
+
+On 2026-12-24, `9ad8e21` built in 30.85 s including downloads and export
+through `/var/run/docker.sock` with Docker 29.10.1-1 and BuildKit 0.35.1.
+Package installation and the tool checks passed. Inspection verified all
+nine layers and the sandbox identity. The archive and temporary client
+home were removed. Storage isolation and worker enforcement remain unverified.
+
+### Load the base on a dedicated engine
+
+Use a dedicated socket and isolated storage for this local load.
 
 ```sh
 set -eu
