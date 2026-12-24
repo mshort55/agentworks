@@ -108,6 +108,24 @@ class Transfer(DeliveryFixture):
         self.assertEqual("different-owner", json.loads(metadata.read_bytes())["id"])
         metadata.write_text(json.dumps(original))
 
+        claim = json.loads((self.checkout / "sandboxes" / f"{old.name}.json").read_bytes())
+        key = f"sandboxes/executions/{claim['execution']}.json"
+        index = self.checkout / key
+        saved = index.read_bytes()
+        self.assertIn(old.name, json.loads(saved))
+        for damaged in (b"", b"[]", b"{}"):
+            index.write_bytes(damaged)
+            before = len(self.requests())
+            blocked([])
+            self.assertTrue(
+                any(
+                    "GET" in row and row[2].endswith("/contents/" + key)
+                    for row in self.requests()[before:]
+                ),
+                damaged,
+            )
+        index.write_bytes(saved)
+
         before = len(self.requests())
         self.cli("retry", run["link"])
         calls = sandboxes(before)
