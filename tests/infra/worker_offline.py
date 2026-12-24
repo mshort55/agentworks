@@ -174,6 +174,11 @@ class Transfer:
         self.verify(self.fork)
         assert self.updates.read_text().splitlines() == [f"{'0' * 40} {self.head} {REF}"]
 
+    def assert_no_import_or_push(self) -> None:
+        assert not (self.publisher / "product").exists(follow_symlinks=False)
+        assert not self.updates.exists()
+        assert not git(self.fork, "for-each-ref")
+
     def verify(self, repo: Path) -> None:
         assert git(repo, "show-ref") == f"{self.head} {REF}"
         assert git(repo, "rev-parse", REF + "^{tree}") == self.tree
@@ -186,6 +191,20 @@ def test_interrupted_export_restarts_and_publishes_only_the_tested_tree(tmp_path
     attempt.receive_and_publish_once()
 
 
+def test_interrupted_receive_retries_in_same_publisher_and_publishes_once(tmp_path: Path) -> None:
+    attempt = Transfer(tmp_path)
+    interrupt = tmp_path / "interrupt-receive"
+    interrupt.touch()
+    with attempt.export() as (proc, request):
+        result = attempt.worker("receive", request)
+        assert proc.wait(timeout=5) == 0
+    assert result.returncode == -signal.SIGKILL and not result.stdout
+    attempt.assert_no_import_or_push()
+
+    interrupt.unlink()
+    attempt.receive_and_publish_once()
+
+
 def test_wrong_digest_stops_before_import(tmp_path: Path) -> None:
     attempt = Transfer(tmp_path)
     with attempt.export() as (proc, request):
@@ -193,9 +212,7 @@ def test_wrong_digest_stops_before_import(tmp_path: Path) -> None:
         result = attempt.worker("receive", request)
         assert proc.wait(timeout=5) == 0  # The exporter actually sent the pack.
         assert result.returncode == 1 and not result.stdout
-    assert not (attempt.publisher / "product").exists()
-    assert not attempt.updates.exists()
-    assert not git(attempt.fork, "for-each-ref")
+    attempt.assert_no_import_or_push()
 
 
 def test_publisher_head_changed_after_import_blocks_push(tmp_path: Path) -> None:
