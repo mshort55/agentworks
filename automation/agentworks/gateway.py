@@ -664,7 +664,7 @@ def retire(workspace: Workspace, node: JsonObject) -> None:
         if name is not None
     }
     if node.get("execution"):
-        for claim in ownership.for_retirement(workspace.config, node["execution"]):
+        for claim in ownership.for_retirement(workspace.config, node):
             if claim["role"] == "coding":
                 retained.add(claim["name"])
             elif claim["attempted"]:

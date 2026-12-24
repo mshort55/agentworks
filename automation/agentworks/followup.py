@@ -7,7 +7,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 
-from . import delivery, gateway, results, review
+from . import delivery, gateway, ownership, results, review
 from .notifications import DISCLOSURE
 
 if TYPE_CHECKING:
@@ -83,6 +83,7 @@ def invoke(
         record["recovery"] = True
     while True:
         execution = uuid.uuid4().hex
+        ownership.prepare_publisher(workspace.config, execution, stage)
         record.update(status="running", execution=execution, attempt=review.attempt())
         state["task"] = stage
         record["history"].append(
