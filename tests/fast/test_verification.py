@@ -37,6 +37,22 @@ def test_release_rejects_stale_or_incomplete_scope(repo: Path, change: dict[str,
     assert not report["attempts"]
 
 
+@pytest.mark.parametrize(
+    "key,earlier",
+    [('"providers"', '["Hosted Actions"]'), ('"../reviewed"', '"' + "0" * 64 + '"')],
+    ids=["live-obligation", "input-digest"],
+)
+def test_release_rejects_duplicate_keys_before_collection(
+    repo: Path, key: str, earlier: str
+) -> None:
+    plan = release_plan(repo)
+    plan.write_text(plan.read_text().replace(key, f"{key}: {earlier}, {key}", 1))
+    report = verify(repo, "--release", str(plan))
+    assert report["state"] == "blocked"
+    assert "duplicate" in report["reason"].lower()
+    assert not list((repo.parent / "proof").glob("*-selection.jsonl"))
+
+
 def test_release_rejects_redirected_cases_before_collection(repo: Path) -> None:
     outside = repo.parent / "outside.py"
     outside.write_text(
