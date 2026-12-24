@@ -1,11 +1,13 @@
 """Check command selection and CI input validation."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.ci_project import checkout, ci, commit
+from tools import ROOT
 
 project = pytest.fixture(checkout)
 
@@ -77,3 +79,77 @@ def test_redirected_directory_blocks_ci_before_collection(project: Path) -> None
     assert result.returncode != 0
     assert "redirected" in result.stderr
     assert "unexpected collection" not in result.stdout
+
+
+def prepare_isolation(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    # The command can only find our stand-ins, even if a fixture is missing.
+    for name, body in {
+        "unshare": """
+echo "$1" >> probes
+if [ "$1" = "$DENIED" ] && { [ ! -e profile ] || [ "$STILL_DENIED" = yes ]; }; then
+    echo "unshare: write failed /proc/self/uid_map: Operation not permitted" >&2
+    exit 1
+fi
+""",
+        "sysctl": 'echo "$RESTRICTED"',
+        "sudo": 'printf "%s" "$*" > privileged; /bin/cat > profile; exit ${LOADER_STATUS:-0}',
+    }.items():
+        path = tmp_path / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o700)
+    return subprocess.run(
+        ["/bin/bash", ROOT / ".github/prepare-isolation.sh"],
+        cwd=tmp_path,
+        env={
+            "PATH": str(tmp_path),
+            "RUNNER_ENVIRONMENT": "github-hosted",
+            "GITHUB_EVENT_NAME": "schedule",
+            "GITHUB_REF": "refs/heads/main",
+            "RESTRICTED": "1",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+
+
+def test_nightly_checks_both_namespaces_without_changing_a_ready_runner(tmp_path: Path) -> None:
+    result = prepare_isolation(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "probes").read_text().splitlines() == ["-nr", "-Urn"]
+    assert not (tmp_path / "privileged").exists()
+
+
+def test_nightly_rechecks_isolation_after_allowing_only_unshare(tmp_path: Path) -> None:
+    result = prepare_isolation(tmp_path, DENIED="-Urn")
+    assert result.returncode == 0, result.stderr
+    assert "/proc/self/uid_map" in result.stderr
+    assert (tmp_path / "privileged").read_text().strip() == (
+        "-n /usr/sbin/apparmor_parser --add --skip-cache"
+    )
+    assert " ".join((tmp_path / "profile").read_text().split()) == (
+        "abi <abi/4.0>, /usr/bin/unshare flags=(unconfined) { userns, }"
+    )
+    assert (tmp_path / "probes").read_text().splitlines() == ["-nr", "-Urn", "-nr", "-Urn"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "attempted"),
+    [
+        ({"RUNNER_ENVIRONMENT": "self-hosted"}, False),
+        ({"GITHUB_EVENT_NAME": "pull_request"}, False),
+        ({"GITHUB_REF": "refs/heads/topic"}, False),
+        ({"RESTRICTED": "0"}, False),
+        ({"LOADER_STATUS": "1"}, True),
+        ({"STILL_DENIED": "yes"}, True),
+    ],
+)
+def test_nightly_reports_blocked_isolation(
+    tmp_path: Path, settings: dict[str, str], attempted: bool
+) -> None:
+    result = prepare_isolation(tmp_path, DENIED="-nr", **settings)
+    assert result.returncode != 0
+    assert "/proc/self/uid_map" in result.stderr
+    assert "requires user and network namespaces" in result.stderr
+    assert (tmp_path / "privileged").exists() == attempted

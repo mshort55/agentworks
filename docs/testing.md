@@ -117,6 +117,15 @@ inputs and the necessary Linux tools.
 | `worker` | Git transfer, interruption and publication roles with loopback services and a bare remote |
 | `quarantine` | Separate verdicts for tracked unreliable checks |
 
+Before `simulations`, `activation`, `github` and `worker`, the nightly
+[isolation check](../.github/prepare-isolation.sh) requires both
+`unshare -nr` and `unshare -Urn` to map the user and create a network
+with only loopback. If UID mapping fails with Ubuntu’s AppArmor restriction
+enabled, the scheduled job on main can add a temporary `userns` profile for
+`/usr/bin/unshare`. This applies to every invocation of that executable on
+the disposable GitHub-hosted VM. Only the system profile loader runs under
+`sudo`. Both probes must then pass before the checks start.
+
 Missing tools or denied network namespaces leave affected jobs unmet.
 The hosted runner lacks the reviewed Jira adapter, offline Codex setup
 and pinned OpenShell worker. Treat these, full end-to-end delivery and any
