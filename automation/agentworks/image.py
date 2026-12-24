@@ -220,3 +220,38 @@ def ensure(state: State, gateway: str, build: dict[str, str]) -> str | None:
                 raise Blocked("build") from None
         image = inspect(destination, build, gateway, state["owner_id"], expected=digest)
     return image
+
+
+def codex_release(arch: str) -> tuple[str, str]:
+    """Resolve the current stable Codex version and package SHA-256 together."""
+    require(arch in ("aarch64", "x86_64"), "build")
+    try:
+        response = subprocess.run(
+            [
+                "curl",
+                "-q",
+                "--fail",
+                "--silent",
+                "--header",
+                "Cache-Control: no-cache",
+                "https://api.github.com/repos/openai/codex/releases/latest",
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env={"PATH": os.environ["PATH"]},
+            timeout=30,
+            check=True,
+        )
+        release = json.loads(response.stdout, object_pairs_hook=unique)
+        require(release["draft"] is False and release["prerelease"] is False, "build")
+        number = r"(?:0|[1-9][0-9]*)"
+        tag = release["tag_name"]
+        require(re.fullmatch(rf"rust-v{number}\.{number}\.{number}", tag), "build")
+        name = f"codex-package-{arch}-unknown-linux-musl.tar.gz"
+        (asset,) = (item for item in release["assets"] if item["name"] == name)
+        digest = asset["digest"]
+        require(asset["state"] == "uploaded", "build")
+        require(re.fullmatch("sha256:[0-9a-f]{64}", digest), "build")
+        return tag.removeprefix("rust-v"), digest.removeprefix("sha256:")
+    except (Blocked, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+        raise Blocked("build") from None
