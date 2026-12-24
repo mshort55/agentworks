@@ -137,12 +137,19 @@ def check_pytest_config() -> None:
         raise ValueError("Unreviewed pytest options in pyproject.toml.")
 
 
+def unique_plan_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate key in release plan.")
+    return fields
+
+
 def scope(args: argparse.Namespace) -> Record:
     if args.release:
         if args.input or args.require or args.optional:
             raise ValueError("Use only the reviewed release scope.")
         raw = args.release.read_bytes()
-        parsed: object = json.loads(raw)
+        parsed: object = json.loads(raw, object_pairs_hook=unique_plan_fields)
         if not isinstance(parsed, dict):
             raise ValueError("Expected a release plan.")
         reviewed = cast(Record, parsed)
