@@ -262,6 +262,7 @@ def verify(name: str, cases: list[JsonObject]) -> bool | None:
         return (
             v["operations"].count(["POST", "user/repos"]) == 1
             and faults(v)["lost-create"] == faults(v)["interrupted-install"] == "installation"
+            and faults(v)["changed-pending-image"] == "registry"
             and calls[-1]["state"] == "observed"
             and len(v["final"]["requests"]) == 1
             and faults(workspace) == {"workspace-lost": "workspace", "membership-lost": "workspace"}
@@ -382,7 +383,7 @@ def verify(name: str, cases: list[JsonObject]) -> bool | None:
                 "node": "24.21.0",
                 "jira": "0.3.0",
             }
-            and worker["codex"] == "codex-cli 0.175.0"
+            and worker["codex"] == "codex-cli 0.981.2"
             and inventory_digest(worker["skills"], worker["files"]) == v["expected_worker"]
             and worker["bindings"]["jira"]["command"] == "/opt/jira/bin/python"
             and worker["permissions"]["protected"] == "read"

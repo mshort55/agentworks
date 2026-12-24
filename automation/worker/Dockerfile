@@ -26,8 +26,8 @@ os.environ.update(JIRA_ACCESS_TOKEN=os.environ.pop("JIRA_API_TOKEN"),
                   PYTHON_DOTENV_DISABLED="1", JIRA_VERIFY_SSL="true")
 runpy.run_module("jira_mcp_server.main", run_name="__main__")
 PYTHON
-ARG CODEX_VERSION=0.175.0
-ARG CODEX_SHA256=b9ee41b79c26c8317001828fc6dd4ea30b38c8b191ec53ae8d56bf3148672281
+ARG CODEX_VERSION
+ARG CODEX_SHA256
 RUN set -eu; \
     archive=/tmp/codex-release.tar.gz; \
     curl -fsSL --retry 3 -o "$archive" "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-package-x86_64-unknown-linux-musl.tar.gz"; \

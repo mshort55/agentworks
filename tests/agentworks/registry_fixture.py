@@ -7,6 +7,16 @@ from hashlib import sha256
 from pathlib import Path
 
 
+def publish(home: Path, version: str, digest: str) -> None:
+    asset = dict(
+        name="codex-package-x86_64-unknown-linux-musl.tar.gz",
+        state="uploaded",
+        digest="sha256:" + digest,
+    )
+    release = dict(tag_name="rust-v" + version, draft=False, prerelease=False, assets=[asset])
+    (home / "latest.json").write_text(json.dumps(release))
+
+
 def approve(
     home: Path, env: dict[str, str], config: Mapping[str, object], **changes: object
 ) -> None:
@@ -59,7 +69,9 @@ def handle(root: Path, name: str, args: list[str], failure: str) -> None:
     assert args[:5] == ["buildx", "build", "--platform", "linux/amd64", "--push"]
     context = Path(args[-1])
     assert sorted(p.name for p in context.iterdir()) == ["Dockerfile", "jira.lock"]
-    assert "--require-hashes" in (context / "Dockerfile").read_text()
+    recipe = (context / "Dockerfile").read_text()
+    assert "--require-hashes" in recipe
+    assert "ARG CODEX_VERSION\nARG CODEX_SHA256\n" in recipe
     assert not any(b"sensitive" in f.read_bytes() for f in context.iterdir())
     tag = args[args.index("--tag") + 1].split(":")[1]
     assert "AGENTWORKS_BUILD=" + tag in args

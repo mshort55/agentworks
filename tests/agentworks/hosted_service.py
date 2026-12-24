@@ -32,6 +32,13 @@ def reply(data: object) -> None:
     sys.exit()
 
 
+if name == "curl":
+    assert (
+        args[0] == "-q" and args[-1] == "https://api.github.com/repos/openai/codex/releases/latest"
+    )
+    print((root / "latest.json").read_text())
+    sys.exit()
+
 if name == "openshell":
     assert (
         "OPENSHELL_GATEWAY_ENDPOINT" not in os.environ

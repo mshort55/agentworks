@@ -25,6 +25,7 @@ class WorkerProof(TypedDict):
     sandbox: str
     policy: str
     image: str
+    codex: str
     files: dict[str, str]
     skills: list[str]
     permissions: dict[str, str]
@@ -80,7 +81,7 @@ class SetupResult(TypedDict):
 
 
 class HostedFixture(test_factory.Commands):
-    codex = "controlled"
+    codex = "codex-cli 0.981.2"
     project: str | None = None
 
     def setUp(self) -> None:
@@ -91,8 +92,9 @@ class HostedFixture(test_factory.Commands):
         self.env = dict(
             HOME=tmp.name, PATH=f"{tmp.name}:/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1"
         )
-        for name in ("docker", "gh", "openshell", "codex"):
+        for name in ("docker", "gh", "openshell", "codex", "curl"):
             (self.home / name).symlink_to(Path(__file__).with_name("hosted_service.py").resolve())
+        registry_fixture.publish(self.home, self.codex.removeprefix("codex-cli "), "a" * 64)
         register(self.home, self.env, "agentworks")
         self.env["AGENTWORKS_WORKER_BASE"] = "registry.test/dev/base"
         self.env.update(
@@ -123,7 +125,11 @@ class HostedFixture(test_factory.Commands):
             principal="ci-dev",
             policy=sandbox.digest(sandbox.BASE),
             cli_version="v0.1.12-rhaiv.3",
-            inputs=image.inputs(image.context(), self.env),
+            inputs=dict(
+                image.inputs(image.context(), self.env),
+                codex_version=self.codex.removeprefix("codex-cli "),
+                codex_sha256="a" * 64,
+            ),
             image="registry.test/dev/worker@sha256:" + "a" * 64,
             codex=self.codex,
             target="team/app",
@@ -549,9 +555,21 @@ class Hosted(HostedFixture):
         self.setup(success=False)
         self.assertTrue((self.checkout / "factory.json").exists())
         self.assertFalse((self.checkout / "requests").exists())
+        registry_fixture.publish(self.home, "0.982.0", "b" * 64)
+        registry = self.home / "registry"
+        original = registry.read_bytes()
+        registry.write_text(json.dumps(dict.fromkeys(json.loads(original), "sha256:" + "b" * 64)))
+        registry_fixture.approve(self.home, self.env, self.config)
+        (self.home / "fault").write_text("changed-pending-image")
+        self.assertEqual("registry", self.setup(success=False)["blocker"])
+        self.assertFalse((self.checkout / "requests").exists())
+        registry.write_bytes(original)
+        registry_fixture.approve(self.home, self.env, self.config)
         (self.home / "fault").write_text("lost-dispatch")
         result = self.setup()
         self.assertEqual("observed", result["state"])
+        self.assertEqual(self.config["image"], result["proof"]["worker"]["image"])
+        self.assertEqual(self.config["codex"], result["proof"]["worker"]["codex"])
         self.assertEqual("team/app", result["proof"]["repository"])
         history = (self.home / "history").read_text()
         self.assertEqual(1, history.count('"user/repos"'))
@@ -749,7 +767,7 @@ class Hosted(HostedFixture):
     def test_private_image_build_and_reuse(self) -> None:
         self.absent()
         (self.home / "fault").write_text("no-workspace")
-        (self.home / "registry").write_text("{}")
+        registry_fixture.publish(self.home, "0.981.2", "c" * 64)
         (self.home / ".env").write_text("sensitive")
         (self.home / "id_rsa").write_text("sensitive")
         selection = ["--registry", "registry.test/dev/worker", "--apps-reviewed"]
@@ -757,6 +775,11 @@ class Hosted(HostedFixture):
         self.assertEqual("build", plan["steps"]["image"])
         self.assertFalse((self.home / "builds").exists())
         first = self.setup(*selection)
+        self.assertEqual("codex-cli 0.981.2", first["proof"]["worker"]["codex"])
+        builds = [c for c in self.requests() if c[:3] == ["docker", "buildx", "build"]]
+        (build,) = builds
+        self.assertIn("CODEX_VERSION=0.981.2", build)
+        self.assertIn("CODEX_SHA256=" + "c" * 64, build)
         image = first["proof"]["worker"]["image"]
         self.assertRegex(image, r"^registry.test/dev/worker@sha256:[a-f0-9]{64}$")
         self.assertEqual(image, self.setup()["proof"]["worker"]["image"])
@@ -868,7 +891,11 @@ class Hosted(HostedFixture):
     def test_build_input_change_keeps_previous_digest(self) -> None:
         import shutil
 
+        registry_fixture.publish(self.home, "0.982.0", "a" * 64)
         first = self.setup()
+        self.assertEqual(self.config["image"], first["proof"]["worker"]["image"])
+        self.assertEqual(self.config["codex"], first["proof"]["worker"]["codex"])
+        self.assertFalse(any(c[0] == "curl" for c in self.requests()))
         alternate = self.home / "next"
         for path in ("bin", "skills", "automation"):
             shutil.copytree(ROOT / path, alternate / path)
@@ -882,7 +909,9 @@ class Hosted(HostedFixture):
             capture_output=True,
         )
         self.assertEqual(0, result.returncode, result.stdout)
-        next_image = json.loads(result.stdout)["proof"]["worker"]["image"]
+        worker = json.loads(result.stdout)["proof"]["worker"]
+        self.assertEqual("codex-cli 0.982.0", worker["codex"])
+        next_image = worker["image"]
         previous = first["proof"]["worker"]["image"]
         self.assertNotEqual(previous, next_image)
         self.assertIn(previous.split("@")[1], (self.home / "registry").read_text())

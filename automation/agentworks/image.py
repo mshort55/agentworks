@@ -18,9 +18,18 @@ from .openshell import unique
 
 REPOSITORY = r"[a-z0-9][a-z0-9.-]*\.[a-z]+(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+"
 BASE_DIGEST = "sha256:ea11210fde94c6212a82f3e4305df718afaa8138e1276cf525ca9320322efbbf"
+NUMBER = r"(?:0|[1-9][0-9]*)"
+CODEX_VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+
+
+class PendingImage(TypedDict):
+    inputs: dict[str, str]
+    codex: str
+    image: str | None
 
 
 class State(TypedDict):
+    pending_config: NotRequired[PendingImage]
     registry: NotRequired[str]
     config: NotRequired[ImageConfig | None]
     owner_id: int
@@ -51,6 +60,19 @@ def inputs(files: Mapping[str, bytes], env: Mapping[str, str] = os.environ) -> d
         name: sha256(data).hexdigest()
         for name, data in dict(files, base=base(env).encode()).items()
     }
+
+
+def valid_inputs(build: Mapping[str, str], codex: str) -> bool:
+    hashes = {"Dockerfile", "jira.lock", "base"}
+    if set(build) != hashes:  # Older releases pinned Codex in the Dockerfile.
+        hashes.add("codex_sha256")
+        if (
+            set(build) != hashes | {"codex_version"}
+            or not re.fullmatch(CODEX_VERSION, build["codex_version"])
+            or codex != "codex-cli " + build["codex_version"]
+        ):
+            return False
+    return all(re.fullmatch("[0-9a-f]{64}", build[key]) for key in hashes)
 
 
 def tag(build: Mapping[str, str]) -> str:
@@ -137,18 +159,22 @@ def inspect(
     build: dict[str, str],
     gateway: str,
     owner: int,
-    config: ImageConfig | None = None,
+    state: State,
     expected: str | None = None,
 ) -> str | None:
     approved = access(destination, gateway, owner)
     key = tag(build)
+    config = state.get("config")
+    pending = state.get("pending_config")
+    pinned = pending["image"] if pending else None
     if config and config["inputs"] == build:
         expected = config["image"].split("@")[1]
-    digest = manifest(destination + ":" + key, optional=expected is None)
+    digest = manifest(destination + ":" + key, optional=expected is None and pinned is None)
     if digest is None:
         return None
     require(digest == (expected or approved.get(key)), "registry")
     image = destination + "@" + digest
+    require(pinned is None or pinned == image, "registry")
     require(manifest(image) == digest, "registry")
     return image
 
@@ -169,9 +195,20 @@ def plan(
         "registry",
     )
     build = inputs(context())
-    current = inspect(
-        destination, build, gateway["id"], result["observed"]["owner_id"], state.get("config")
-    )
+    pending = state.get("pending_config")
+    if pending is not None:
+        require(
+            valid_inputs(pending["inputs"], pending["codex"])
+            and build.items() <= pending["inputs"].items(),
+            "build",
+        )
+        build = pending["inputs"]
+    elif config and build.items() <= config["inputs"].items():
+        build = config["inputs"]
+    else:
+        version, digest = codex_release("x86_64")
+        build.update(codex_version=version, codex_sha256=digest)
+    current = inspect(destination, build, gateway["id"], result["observed"]["owner_id"], state)
     if config and config["inputs"] == build:
         require(current == config["image"], "registry")
     state.update(registry=destination)
@@ -183,10 +220,10 @@ def ensure(state: State, gateway: str, build: dict[str, str]) -> str | None:
     if "registry" not in state:
         raise Blocked("registry")
     destination = state["registry"]
-    image = inspect(destination, build, gateway, state["owner_id"], state.get("config"))
+    image = inspect(destination, build, gateway, state["owner_id"], state)
     if not image:
         files = context()
-        require(inputs(files) == build, "build")
+        require(inputs(files).items() <= build.items(), "build")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "context"
             root.mkdir()
@@ -205,6 +242,10 @@ def ensure(state: State, gateway: str, build: dict[str, str]) -> str | None:
                     "AGENTWORKS_BASE=" + base(os.environ),
                     "--build-arg",
                     "AGENTWORKS_BUILD=" + tag(build),
+                    "--build-arg",
+                    "CODEX_VERSION=" + build["codex_version"],
+                    "--build-arg",
+                    "CODEX_SHA256=" + build["codex_sha256"],
                     "--tag",
                     destination + ":" + tag(build),
                     root,
@@ -218,7 +259,7 @@ def ensure(state: State, gateway: str, build: dict[str, str]) -> str | None:
                 require(re.fullmatch("sha256:[0-9a-f]{64}", digest), "build")
             except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
                 raise Blocked("build") from None
-        image = inspect(destination, build, gateway, state["owner_id"], expected=digest)
+        image = inspect(destination, build, gateway, state["owner_id"], state, expected=digest)
     return image
 
 
@@ -244,9 +285,8 @@ def codex_release(arch: str) -> tuple[str, str]:
         )
         release = json.loads(response.stdout, object_pairs_hook=unique)
         require(release["draft"] is False and release["prerelease"] is False, "build")
-        number = r"(?:0|[1-9][0-9]*)"
         tag = release["tag_name"]
-        require(re.fullmatch(rf"rust-v{number}\.{number}\.{number}", tag), "build")
+        require(re.fullmatch(rf"rust-v{CODEX_VERSION}", tag), "build")
         name = f"codex-package-{arch}-unknown-linux-musl.tar.gz"
         (asset,) = (item for item in release["assets"] if item["name"] == name)
         digest = asset["digest"]

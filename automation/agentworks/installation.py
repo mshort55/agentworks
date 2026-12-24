@@ -249,8 +249,7 @@ def validate_config(config: Config) -> None:
         and all(
             re.fullmatch("[0-9]+(?:[.][0-9]+){1,3}", value) for value in config["tools"].values()
         )
-        and set(config["inputs"]) == {"Dockerfile", "jira.lock", "base"}
-        and all(re.fullmatch("[0-9a-f]{64}", value) for value in config["inputs"].values())
+        and image.valid_inputs(config["inputs"], config["codex"])
         and re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", config["image"])
         and re.fullmatch(r"[a-zA-Z0-9._+ -]{1,128}", config["codex"])
         and type(config["owner_id"]) is int
@@ -384,9 +383,10 @@ def prepare(
         config.update(
             policy=sandbox.digest(sandbox.BASE),
             cli_version=openshell.VERSION,
-            codex="codex-cli 0.175.0",
             tools=dict(git="2.47.3", gh="2.100.0", python="3.12.16", node="24.21.0", jira="0.3.0"),
         )
+    if "codex_version" in build:
+        config["codex"] = "codex-cli " + build["codex_version"]
     config.update(image=current_image, inputs=build)
     files = release.bundle(config)
     desired = release.manifest(files)
