@@ -15,14 +15,17 @@ from automation.agentworks.hosted import Blocked
 from tools import ROOT, arm64_worker
 
 
-def git(repo: Path, *args: str) -> str:
+def git_bytes(repo: Path, *args: str) -> bytes:
     return subprocess.check_output(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", *args],
         cwd=repo,
         env=dict(HOME=str(repo.parent), GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL=""),
-        text=True,
         timeout=5,
-    ).strip()
+    )
+
+
+def git(repo: Path, *args: str) -> str:
+    return git_bytes(repo, *args).decode().strip()
 
 
 @pytest.fixture
@@ -80,9 +83,9 @@ def test_only_pinned_files_enter_the_worker_build(checkout: Path, tmp_path: Path
             for name in ("__init__", "client", "main", "config", "server")
         ],
     }
-    assert (output / "jira.lock").read_bytes() == (
-        ROOT / "automation/worker/jira.lock"
-    ).read_bytes()
+    assert (output / "jira.lock").read_bytes() == git_bytes(
+        ROOT, "--no-replace-objects", "show", "HEAD:automation/worker/jira.lock"
+    )
     recipe = (output / "Dockerfile").read_text()
     assert "COPY jira /src" in recipe
     assert "rust-v9.8.7/codex-package-aarch64-unknown-linux-musl.tar.gz" in recipe
