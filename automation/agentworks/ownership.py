@@ -33,10 +33,11 @@ def path(name: object) -> str:
     return f"sandboxes/{name}.json"
 
 
-def index(execution: object) -> str:
+def index(execution: object, *, publisher: bool = False) -> str:
     if not isinstance(execution, str) or not re.fullmatch("[a-f0-9]{32}", execution):
         raise ValueError("Invalid sandbox execution")
-    return f"sandboxes/executions/{execution}.json"
+    directory = "publishers" if publisher else "executions"
+    return f"sandboxes/{directory}/{execution}.json"
 
 
 def reserve(workspace: Workspace, execution: str, role: str) -> str:
@@ -96,6 +97,17 @@ def reservations(config: Config, execution: str) -> list[JsonObject]:
     return records
 
 
+def for_retirement(config: Config, execution: str) -> list[JsonObject]:
+    claims = reservations(config, execution)
+    # A failure before launch or an older execution may have no independent record.
+    expected, _ = Repository(config["owner"]).read(index(execution, publisher=True))
+    if expected is not None:
+        names = [c["name"] for c in claims if c["role"] == "publisher" and c["attempted"]]
+        if names != [json.loads(expected)]:
+            raise ValueError("Restore the publisher reservation and sandbox index before Retry.")
+    return claims
+
+
 def by_execution(workspace: Workspace, execution: str) -> list[str]:
     return [record["name"] for record in reservations(workspace.config, execution)]
 
@@ -108,6 +120,9 @@ def start(workspace: Workspace, name: str) -> JsonObject:
         raise ValueError("Reconcile the previous sandbox creation before retrying")
     saved["attempted"] = True
     repo.put(path(name), json.dumps(saved).encode(), sha)
+    if saved["role"] == "publisher":
+        # Keep the sole writer's identity even if the execution index loses its entry.
+        repo.put(index(saved["execution"], publisher=True), json.dumps(name).encode())
     return saved
 
 
