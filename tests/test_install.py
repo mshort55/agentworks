@@ -93,7 +93,7 @@ class Install(unittest.TestCase):
             timeout=90,
         )
         if interrupted:
-            self.assertEqual(process.returncode, 72)
+            self.assertEqual(process.returncode, 72, process.stderr)
         elif failure:
             self.assertNotEqual(process.returncode, 0)
             self.assertTrue(failure in process.stderr)

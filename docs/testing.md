@@ -112,10 +112,14 @@ inputs and the necessary Linux tools.
 | --- | --- |
 | `compatibility` | Public imports, synthetic pins, helpers, routing, selection and verifier behavior |
 | `simulations` | Registered staged delivery regressions with simulated services |
-| `installation`, `activation` | Private temporary homes, installer upgrade and interruption with synthetic inputs |
+| `installation`, `activation` | Installer upgrade and interruption in private homes with a synthetic Codex plugin client |
 | `github` | Actual gh client against the local substitute |
 | `worker` | Git transfer, interruption and publication roles with loopback services and a bare remote |
 | `quarantine` | Separate verdicts for tracked unreliable checks |
+
+The `activation` job uses the same file-backed plugin substitute as
+`installation`. Direct Invoke runs of the interrupted activation case
+still require the real Codex client with local plugin support.
 
 Before `simulations`, `activation`, `github` and `worker`, the nightly
 [isolation check](../.github/prepare-isolation.sh) requires both

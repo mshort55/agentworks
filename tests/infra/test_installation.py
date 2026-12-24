@@ -10,27 +10,10 @@ from pathlib import Path
 
 from tests.connected.test_local import checkout
 from tests.fast.test_planning import onboard
+from tests.infra.codex_plugin import plugin_bin
 from tests.test_entries import snapshot
 from tools import ROOT, organization
 from tools.local import Environment
-
-# Implement the two plugin operations the installer uses. Any other invocation fails.
-PLUGIN = """#!/bin/sh
-set -eu
-cd "$CODEX_HOME"
-case "$*" in
-    "plugin marketplace add "*)
-        printf '%s' "$4" > marketplace
-        printf '[marketplaces.agentworks]\\nsource = "%s"\\n' "$4" > config.toml
-        ;;
-    "plugin add agentworks@agentworks")
-        mkdir -p plugins/cache/agentworks/agentworks
-        cp -R "$(cat marketplace)" plugins/cache/agentworks/agentworks/fixture
-        printf '[plugins."agentworks@agentworks"]\\nenabled = true\\n' >> config.toml
-        ;;
-    *) exit 1 ;;
-esac
-"""
 
 
 def test_install_plan_and_upgrade_in_private_home(tmp_path: Path) -> None:
@@ -44,12 +27,8 @@ def test_install_plan_and_upgrade_in_private_home(tmp_path: Path) -> None:
     local.run("start")
     local.run("stop")
     home = local.home
-    tools = home / "bin"
-    tools.mkdir()
+    tools = plugin_bin(home)
     env = local.env | {"PATH": os.pathsep.join((str(tools), os.defpath))}
-    codex = tools / "codex"
-    codex.write_text(PLUGIN)
-    codex.chmod(0o700)
     for name in ("gh", "jira", "openshell"):
         tool = tools / name
         tool.write_text('#!/bin/sh\necho "$0" >> "$HOME/attempts"\nexit 1\n')
