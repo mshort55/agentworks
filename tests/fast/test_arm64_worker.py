@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -129,3 +130,20 @@ def test_reject_unverified_releases_before_writing(checkout: Path, tmp_path: Pat
     with pytest.raises(Blocked):
         stage(checkout, commit, tmp_path / "context", release(checksum="invalid"))
     assert not (tmp_path / "context").exists()
+
+
+def test_missing_curl_explains_release_failure(checkout: Path, tmp_path: Path) -> None:
+    commit = git(checkout, "rev-parse", "HEAD")
+    output = tmp_path / "context"
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "tools.arm64_worker", checkout, commit, output],
+        cwd=ROOT,
+        env=dict(HOME=str(tmp_path), PATH=str(tmp_path)),
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == 1 and not result.stdout
+    assert "Codex" in result.stderr and "curl" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not output.exists()

@@ -7,7 +7,7 @@ import sys
 from hashlib import sha256
 from pathlib import Path
 
-from automation.agentworks import image, worker
+from automation.agentworks import hosted, image, worker
 from tools import ROOT
 from tools.staging import substitute
 
@@ -116,4 +116,7 @@ if __name__ == "__main__":
     parser.add_argument("commit")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(stage(args.jira, args.commit, args.output))
+    try:
+        print(stage(args.jira, args.commit, args.output))
+    except hosted.Blocked as exc:
+        parser.exit(1, hosted.REMEDIES[exc.reason] + "\n")

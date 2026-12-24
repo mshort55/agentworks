@@ -788,6 +788,15 @@ class Hosted(HostedFixture):
             "registry", self.setup("--registry", "registry.test/dev/new", success=False)["blocker"]
         )
 
+        prior = len(self.requests())
+        self.env["AGENTWORKS_WORKER_BASE"] = "registry.test/dev/other"
+        (self.home / "latest.json").write_text("sensitive")
+        result = self.setup("--plan", success=False)
+        self.assertEqual("codex-release", result["blocker"])
+        for detail in ("Codex", "curl", "GitHub", "SHA-256"):
+            self.assertIn(detail, result["next_action"])
+        self.assertFalse(any(c[0] == "docker" for c in self.requests()[prior:]))
+
     def test_worker_services(self) -> None:
         data = self.setup("--jira-project", "LAB")
         proof = data["proof"]
@@ -807,6 +816,7 @@ class Hosted(HostedFixture):
             "arguments", self.setup("--jira-user", "sensitive", success=False)["blocker"]
         )
         for fault, reason in (
+            ("wrong-codex", "worker"),
             ("disabled-mcp", "registration"),
             ("expired", "jira-auth"),
             ("denied-project", "project"),
@@ -821,6 +831,8 @@ class Hosted(HostedFixture):
                 data = self.setup("--jira-project", "LAB", success=False)
                 self.assertEqual(reason, data["blocker"])
                 self.assertEqual("removed", data["cleanup"]["access"])
+                if fault == "wrong-codex":
+                    self.assertFalse(any("codex" in c for c in self.requests()))
                 if reason == "project":
                     self.assertEqual("observed", data["capabilities"]["jira"])
                     self.assertEqual("pending", data["capabilities"]["project"])

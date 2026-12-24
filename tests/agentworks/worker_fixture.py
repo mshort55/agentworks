@@ -17,5 +17,6 @@ def handle(root: Path, cmd: list[str], config: Mapping[str, object], failure: st
         stamp = "f" * 64
     if failure == "missing-jira":
         raise SystemExit(1)
-    print(json.dumps(dict(tools=tools, codex=config["codex"], build=stamp)))
+    codex = "codex-cli 0.981.1" if failure == "wrong-codex" else config["codex"]
+    print(json.dumps(dict(tools=tools, codex=codex, build=stamp)))
     raise SystemExit()

@@ -64,7 +64,7 @@ def test_current_codex_for_each_architecture(response: Path) -> None:
 def test_missing_or_ambiguous_release_blocks_build(response: Path, data: str | None) -> None:
     if data is not None:
         response.write_text(data)
-    with pytest.raises(Blocked, match=r"^build$"):
+    with pytest.raises(Blocked, match=r"^codex-release$"):
         image.codex_release("aarch64")
 
 
@@ -87,7 +87,7 @@ def test_missing_or_ambiguous_release_blocks_build(response: Path, data: str | N
 )
 def test_unverified_package_blocks_build(response: Path, changes: dict[str, object]) -> None:
     response.write_text(json.dumps(RELEASE | changes))
-    with pytest.raises(Blocked, match=r"^build$"):
+    with pytest.raises(Blocked, match=r"^codex-release$"):
         image.codex_release("aarch64")
 
 
@@ -96,3 +96,11 @@ def test_unsupported_architecture_blocks_build(response: Path) -> None:
     response.write_text(json.dumps(RELEASE | {"assets": [asset]}))
     with pytest.raises(Blocked, match=r"^build$"):
         image.codex_release("riscv64")
+
+
+def test_legacy_recipe_pin_is_distinct_from_incomplete_release_inputs() -> None:
+    legacy = {"Dockerfile": "a" * 64, "jira.lock": "b" * 64, "base": "c" * 64}
+    codex = "codex-cli 1.2.3"
+    assert image.valid_inputs(legacy, codex)
+    assert not image.valid_inputs(legacy | {"codex_version": "1.2.3"}, codex)
+    assert not image.valid_inputs(legacy | {"codex_sha256": "d" * 64}, codex)

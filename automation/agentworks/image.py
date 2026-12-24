@@ -284,14 +284,14 @@ def codex_release(arch: str) -> tuple[str, str]:
             check=True,
         )
         release = json.loads(response.stdout, object_pairs_hook=unique)
-        require(release["draft"] is False and release["prerelease"] is False, "build")
+        require(release["draft"] is False and release["prerelease"] is False, "codex-release")
         tag = release["tag_name"]
-        require(re.fullmatch(rf"rust-v{CODEX_VERSION}", tag), "build")
+        require(re.fullmatch(rf"rust-v{CODEX_VERSION}", tag), "codex-release")
         name = f"codex-package-{arch}-unknown-linux-musl.tar.gz"
         (asset,) = (item for item in release["assets"] if item["name"] == name)
         digest = asset["digest"]
-        require(asset["state"] == "uploaded", "build")
-        require(re.fullmatch("sha256:[0-9a-f]{64}", digest), "build")
+        require(asset["state"] == "uploaded", "codex-release")
+        require(re.fullmatch("sha256:[0-9a-f]{64}", digest), "codex-release")
         return tag.removeprefix("rust-v"), digest.removeprefix("sha256:")
     except (Blocked, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        raise Blocked("build") from None
+        raise Blocked("codex-release") from None

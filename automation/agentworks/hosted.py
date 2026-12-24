@@ -58,6 +58,7 @@ REMEDIES = {
     "registry": "Verify Docker access to --registry HOST/OWNER/IMAGE and set AGENTWORKS_REGISTRY_EVIDENCE and AGENTWORKS_REGISTRY_SHA256.",
     "pull": "Verify pull-only access for the selected gateway in AGENTWORKS_REGISTRY_EVIDENCE and refresh AGENTWORKS_REGISTRY_SHA256.",
     "jira-source": "Set jira_source in private deployment.json and reinstall before hosted setup.",
+    "codex-release": "Could not verify the latest stable Codex release. Check curl, access to GitHub release metadata and the Linux package SHA-256 for the target architecture.",
     "build": "Check Docker Buildx, pinned inputs and the published digest.",
     "installation": "Verify the approved installation, release and repository access before rerunning setup.",
     "workflow": "Check the owner, approved push, latest attempt and execution revision in private Actions.",

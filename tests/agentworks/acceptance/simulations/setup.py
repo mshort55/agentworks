@@ -397,8 +397,9 @@ def verify(name: str, cases: list[JsonObject]) -> bool | None:
                 "digest-change": "registry",
             }.items()
             <= faults(registry).items()
-            and {"wrong-tools": "worker", "files": "worker", "egress": "worker"}.items()
+            and dict.fromkeys(("wrong-tools", "wrong-codex", "files", "egress"), "worker").items()
             <= faults(drift).items()
+            and all("codex" not in tools(c) for c in drift["calls"] if c["fault"] == "wrong-codex")
         )
     if name == "worker.services":
         _, mcp, failures = cases
