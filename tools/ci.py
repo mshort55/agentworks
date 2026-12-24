@@ -127,6 +127,12 @@ def main() -> int:
             "GIT_ALLOW_PROTOCOL": "file",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         }
+        if group == "activation":
+            print("Using a synthetic Codex plugin client for activation", flush=True)
+            if not args.preview:
+                from tests.infra.codex_plugin import plugin_bin
+
+                env["PATH"] = f"{plugin_bin(Path(home))}:{env['PATH']}"
         for command in groups[group]:
             prefix = ["unshare", "-nr"] if group in {"activation", "worker"} else []
             cmd = [*prefix, sys.executable, "-m", *command]

@@ -112,10 +112,23 @@ inputs and the necessary Linux tools.
 | --- | --- |
 | `compatibility` | Public imports, synthetic pins, helpers, routing, selection and verifier behavior |
 | `simulations` | Registered staged delivery regressions with simulated services |
-| `installation`, `activation` | Private temporary homes, installer upgrade and interruption with synthetic inputs |
+| `installation`, `activation` | Installer upgrade and interruption in private homes with a synthetic Codex plugin client |
 | `github` | Actual gh client against the local substitute |
 | `worker` | Git transfer, interruption and publication roles with loopback services and a bare remote |
 | `quarantine` | Separate verdicts for tracked unreliable checks |
+
+The `activation` job uses the same file-backed plugin substitute as
+`installation`. Direct Invoke runs of the interrupted activation case
+still require the real Codex client with local plugin support.
+
+Before `simulations`, `activation`, `github` and `worker`, the nightly
+[isolation check](../.github/prepare-isolation.sh) requires both
+`unshare -nr` and `unshare -Urn` to map the user and create a network
+with only loopback. If UID mapping fails with Ubuntu’s AppArmor restriction
+enabled, the scheduled job on main can add a temporary `userns` profile for
+`/usr/bin/unshare`. This applies to every invocation of that executable on
+the disposable GitHub-hosted VM. Only the system profile loader runs under
+`sudo`. Both probes must then pass before the checks start.
 
 Missing tools or denied network namespaces leave affected jobs unmet.
 The hosted runner lacks the reviewed Jira adapter, offline Codex setup

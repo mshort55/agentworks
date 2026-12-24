@@ -46,6 +46,11 @@ jobs:
         group: [compatibility, simulations, installation, activation, github, worker, quarantine]
     steps:
       - *checkout
+      - name: Check user and network isolation
+        if: >-
+          matrix.group == 'simulations' || matrix.group == 'activation' ||
+          matrix.group == 'github' || matrix.group == 'worker'
+        run: bash .github/prepare-isolation.sh
       - *setup
       - name: Report gaps in deterministic coverage
         if: matrix.group == 'compatibility'
