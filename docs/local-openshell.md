@@ -124,6 +124,14 @@ source. The exported image was removed after inspection.
 
 ## Repeat the offline checks
 
+The [fast staging check](../tests/fast/test_actions_coordination.py) verifies
+that the staged Dockerfile pins each synthetic Jira revision and that changing
+the revision changes the worker build tag. It needs neither Docker nor OpenShell.
+
+```sh
+uv run --offline --locked pytest tests/fast/test_actions_coordination.py::test_worker_build_identifies_staged_jira_revision
+```
+
 From a trusted checkout on Linux with Python 3.12+, a trusted OpenShell CLI
 on PATH and permission to create user and network namespaces, run
 

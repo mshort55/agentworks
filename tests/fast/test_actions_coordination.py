@@ -7,11 +7,28 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from agentworks import intake, recovery, release, results
+from agentworks import image, intake, recovery, release, results
 from agentworks.contracts import JsonObject
 
 from tests.agentworks import runner
 from tools.staging import ROOT, copy_skill, stage_runtime
+
+
+def test_worker_build_identifies_staged_jira_revision(tmp_path: Path) -> None:
+    for name in (*release.WORKER, "agentworks-guided"):
+        skill = tmp_path / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Synthetic fixture\n")
+    tags: set[str] = set()
+    for revision in ("a" * 40, "b" * 40):
+        stage = tmp_path / revision
+        source = "https://github.com/example/jira-mcp.git#" + revision
+        stage_runtime(ROOT, stage, tmp_path / "skills", jira_source=source)
+        worker = stage / "automation/worker"
+        context = {name: (worker / name).read_bytes() for name in image.context()}
+        assert f"ADD {source} /src".encode() in context["Dockerfile"]
+        tags.add(image.tag(image.inputs(context, {"AGENTWORKS_WORKER_BASE": "worker.test/base"})))
+    assert len(tags) == 2
 
 
 def test_frozen_workflow_time_keeps_real_process_deadline(tmp_path: Path) -> None:

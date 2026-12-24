@@ -7,9 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from automation.agentworks import image, openshell, release, sandbox
+from automation.agentworks import openshell, sandbox
 from automation.agentworks.contracts import JsonObject
-from tools import ROOT, staging
 
 
 def trial_policy() -> JsonObject:
@@ -69,25 +68,3 @@ class OpenShell(unittest.TestCase):
             cli.stdout.strip(),
             ("openshell " + openshell.VERSION, "openshell " + openshell.VERSION.removeprefix("v")),
         )
-
-
-class WorkerInputs(unittest.TestCase):
-    def test_worker_build_identifies_staged_jira_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            for name in (*release.WORKER, "agentworks-guided"):
-                skill = root / "skills" / name
-                skill.mkdir(parents=True)
-                (skill / "SKILL.md").write_text("Synthetic fixture\n")
-            tags: set[str] = set()
-            for revision in ("a" * 40, "b" * 40):
-                stage = root / revision
-                source = "https://github.com/example/jira-mcp.git#" + revision
-                staging.stage_runtime(ROOT, stage, root / "skills", jira_source=source)
-                worker = stage / "automation/worker"
-                context = {name: (worker / name).read_bytes() for name in image.context()}
-                self.assertIn(f"ADD {source} /src".encode(), context["Dockerfile"])
-                tags.add(
-                    image.tag(image.inputs(context, {"AGENTWORKS_WORKER_BASE": "worker.test/base"}))
-                )
-            self.assertEqual(len(tags), 2)
