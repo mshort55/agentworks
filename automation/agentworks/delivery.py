@@ -305,8 +305,8 @@ def reconcile_attempt(repo: Store, workspace: Workspace, record: JsonObject) -> 
     attempt = api(repo.root + "/actions/runs/" + record["attempt"])
     if attempt["status"] != "completed":
         return False
-    if publisher := ownership.publisher_to_retire(workspace.config, record):
-        gateway.remove(workspace, publisher)
+    for writer in ownership.writers_to_retire(workspace.config, record):
+        gateway.remove(workspace, writer)
     return True
 
 

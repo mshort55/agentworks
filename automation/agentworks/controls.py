@@ -154,8 +154,10 @@ def recover(
         # The failure recorder has no worker access. Retire the prior
         # validation under fresh authority before spending Retry.
         gateway.stop_validation(gateway.connect(config), node["execution"])
-    elif retry and (publisher := ownership.publisher_to_retire(config, node)):
-        gateway.remove(gateway.connect(config), publisher)
+    elif retry and (writers := ownership.writers_to_retire(config, node)):
+        workspace = gateway.connect(config)
+        for writer in writers:
+            gateway.remove(workspace, writer)
     if node["stage"] == "removed" or node.get("question"):
         from . import revisions
 

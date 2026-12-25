@@ -185,16 +185,16 @@ def test_queued_run_retires_the_publisher_from_the_matching_prior_execution() ->
     with patch.object(ownership, "Repository", return_value=repo):
         ownership.prepare_publisher(config, execution, "draft")
         name = ownership.reserve(workspace, execution, "publisher")
-        assert ownership.publisher_to_retire(config, node) is None
+        assert ownership.writers_to_retire(config, node) == []
         ownership.start(workspace, name)
-        assert ownership.publisher_to_retire(config, node) == name
+        assert ownership.writers_to_retire(config, node) == [name]
 
         # A publisher claim can predate the separate publisher index.
         del repo.files[key]
-        assert ownership.publisher_to_retire(config, node) == name
+        assert ownership.writers_to_retire(config, node) == [name]
         del repo.files[ownership.index(execution)]
         with pytest.raises(ValueError, match="Restore the publisher reservation"):
-            ownership.publisher_to_retire(config, node)
+            ownership.writers_to_retire(config, node)
 
 
 def test_prelaunch_record_cannot_authorize_a_different_execution() -> None:
@@ -209,5 +209,5 @@ def test_prelaunch_record_cannot_authorize_a_different_execution() -> None:
         patch.object(ownership, "Repository", return_value=repo),
         pytest.raises(ValueError, match="Restore the publisher reservation"),
     ):
-        ownership.publisher_to_retire(config, node)
+        ownership.writers_to_retire(config, node)
     assert repo.files == before

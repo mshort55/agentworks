@@ -145,13 +145,15 @@ def for_retirement(config: Config, node: JsonObject) -> list[JsonObject]:
     return claims
 
 
-def publisher_to_retire(config: Config, node: JsonObject) -> str | None:
-    """Require consistent launch history before replacing a publishing execution."""
-    if publication(node):
-        for claim in for_retirement(config, node):
-            if attempted_publisher(claim):
-                return claim["name"]
-    return None
+def writers_to_retire(config: Config, node: JsonObject) -> list[str]:
+    """A review can post a reply even when the tested head needs no push."""
+    if not publication(node):
+        return []
+    return [
+        claim["name"]
+        for claim in for_retirement(config, node)
+        if claim["attempted"] and claim["role"] in ("publisher", "reply")
+    ]
 
 
 def by_execution(workspace: Workspace, execution: str) -> list[str]:
