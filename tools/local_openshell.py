@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import signal
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import lru_cache
 from hashlib import file_digest, sha256
@@ -61,9 +61,15 @@ def digest(path: Path, _version: tuple[int, ...]) -> str:
 
 
 def inputs(env: Environment) -> str:
-    config = settings(env)
+    return fingerprint(settings(env))
+
+
+def fingerprint(config: JsonObject, policy: bytes | None = None) -> str:
     digests: dict[str, str] = {}
     for key in ("policy", "cli", "jira_python"):
+        if key == "policy" and policy is not None:
+            digests[key] = sha256(policy).hexdigest()
+            continue
         path = Path(config[key])
         stat = path.stat()
         digests[key] = digest(
@@ -72,7 +78,7 @@ def inputs(env: Environment) -> str:
     return sha256(json.dumps([config, digests], sort_keys=True).encode()).hexdigest()
 
 
-def gateway(env: Environment, config: JsonObject) -> Gateway:
+def gateway(env: Environment, config: JsonObject, authorize: Callable[[bytes], None]) -> Gateway:
     home = config["home"]
     return Gateway(
         [config["cli"], "-g", config["gateway"], "--workspace", "default"],
@@ -91,6 +97,7 @@ def gateway(env: Environment, config: JsonObject) -> Gateway:
             DOCKER_CONFIG=config["docker"],
             DOCKER_HOST="unix:///var/run/docker.sock",
         ),
+        authorize=authorize,
     )
 
 
@@ -236,9 +243,15 @@ def perform(task: JsonObject) -> None:
     result = task["identity"]
     ticket, stage, run = task["ticket"], result["stage"], result["run"]
     config = settings(env)
-    service = gateway(env, config)
-    scope(env, run)
-    local_effects.Claim(run=run, ticket=ticket, execution=result["execution"]).recheck(env)
+    approved = scope(env, run)["worker"]["inputs"]
+    claim = local_effects.Claim(run=run, ticket=ticket, execution=result["execution"])
+    claim.recheck(env)
+
+    def authorize(policy: bytes) -> None:
+        require(fingerprint(config, policy) == approved, "Approved worker inputs changed")
+        claim.recheck(env)
+
+    service = gateway(env, config, authorize)
     if ticket != "ui":
         with launch(task, service, ticket or stage) as box:
             reply = box.run(
