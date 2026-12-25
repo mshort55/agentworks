@@ -15,7 +15,7 @@ from tools.local import Environment
 from tools.local_run import Store
 
 
-def selected(home: Path) -> tuple[Environment, str]:
+def selected(home: Path, *, policy_text: str = '{"filesystem_policy":{"read_only":[]}}') -> tuple[Environment, str]:
     repo = checkout(home / "candidate")
     paused(repo)
     env = Environment(repo)
@@ -25,7 +25,7 @@ def selected(home: Path) -> tuple[Environment, str]:
     cli.chmod(0o700)
     (home / "docker").symlink_to(cli)
     policy = home / "policy"
-    policy.write_text('{"filesystem_policy":{"read_only":[]}}')
+    policy.write_text(policy_text)
     (env.root / "openshell.json").write_text(json.dumps(dict(
         home=str(home),docker=str(home),cli=str(cli),policy=str(policy),
         jira_python=sys.executable,gateway="test",namespace="test",
@@ -96,3 +96,12 @@ def test_changed_policy_during_preflight_cannot_start_a_sandbox(tmp_path: Path) 
     assert not any(c[5:7] == ["sandbox", "create"] for c in calls)
     view = client(env.worktree, "inspect", run)
     assert not any(e["kind"] == "sandbox" for e in view["observations"])
+
+
+def test_invalid_policy_before_create_still_allows_cleanup(tmp_path: Path) -> None:
+    env, _ = selected(tmp_path, policy_text="{}")
+    client(env.worktree, "progress", status=1)
+    calls = [json.loads(line) for line in (tmp_path / "commands").read_text().splitlines()]
+    assert not any(c[5:7] == ["sandbox", "create"] for c in calls)
+    assert client(env.worktree, "stop")["termination"] == "verified"
+    assert client(env.worktree, "remove")["removed"]
