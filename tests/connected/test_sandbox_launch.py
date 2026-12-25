@@ -86,6 +86,11 @@ def test_revocation_during_checkout_prevents_a_publisher_start(tmp_path: Path) -
     assert not any(c[5:7]==["sandbox","create"] for c in calls)
     assert any(c[5:7]==["sandbox","delete"] for c in calls)
     assert client(repo,"inspect",run)["blocker"]=="Approval revoked."
+    stop = client(repo, "stop")
+    assert stop["termination"] == "verified"
+    status = client(repo, "status")
+    assert status["openshell"][run]["pending_retirement"] == []
+    assert stop["openshell"][run]["pending_retirement"] == []
 
 
 def test_changed_policy_during_preflight_cannot_start_a_sandbox(tmp_path: Path) -> None:
