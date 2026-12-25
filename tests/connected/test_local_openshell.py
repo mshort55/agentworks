@@ -16,21 +16,14 @@ from tools.local import Environment
 from tools.local_delivery import check_change
 
 
-def test_exact_scope_and_private_policy_required_before_dispatch(tmp_path: Path) -> None:
-    repo = checkout(tmp_path / "candidate")
-    paused(repo)
-    env = Environment(repo)
-    worker = ["--worker", "openshell"]
-    assert "openshell.json" in client(repo, "preview", *worker, status=1)["error"]
-    policy = tmp_path / "policy"
-    policy.write_text("{}")
+def configure_openshell(env: Environment, home: Path, policy: Path, cli: Path) -> None:
     settings = env.root / "openshell.json"
     settings.write_text(
         json.dumps(
             dict(
-                home=str(tmp_path),
-                docker=str(tmp_path),
-                cli=sys.executable,
+                home=str(home),
+                docker=str(home),
+                cli=str(cli),
                 policy=str(policy),
                 jira_python=sys.executable,
                 gateway="test",
@@ -39,6 +32,17 @@ def test_exact_scope_and_private_policy_required_before_dispatch(tmp_path: Path)
             )
         )
     )
+
+
+def test_exact_scope_and_private_policy_required_before_dispatch(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "candidate")
+    paused(repo)
+    env = Environment(repo)
+    worker = ["--worker", "openshell"]
+    assert "openshell.json" in client(repo, "preview", *worker, status=1)["error"]
+    policy = tmp_path / "policy"
+    policy.write_text("{}")
+    configure_openshell(env, tmp_path, policy, Path(sys.executable))
     assert "exact scripted" in client(repo, "preview", *worker, status=1)["error"]
     reduced = prepare(env)
     selected = [*worker, "--tickets", "delivery.json"]

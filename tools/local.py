@@ -310,10 +310,12 @@ class Environment:
 
                 require_retirement(self.root / "sandboxes", self.database)
             result = self._operate(operation)
-            if operation in ("status", "start", "stop") and self.database.exists():
+            if operation in ("status", "start", "stop"):
                 from tools.local_openshell import activity
 
-                observed = activity(self)
+                observed, unresolved = activity(self)
+                if unresolved:
+                    result["unresolved_sandboxes"] = unresolved
                 if observed:
                     result["openshell"] = observed
                     result["unavailable"] = [
@@ -438,8 +440,15 @@ def display(result: dict[str, Any]) -> None:
     print("Substitutions  " + ", ".join(result["substitutions"].values()))
     for run, activity in result.get("openshell", {}).items():
         print(f"OpenShell {run}  observed {activity['observed']} sandboxes")
-        print("  Pending retirement  " + (", ".join(activity["pending_retirement"]) or "none"))
+        print(
+            "  Pending retirement among observed sandboxes  "
+            + (", ".join(activity["pending_retirement"]) or "none")
+        )
+        if error := activity.get("selection_error"):
+            print("  " + error)
         print("  " + ", ".join(activity["substitutions"]))
+    if unresolved := result.get("unresolved_sandboxes"):
+        print("OpenShell retirement uncertain for local reservations  " + ", ".join(unresolved))
     print("Unavailable  " + ", ".join(result["unavailable"]))
     print(result["advice"])
     print(result["limits"])

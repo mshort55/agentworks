@@ -91,6 +91,9 @@ if args[:2] == ["sandbox", "create"]:
         configuration_admission=dict(state="accepted", error="", policy_hash="h", policy_version=1),
     )
     state.write_text(json.dumps(saved))
+    if (home / "lose-create-reply").exists():
+        (home / "lose-create-reply").unlink()
+        raise SystemExit(1)
     reply(saved)
 active = json.loads(state.read_bytes())
 if args[:2] == ["sandbox", "get"]:

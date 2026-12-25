@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from tests.connected.test_local import checkout
+from tests.connected.test_local_openshell import configure_openshell
 from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client, paused
 from tests.infra.automated_offline import prepare
@@ -29,20 +30,7 @@ def selected(
     (home / "docker").symlink_to(cli)
     policy = home / "policy"
     policy.write_text(policy_text)
-    (env.root / "openshell.json").write_text(
-        json.dumps(
-            dict(
-                home=str(home),
-                docker=str(home),
-                cli=str(cli),
-                policy=str(policy),
-                jira_python=sys.executable,
-                gateway="test",
-                namespace="test",
-                image="worker@sha256:" + "1" * 64,
-            )
-        )
-    )
+    configure_openshell(env, home, policy, cli)
     args = ["--worker", "openshell", "--tickets", "delivery.json"]
     run = client(repo, "preview", *args)["digest"]
     client(repo, "submit", *args, "--approve", run)
@@ -158,3 +146,96 @@ def test_status_distinguishes_base_readiness_from_openshell_activity(tmp_path: P
     observed = client(repo, "status")["openshell"][run]
     assert observed["pending_retirement"] == []
     assert observed["observed"] == 3
+
+
+def text_status(repo: Path) -> str:
+    return subprocess.check_output(
+        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "status"],
+        env={},
+        cwd=repo,
+        text=True,
+        timeout=5,
+    )
+
+
+def test_lost_create_reply_leaves_a_visible_reservation(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    fault = tmp_path / "lose-create-reply"
+    fault.touch()
+    client(repo, "progress", status=1)
+    assert not fault.exists()
+    active = json.loads((tmp_path / "active.json").read_bytes())
+    commands = (tmp_path / "commands").read_bytes()
+    status = client(repo, "status")
+    assert status["unresolved_sandboxes"] == [active["name"]]
+    assert run not in status.get("openshell", {})
+    assert "OpenShell" in status["unavailable"]
+    report = text_status(repo)
+    assert "retirement uncertain" in report and active["name"] in report
+    assert active["id"] not in report and active["id"] not in str(status)
+    assert "retirement uncertain" in client(repo, "stop", status=1)["error"]
+    assert (tmp_path / "commands").read_bytes() == commands
+
+
+def test_lost_reply_after_retirement_keeps_prior_observations_distinct(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    client(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", run, ticket)
+    (tmp_path / "lose-create-reply").touch()
+    client(repo, "progress", status=1)
+    active = json.loads((tmp_path / "active.json").read_bytes())
+    status = client(repo, "status")
+    assert status["openshell"][run]["observed"] == 3
+    assert status["openshell"][run]["pending_retirement"] == []
+    assert status["unresolved_sandboxes"] == [active["name"]]
+    report = text_status(repo)
+    assert "Pending retirement  none" not in report
+    assert "observed 3 sandboxes" in report and active["name"] in report
+
+
+def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: Path) -> None:
+    env, healthy = selected(tmp_path)
+    repo = env.worktree
+    client(repo, "progress")
+    before = client(repo, "status")["openshell"][healthy]
+    commands = (tmp_path / "commands").read_bytes()
+    store = Store(env.database)
+    damaged: dict[str, str] = {}
+    for number, request in enumerate(
+        (None, {"selection": {}}, {"selection": {"worker": None}}, {"selection": None}, ["bad"])
+    ):
+        run = str(number) * 64
+        receipt = dict(stage="queued", status="queued", run=run)
+        store.create_once(f"runs/{run}.json", json.dumps(receipt).encode())
+        if request:
+            store.create_once(f"requests/{run}.json", json.dumps(request).encode())
+        sandbox = f"22a8880f-c503-4373-819b-e0350e07775{number}"
+        store.observe(run, dict(kind="sandbox", name=f"aw-{number:016x}", sandbox=sandbox))
+        damaged[run] = sandbox
+    status = client(repo, "status")["openshell"]
+    assert status[healthy] == before
+    report = text_status(repo)
+    for run, sandbox in damaged.items():
+        assert status[run]["pending_retirement"] == [sandbox]
+        assert "Invalid saved OpenShell worker selection" in status[run]["selection_error"]
+        assert status[run]["selection_error"] in report and sandbox in report
+    client(repo, "progress", status=1)
+    for run in damaged:
+        view = client(repo, "inspect", run)
+        assert "submission" in view["blocker"].lower()
+        assert not any(e["kind"] in ("claim", "dispatch") for e in view["attempts"])
+    assert (tmp_path / "commands").read_bytes() == commands
+
+
+def test_status_reports_unconfirmed_reservations_without_a_run_database(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "candidate")
+    state = paused(repo)
+    reservation = Path(state["home"]).parent / "sandboxes" / "aw-8910abcdef012345"
+    reservation.mkdir(parents=True)
+    (reservation / "owner").write_text("a" * 32)
+    assert "retirement uncertain" in client(repo, "stop", status=1)["error"]
+    assert client(repo, "status")["unresolved_sandboxes"] == [reservation.name]
+    assert reservation.name in text_status(repo)
