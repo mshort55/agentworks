@@ -56,6 +56,7 @@ class Selection(unittest.TestCase):
             load.assert_not_called()
             dispatch.return_value.testsRun = 1
             dispatch.return_value.skipped = []
+            dispatch.return_value.expectedFailures = []
             dispatch.return_value.wasSuccessful.return_value = True
             with patch("sys.argv", ["inv", "test", "--case", name]):
                 test_task(Context(), [name])
