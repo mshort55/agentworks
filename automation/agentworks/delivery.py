@@ -185,6 +185,14 @@ def confirm_checkout(
         or read("status", "--porcelain")
     ):
         raise ValueError("Checkout has changed since verification")
+    if result == item or result == record.get("verification"):
+        # Verification may retain the implementation SHA or rewrite only metadata.
+        # The final tree must still differ from the original implementation base.
+        base, tested = read(
+            "rev-parse", item["start"] + "^{tree}", result["tested"] + "^{tree}"
+        ).splitlines()
+        if base == tested:
+            raise ValueError("Expected a product change since the implementation base")
     if "start" in result:
         start = result["start"]
         if "rewrite" in result:
