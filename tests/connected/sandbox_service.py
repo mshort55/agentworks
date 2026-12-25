@@ -88,6 +88,12 @@ if args[:2] == ["sandbox", "delete"]:
     raise SystemExit()
 assert args[:2] == ["sandbox", "exec"]
 if args[-1] == "validate":
+    if (home / "hold-validation").exists():
+        (home / "validating").touch()
+        for _ in range(500):
+            if not (home / "hold-validation").exists():
+                break
+            time.sleep(0.01)
     reply(dict(outcome="complete", evidence=json.load(sys.stdin)))
 if args[-1] in ("api","data"):
     reply(dict(outcome="wait", evidence=dict(reason="Await merge", needed="Merge", affected=[args[-1]])))

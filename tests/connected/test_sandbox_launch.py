@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from tests.connected.test_local import checkout
+from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client, paused
 from tests.infra.automated_offline import prepare
 from tests.infra.test_local_guided import git
@@ -105,3 +106,30 @@ def test_invalid_policy_before_create_still_allows_cleanup(tmp_path: Path) -> No
     assert not any(c[5:7] == ["sandbox", "create"] for c in calls)
     assert client(env.worktree, "stop")["termination"] == "verified"
     assert client(env.worktree, "remove")["removed"]
+
+
+def test_status_distinguishes_base_readiness_from_openshell_activity(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    hold = tmp_path / "hold-validation"
+    hold.touch()
+    assert "OpenShell" in client(repo, "status")["unavailable"]
+    with progress(env) as worker:
+        try:
+            deadline = time.monotonic() + 10
+            while not (tmp_path / "validating").exists():
+                assert worker.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
+            sandbox = json.loads((tmp_path / "active.json").read_bytes())["id"]
+            status = client(repo, "status")
+            assert status["ready"] and status["mode"] == "reduced"
+            assert "OpenShell" not in status["unavailable"]
+            assert "Docker" not in status["unavailable"]
+            assert "OpenShell" in status["substitutions"]["worker"]
+            assert status["openshell"][run]["pending_retirement"] == [sandbox]
+        finally:
+            hold.unlink()
+        assert worker.wait(timeout=20) == 0
+    observed = client(repo, "status")["openshell"][run]
+    assert observed["pending_retirement"] == []
+    assert observed["observed"] == 3
