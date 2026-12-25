@@ -489,7 +489,7 @@ def main(argv: list[str]) -> None:
             command.add_argument(
                 "--worker",
                 default="reduced",
-                help="Local worker to bind to this run (available by default: reduced)",
+                help="Bind this run to reduced (default) or openshell (requires private openshell.json and the reviewed delivery.json fixture)",
             )
             command.add_argument("--plan", default="plan.md")
             command.add_argument("--tickets", default="tickets.json")

@@ -7,11 +7,12 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import TypedDict
 
 from agentworks.contracts import JsonObject
 
-from tools import local_recovery
+from tools import local_openshell, local_recovery
 from tools.local import Environment
 
 
@@ -39,9 +40,12 @@ class ScriptedWorkerStopped(ValueError):
 
 
 @contextmanager
-def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> Generator[bytes]:
+def execute(
+    env: Environment, node: JsonObject, ticket: str, plan: JsonObject, *, openshell: bool = False
+) -> Generator[bytes]:
     identity = {key: node[key] for key in ("run", "revision", "execution", "stage")}
     task = dict(
+        openshell=openshell,
         worktree=str(env.worktree),
         database=str(env.database),
         automation=str(env.candidate / "automation"),
@@ -79,6 +83,8 @@ def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -
         dict(kind="exit", pid=child.pid, ticket=ticket, code=child.returncode, **identity),
     )
     if child.returncode:
+        if openshell:
+            raise ValueError("OpenShell worker stopped. Inspect sandbox and service history.")
         if ticket == "ui" and env.scripted:
             raise ScriptedWorkerStopped(identity["stage"])
         raise ValueError("Synthetic worker stopped without a result")
@@ -96,6 +102,9 @@ def hold(env: Environment, point: str) -> None:
 
 # Only trusted candidate code registers workers. Requests never specify executable paths.
 WORKERS = {
+    "openshell": Worker(
+        local_openshell.inputs, partial(execute, openshell=True), local_openshell.shutdown
+    ),
     "reduced": Worker(lambda env: "host", execute, local_recovery.shutdown),
 }
 

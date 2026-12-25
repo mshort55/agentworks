@@ -224,7 +224,9 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
         worker = resolve(request["selection"]["worker"]["name"])
         with worker.execute(env, dispatched, ticket, plan) as raw:
             accepted = deepcopy(dispatched)
-            if env.scripted and ticket == "ui":
+            if ticket == "ui" and (
+                env.scripted or request["selection"]["worker"]["name"] == "openshell"
+            ):
                 accepted.update(
                     issue=dict(key=node["item"]["key"], visibility="90001"),
                     destinations={"local/source": {"visibility": "90001"}},

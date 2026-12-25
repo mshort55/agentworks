@@ -167,6 +167,35 @@ def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     assert "hosted" in report["unverified"]
     assert set(report["observed_clients"]) == {"gh", "jira", "codex"}
     print(json.dumps(dict(report=report, elapsed_to_draft_inspection_s=time.monotonic() - start)))
+    progress(env, digest)
+    assert client(repo, "inspect", saved["link"]) == saved
+    verify_delivery(env, digest, saved, merge, tmp_path, interrupted)
+    local(repo, "remove")
+    assert not env.root.exists()
+    assert client(neighbor.worktree, "inspect", other) == untouched
+    assert git(neighbor, neighbor.remote, "show-ref") == initial
+    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
+    local(neighbor.worktree, "remove")
+    print(
+        json.dumps(
+            dict(
+                total_s=time.monotonic() - began,
+                external_wait_s=0,
+                inference_s=0,
+                interrupted=interrupted,
+            )
+        )
+    )
+
+
+def verify_delivery(
+    env: Environment,
+    digest: str,
+    saved: dict[str, Any],
+    merge: dict[str, Any],
+    tmp_path: Path,
+    interrupted: bool,
+) -> None:
     ui = saved["receipt"]["issues"]["ui"]
     change = ui["implementation"]
     assert change["start"] == merge["merge"]
@@ -183,8 +212,6 @@ def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     assert git(env, published, "diff", "--name-only", "HEAD^", "HEAD") == "page.txt"
     assert (published / "page.txt").read_bytes() == b"Page 1 of 2\n"
     assert run(env, "jira", "inspect")["issues"]["ENG-1"]["customfield_10875"] == draft["pr"]
-    progress(env, digest)
-    assert client(repo, "inspect", saved["link"]) == saved
     history = run(env, "github", "history")
     assert [(w["method"], w["actor"], w["outcome"]) for w in history] == [
         ("push", "author", "accepted"),
@@ -222,22 +249,6 @@ def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     [codex] = [e for e in saved["observations"] if e["kind"] == "codex"]
     assert codex["client"].startswith("codex-cli") and codex["interfaces"] == ["lo"]
     assert codex["termination"] == "verified" and codex["adapter"]["jira-mcp-server"]
-    local(repo, "remove")
-    assert not env.root.exists()
-    assert client(neighbor.worktree, "inspect", other) == untouched
-    assert git(neighbor, neighbor.remote, "show-ref") == initial
-    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
-    local(neighbor.worktree, "remove")
-    print(
-        json.dumps(
-            dict(
-                total_s=time.monotonic() - began,
-                external_wait_s=0,
-                inference_s=0,
-                interrupted=interrupted,
-            )
-        )
-    )
 
 
 def test_revoked_after_release_cannot_start_clients(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""Deterministic reduced worker. No service, provider or model access."""
+"""Execute one pinned, deterministic local worker task."""
 
 import json
 import os
@@ -25,7 +25,11 @@ def main() -> None:
     identity = dict(ticket=task["ticket"], observer=os.getppid(), **result)
     store.observe(result["run"], dict(kind="start", pid=os.getpid(), **identity))
     wait(store.database.parent / "hold-worker")
-    if result["stage"] == "validate":
+    if task.get("openshell"):
+        from tools.local_openshell import perform
+
+        perform(task)
+    elif result["stage"] == "validate":
         child = store.database.parent / "hold-child"
         if child.exists():
             pid = os.fork()
