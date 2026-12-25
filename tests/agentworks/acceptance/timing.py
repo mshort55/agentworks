@@ -35,6 +35,7 @@ DELIVERY = frozenset(
         "test_roles.Roles.test_scripts_cannot_borrow_coding_or_reviewer_authority",
         "test_transfer.Transfer.test_publisher_receives_only_the_verified_commit_after_restart",
         "test_transfer.Transfer.test_retry_waits_for_failed_publisher_cleanup",
+        "test_transfer.Transfer.test_retry_waits_for_the_review_reply_even_without_a_publisher",
         "test_checks.Checks.test_auto_merge_keeps_draft_and_ends_watch",
     }
 )
