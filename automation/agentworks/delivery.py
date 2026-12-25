@@ -292,6 +292,16 @@ three, prefix and label through MCP before edits. Never reuse a different issue.
     return gateway.execute(workspace, task, files, retained=sandbox)
 
 
+def reconcile_attempt(repo: Store, workspace: Workspace, record: JsonObject) -> bool:
+    """A completed Actions job can leave a publisher alive outside the coding sandbox."""
+    attempt = api(repo.root + "/actions/runs/" + record["attempt"])
+    if attempt["status"] != "completed":
+        return False
+    if publisher := ownership.publisher_to_retire(workspace.config, record):
+        gateway.remove(workspace, publisher)
+    return True
+
+
 def advance(
     repo: Store,
     path: str,
@@ -368,8 +378,7 @@ def advance(
         elif record["stage"] not in GOALS:
             return
         elif record["status"] == "running":
-            attempt = api(repo.root + "/actions/runs/" + record["attempt"])
-            if attempt["status"] != "completed":
+            if not reconcile_attempt(repo, workspace, record):
                 return
             gateway.confirm_stopped(workspace, record["sandbox"])
             if record["recovery"]:

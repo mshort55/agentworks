@@ -455,7 +455,7 @@ def advance(
                 repo.put(path, json.dumps(record).encode(), sha)
             return active
         if record["status"] == "running":
-            if api(repo.root + "/actions/runs/" + record["attempt"])["status"] != "completed":
+            if not delivery.reconcile_attempt(repo, workspace, record):
                 raise ValueError("Confirm the previous attempt stopped before resuming")
             stopped(workspace, record["review_sandbox"])
             interrupt(record)
