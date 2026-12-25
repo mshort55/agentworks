@@ -261,7 +261,7 @@ def permission(start: str, head: str) -> JsonObject:
 
 def perform(task: JsonObject) -> None:
     from tools import local_codex, local_effects
-    from tools.local_delivery import UI, Delivery, scope
+    from tools.local_delivery import Delivery, scope
     from tools.local_jira import timeout
 
     env = Environment(Path(task["worktree"]), inherited_lease=task["lease"])
@@ -290,22 +290,20 @@ def perform(task: JsonObject) -> None:
     worker.check()
     repo = env.root / "implementation.git"
     if stage == "implement":
-        start = worker.git("ls-remote", "origin", "refs/heads/main").split()[0]
+        start = worker.base_head()
         with launch(task, service, stage) as source:
             head, client = implement(env, source, start, repo)
         # The client process never needs to reach the gateway after this point.
         local_codex.isolate()
         signal.signal(signal.SIGALRM, timeout)
-        issue = worker.new_issue()
-        worker.store.observe(
-            run, dict(kind="codex", execution=worker.execution, adapter=issue["client"], **client)
+        result.update(
+            outcome="complete", evidence=worker.accept_implementation(repo, start, head, client)
         )
-        result.update(outcome="complete", evidence=worker.complete(repo, start, head))
         return
 
     verified = worker.verify(repo)
     destination = env.root / "publisher.git"
-    start, head = worker.node["implementation"]["start"], verified["tested"]
+    start, head = worker.implementation_start, verified["tested"]
     with launch(task, service, stage) as source:
         checkout(source, env.remote if stage == "review" else repo, head, env.identity)
         require(source.run("cat", "product/page.txt") == b"Page 1 of 2\n", "Incorrect page count")
@@ -322,27 +320,14 @@ def perform(task: JsonObject) -> None:
                     env=service.env,
                 )
                 require(received == head, "Unexpected transferred commit")
-                worker.verify(destination)
-                worker.store.observe(
-                    run,
-                    dict(
-                        kind="transfer",
-                        execution=worker.execution,
-                        source=source.id,
-                        publisher=publisher.id,
-                        tested=head,
-                        tree=worker.git("-C", str(destination), "rev-parse", "HEAD^{tree}"),
-                    ),
-                )
+                worker.confirm_transfer(destination, source.id, publisher.id)
     if stage == "verify":
         result.update(outcome="complete", evidence=verified)
         return
     local_codex.isolate()
     signal.signal(signal.SIGALRM, timeout)
     if stage == "draft":
-        worker.git("fetch", "--no-tags", str(destination), UI["branch"])
-        worker.git("worktree", "add", "-b", UI["branch"], str(worker.tree), "FETCH_HEAD")
-        result.update(outcome="complete", evidence=worker.publish())
+        result.update(outcome="complete", evidence=worker.publish_transfer(destination))
     elif stage == "review":
         result.update(outcome="wait", evidence=worker.review())
     else:
