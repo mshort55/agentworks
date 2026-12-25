@@ -14,6 +14,7 @@ from tests.connected.test_local_run import client, paused
 from tests.infra.automated_offline import prepare
 from tests.infra.test_local_guided import git
 from tools.local import Environment
+from tools.local_effects import Provider
 from tools.local_run import Store
 
 
@@ -70,6 +71,28 @@ def draft(env: Environment, run: str) -> None:
         merge = git(env, env.remote, "rev-parse", ref)
         node["gates"][ticket].update(pr=f"local://{run}/pull/{number}", merge=merge)
     store.update(run, saved["version"], receipt, dict(kind="accepted", ticket="ui"))
+
+
+def test_inspect_reports_failed_ui_after_private_issue_disappears(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    client(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", run, ticket)
+    provider = Provider(env, run)
+    [issue] = provider.inspect()["issues"]
+    provider.remove()
+    commands = (tmp_path / "commands").read_bytes()
+
+    client(repo, "progress")
+    view = client(repo, "inspect", run)
+    ui = view["receipt"]["issues"]["ui"]
+    assert ui["released"] and ui["status"] == "failed"
+    assert not any(e["kind"] == "dispatch" and e["ticket"] == "ui" for e in view["progress"])
+    assert provider.inspect() == dict(attempts=[issue["execution"]], issues=[])
+    assert (tmp_path / "commands").read_bytes() == commands
+    assert view["blocker"] == "ui failed. Private run issue changed before use"
+    assert view["next_action"] == "Inspect worker and provider history before any further action."
 
 
 def test_revocation_during_checkout_prevents_a_publisher_start(tmp_path: Path) -> None:
