@@ -14,7 +14,11 @@ from agentworks import cli, intake, results
 from agentworks.contracts import JsonObject
 
 from tools.local import Environment
-from tools.local_recovery import shutdown
+from tools.local_execution import WorkerPin, pin, scripted_ui, shutdown
+
+
+class LocalSelection(intake.Selection):
+    worker: WorkerPin
 
 
 def destinations(env: Environment, selection: intake.Selection) -> JsonObject:
@@ -42,7 +46,7 @@ def unique(pairs: list[tuple[str, object]]) -> JsonObject:
     return data
 
 
-def capture(env: Environment, args: Namespace) -> intake.Selection:
+def capture(env: Environment, args: Namespace) -> LocalSelection:
     paths = [args.plan, args.tickets, *args.file]
     for name in paths:
         path = env.source / name
@@ -65,10 +69,10 @@ def capture(env: Environment, args: Namespace) -> intake.Selection:
         directory=env.source,
     )
     selection["tickets"] = args.tickets
-    return selection
+    return LocalSelection(**selection, worker=pin(env, args.worker))
 
 
-def preview(env: Environment, selection: intake.Selection) -> JsonObject:
+def preview(env: Environment, selection: LocalSelection) -> JsonObject:
     if "tickets" not in selection or selection["tickets"] in selection["plans"]:
         raise ValueError("Select a separate ticket breakdown")
     digest = intake.identifier(selection)
@@ -93,6 +97,7 @@ def preview(env: Environment, selection: intake.Selection) -> JsonObject:
     return dict(
         authority="Submitting authorizes unattended Automated implementation, publication and review within this local selection.",
         files=files,
+        worker=selection["worker"],
         plans=selection["plans"],
         targets=selection["targets"],
         tickets=tickets,
@@ -247,7 +252,10 @@ def valid_request(env: Environment, request: JsonObject, receipt: JsonObject, ru
     try:
         selection = request["selection"]
         return (
-            intake.identifier(selection) == run
+            isinstance(selection["worker"], dict)
+            and isinstance(selection["worker"]["name"], str)
+            and isinstance(selection["worker"]["inputs"], str)
+            and intake.identifier(selection) == run
             and cli.matching_submission(request, receipt, selection, run)
             and request["destinations"] == destinations(env, selection)
         )
@@ -269,12 +277,17 @@ def check_authority(env: Environment, request: JsonObject) -> JsonObject:
     current = capture(
         env,
         Namespace(
+            worker=selection["worker"]["name"],
             plan=selection["plans"][0],
             tickets=selection["tickets"],
             file=list(selection["files"]),
             target=selection["targets"],
         ),
     )
+    if current["worker"] != selection["worker"]:
+        raise ValueError("Approved worker inputs changed. Restore the selected worker.")
+    if env.scripted and current["worker"]["name"] != "reduced":
+        raise ValueError("Scripted clients require the reduced worker.")
     if current != selection:
         raise ValueError("Approved inputs changed. Restore the exact selection.")
     return preview(env, current)
@@ -348,18 +361,14 @@ def command(env: Environment, args: Namespace) -> JsonObject:
         ):
             blocker = f"{pending} awaits notification confirmation."
             action = "Request progress to recheck the notification before dispatch."
-            if pending == "ui" and request["selection"].get("tickets") == "delivery.json":
+            if scripted_ui(request, pending):
                 action = f"Recheck with local progress --scripted {run} --jira-python PATH."
         elif receipt.get("stage") == "delivery":
             blockers = [node["blocker"] for node in receipt["issues"].values() if "blocker" in node]
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
             for ticket, node in receipt["issues"].items():
-                if (
-                    ticket == "ui"
-                    and request["selection"].get("tickets") == "delivery.json"
-                    and node.get("released")
-                ):
+                if scripted_ui(request, ticket) and node.get("released"):
                     if node.get("status") == "waiting":
                         blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
                     elif node.get("status") == "queued":
