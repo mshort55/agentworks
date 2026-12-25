@@ -23,6 +23,7 @@ from tools import arm64_openshell
         "blob-dir",
         "root",
         "amd64",
+        "invalid-digest",
     ],
 )
 def test_development_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
@@ -46,6 +47,8 @@ def test_development_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fau
         arch = "amd64" if fault == "amd64" and name == "supervisor" else "arm64"
         config = store(json.dumps(dict(os="linux", architecture=arch, name=name)).encode())
         layer = store(name.encode())
+        if name == "supervisor" and fault == "invalid-digest":
+            layer["digest"] += "-invalid"
         manifest = store(json.dumps(dict(config=config, layers=[store(b"base"), layer])).encode())
         images[name] = manifest["size"], manifest["digest"].split(":")[1]
         expected.append(f"{name}@{manifest['digest']}")
@@ -61,6 +64,11 @@ def test_development_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fau
 
     if fault == "amd64":
         with pytest.raises(ValueError, match="linux/arm64"):
+            arm64_openshell.verify(tmp_path)
+        return
+
+    if fault == "invalid-digest":
+        with pytest.raises(ValueError, match="Expected a SHA-256 blob digest"):
             arm64_openshell.verify(tmp_path)
         return
 
