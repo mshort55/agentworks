@@ -85,3 +85,14 @@ def test_revocation_during_checkout_prevents_a_publisher_start(tmp_path: Path) -
     assert not any(c[5:7]==["sandbox","create"] for c in calls)
     assert any(c[5:7]==["sandbox","delete"] for c in calls)
     assert client(repo,"inspect",run)["blocker"]=="Approval revoked."
+
+
+def test_changed_policy_during_preflight_cannot_start_a_sandbox(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    (tmp_path / "replace-policy").write_text('{"filesystem_policy":{"read_only":["/etc"]}}')
+    client(env.worktree, "progress", status=1)
+    calls = [json.loads(line) for line in (tmp_path / "commands").read_text().splitlines()]
+    assert not (tmp_path / "replace-policy").exists()
+    assert not any(c[5:7] == ["sandbox", "create"] for c in calls)
+    view = client(env.worktree, "inspect", run)
+    assert not any(e["kind"] == "sandbox" for e in view["observations"])

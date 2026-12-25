@@ -64,6 +64,8 @@ args = args[4:]
 if args[:2] in (["provider", "list"], ["sandbox", "provider"]):
     reply(dict(providers=[]))
 if args[:2] == ["sandbox", "list"]:
+    if (home / "replace-policy").exists():
+        (home / "replace-policy").replace(home / "policy")
     reply(dict(sandboxes=[json.loads(state.read_bytes())] if state.exists() else []))
 if args[:2] == ["sandbox", "create"]:
     assert not state.exists()
