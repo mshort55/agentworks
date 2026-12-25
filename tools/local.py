@@ -306,6 +306,9 @@ class Environment:
         with self.locked(shared=operation in ("status", "logs")):
             if operation in ("stop", "refresh", "reset", "remove"):
                 local_daemon.stop(self)
+                from tools.local_retirement import require_retirement
+
+                require_retirement(self.root / "sandboxes", self.database)
             result = self._operate(operation)
             if operation in ("start", "refresh") and result["ready"] and self.database.exists():
                 local_daemon.start(self)
