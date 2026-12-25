@@ -37,6 +37,18 @@ def retired(box: Path) -> str:
     return identity
 
 
+def confirmed(directory: Path, name: str, identity: str) -> bool:
+    """Use the same absence evidence as stop, even if the worker missed its final event."""
+    try:
+        return (
+            not directory.is_symlink()
+            and re.fullmatch("aw-[0-9a-f]{16}", name) is not None
+            and retired(directory / name) == identity
+        )
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def require_retirement(directory: Path, database: Path) -> None:
     """Under the exclusive lease, check both interrupted creates and observed starts."""
     try:

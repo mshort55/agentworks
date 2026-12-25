@@ -32,6 +32,7 @@ def substitutions() -> list[str]:
 
 def activity(env: Environment) -> JsonObject:
     """Read recorded worker activity without contacting a gateway or starting work."""
+    from tools.local_retirement import confirmed
     from tools.local_run import Store
 
     store = Store(env.database)
@@ -45,7 +46,7 @@ def activity(env: Environment) -> JsonObject:
             pending = [
                 event["sandbox"]
                 for event in launches
-                if dict(event, kind="retired") not in view["observations"]
+                if not confirmed(env.root / "sandboxes", event["name"], event["sandbox"])
             ]
             observed[run] = dict(
                 observed=len(launches), pending_retirement=pending, substitutions=substitutions()
