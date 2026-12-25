@@ -188,3 +188,21 @@ def test_lost_create_reply_leaves_a_visible_reservation(tmp_path: Path) -> None:
     assert active["id"] not in report and active["id"] not in str(status)
     assert "retirement uncertain" in client(repo, "stop", status=1)["error"]
     assert (tmp_path / "commands").read_bytes() == commands
+
+
+def test_lost_reply_after_retirement_keeps_prior_observations_distinct(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    client(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", run, ticket)
+    (tmp_path / "lose-create-reply").touch()
+    client(repo, "progress", status=1)
+    active = json.loads((tmp_path / "active.json").read_bytes())
+    status = client(repo, "status")
+    assert status["openshell"][run]["observed"] == 3
+    assert status["openshell"][run]["pending_retirement"] == []
+    assert status["unresolved_sandboxes"] == [active["name"]]
+    report = text_status(repo)
+    assert "Pending retirement  none" not in report
+    assert "observed 3 sandboxes" in report and active["name"] in report
