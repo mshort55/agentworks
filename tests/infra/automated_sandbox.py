@@ -13,7 +13,7 @@ from agentworks.contracts import JsonObject
 from tests.connected.test_local import checkout, local
 from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client
-from tests.infra.automated_offline import prepare, submitted, verify_delivery
+from tests.infra.automated_offline import Neighbor, prepare, verify_delivery
 from tests.infra.test_local_guided import git, jira_writes, run
 from tools.local import Environment
 from tools.local_run import Store
@@ -143,10 +143,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     assert client(repo, "inspect", original["link"]) == original
     assert not original["observations"] and "paused" in original["blocker"]
     mark("saved run recovered")
-    neighbor, other = submitted(root / "neighbor")
-    untouched = client(neighbor.worktree, "inspect", other)
-    initial = git(neighbor, neighbor.remote, "show-ref")
-    assert env.identity != neighbor.identity
+    neighbor = Neighbor(env, root / "neighbor")
     assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
     mark("clients prepared")
     if interrupted:
@@ -232,10 +229,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     )
     local(repo, "remove")
     assert not env.root.exists()
-    assert client(neighbor.worktree, "inspect", other) == untouched
-    assert git(neighbor, neighbor.remote, "show-ref") == initial
-    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
-    local(neighbor.worktree, "remove")
+    neighbor.verify_and_remove()
     mark("cleanup complete")
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     print(

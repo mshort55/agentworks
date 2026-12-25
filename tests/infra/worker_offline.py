@@ -327,13 +327,17 @@ def test_receive_preserves_existing_product(tmp_path: Path, populated: bool) -> 
         assert not list(product.iterdir())
 
 
+def relay_paths(attempt: Transfer, root: Path) -> tuple[list[str], list[str], Path]:
+    source = ["env", "--chdir=" + str(attempt.coding)]
+    publisher = ["env", "--chdir=" + str(attempt.publisher)]
+    return source, publisher, root / "published"
+
+
 def test_local_relay_returns_only_verified_publisher_work(tmp_path: Path) -> None:
     from tools.local_transfer import transfer as relay
 
     attempt = Transfer(tmp_path)
-    source = ["env", "--chdir=" + str(attempt.coding)]
-    publisher = ["env", "--chdir=" + str(attempt.publisher)]
-    destination = tmp_path / "published"
+    source, publisher, destination = relay_paths(attempt, tmp_path)
     with pytest.raises(ValueError, match="separate publisher"):
         relay(source, source, attempt.permission, destination)
     assert not destination.exists()
@@ -348,9 +352,7 @@ def test_local_relay_rejects_altered_checkout_before_import(tmp_path: Path) -> N
     from tools.local_transfer import transfer as relay
 
     attempt = Transfer(tmp_path)
-    source = ["env", "--chdir=" + str(attempt.coding)]
-    publisher = ["env", "--chdir=" + str(attempt.publisher)]
-    destination = tmp_path / "published"
+    source, publisher, destination = relay_paths(attempt, tmp_path)
     (attempt.source / "pages.py").write_text("untested\n")
     with pytest.raises(subprocess.CalledProcessError):
         relay(source, publisher, attempt.permission, destination)
