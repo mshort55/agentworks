@@ -396,7 +396,7 @@ def command(env: Environment, args: Namespace) -> JsonObject:
                     status = node.get("status")
                     if status == "waiting":
                         blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
-                    elif openshell and status == "failed":
+                    elif status == "failed":
                         blocker = f"{ticket} failed. {node['error']}"
                         action = "Inspect worker and provider history before any further action."
                     elif openshell and status == "running":
