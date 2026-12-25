@@ -58,6 +58,9 @@ class Gateway:
         entries = self.read("sandbox", "list")["sandboxes"]
         require(all(item["name"] != name for item in entries), "Sandbox already exists")
         snapshot = self.policy.read_bytes()
+        expected = json.loads(snapshot)
+        # OpenShell adds its supervisor log directory to every policy.
+        expected["filesystem_policy"]["read_only"].append("/var/log")
         if self.authorize is not None:
             self.authorize(snapshot)
         path = self.evidence / name
@@ -66,9 +69,6 @@ class Gateway:
         (path / "owner").write_text(owner)
         policy = path / "requested.yaml"
         policy.write_bytes(snapshot)
-        expected = json.loads(policy.read_bytes())
-        # OpenShell adds its supervisor log directory to every policy.
-        expected["filesystem_policy"]["read_only"].append("/var/log")
         started = time.time()
         receipt = self.read(
             "sandbox",
