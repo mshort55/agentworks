@@ -254,13 +254,21 @@ def test_revoked_after_release_cannot_start_clients(tmp_path: Path) -> None:
 
 
 def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> None:
+    lost_reply(tmp_path, "draft")
+
+
+def test_lost_link_reply_requires_inspection_without_replay(tmp_path: Path) -> None:
+    lost_reply(tmp_path, "link")
+
+
+def lost_reply(tmp_path: Path, operation: str) -> None:
     env, digest = submitted(tmp_path / "candidate")
     repo = env.worktree
     assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
     local(repo, "progress")
     for ticket in ("api", "data"):
         client(repo, "merge", digest, ticket)
-    fault = env.root / "drop-draft-reply"
+    fault = env.root / f"drop-{operation}-reply"
     fault.touch()
     try:
         failure = progress(env, digest, error="without a result")
@@ -275,13 +283,26 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
     assert starts[-1]["execution"] == ui["execution"]
     push, draft = run(env, "github", "history")
     assert (push["method"], push["outcome"], push["branch"]) == ("push", "accepted", "fix/pages")
-    assert (draft["method"], draft["outcome"], draft["dropped"]) == ("POST", "accepted", True)
+    assert (draft["method"], draft["outcome"]) == ("POST", "accepted")
+    assert draft["dropped"] is (operation == "draft")
     assert draft["pull"]["draft"]
     tested = ui["verification"]["tested"]
     assert draft["pull"]["head"]["sha"] == push["sha"] == tested
     assert git(env, env.remote, "rev-parse", "refs/heads/fix/pages") == tested
     writes = jira_writes(env)
-    assert [(w["method"], w["status"]) for w in writes] == [("POST", 201), ("POST", 204)]
+    jira = run(env, "jira", "inspect")
+    links = [a for a in jira["gate"] if a["operation"] == "link"]
+    expected = [("POST", 201), ("POST", 204)]
+    if operation == "link":
+        url = draft["pull"]["html_url"]
+        expected.append(("PUT", 204))
+        assert writes[-1]["fault"] == "drop"
+        assert writes[-1]["body"]["fields"]["customfield_10875"] == url
+        assert jira["issues"]["ENG-1"]["customfield_10875"] == url
+        assert links == [dict(operation="link", target="ENG-1", value=url, verdict="allowed")]
+    else:
+        assert not links
+    assert [(w["method"], w["status"]) for w in writes] == expected
 
     local(repo, "progress")
     progress(env, digest)
@@ -297,6 +318,7 @@ def test_lost_draft_reply_requires_inspection_without_replay(tmp_path: Path) -> 
     assert git(env, env.remote, "rev-parse", "refs/heads/fix/pages") == tested
     assert run(env, "github", "history") == [push, draft]
     assert jira_writes(env) == writes
+    assert run(env, "jira", "inspect") == jira
     assert "draft" in saved["blocker"]
     assert "draft" in failure["error"]
     for advice in (failure["error"], saved["next_action"]):

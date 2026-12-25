@@ -129,13 +129,14 @@ class Delivery:
 
     def jira(self, operation: str, value: str | None = None) -> JsonObject:
         self.check()
+        drop = operation == "link" and (self.env.root / "drop-link-reply").is_file()
         issue = Jira(self.env).run(
             Namespace(
                 operation=operation,
                 target=UI["key"],
                 value=value,
                 python=self.clients["python"],
-                fault=None,
+                fault="drop" if drop else None,
             )
         )
         if (
