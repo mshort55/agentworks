@@ -107,6 +107,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     env = Environment(repo)
     mark("checkout")
     cold = local(repo, "start")
+    (root / "start.json").write_text(json.dumps(cold, indent=2))
     mark("reduced cold start")
     assert cold["mode"] == "reduced" and cold["ready"]
     assert local(repo, "start") == cold
@@ -188,6 +189,11 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
             if len(view["observations"]) != count:
                 for event in view["observations"][count:]:
                     print(json.dumps(event), flush=True)
+                    if event["kind"] == "sandbox" and event["ticket"] == "ui":
+                        status = client(repo, "status")
+                        assert "OpenShell" not in status["unavailable"]
+                        assert status["openshell"][digest]["substitutions"] == preview["substitutions"]
+                        (root / f"status-{event['sandbox']}.json").write_text(json.dumps(status, indent=2))
                 count = len(view["observations"])
             if view["receipt"]["issues"]["ui"]["status"] == "waiting":
                 break
@@ -203,6 +209,11 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     mark("draft and review visible")
     local(repo, "progress")
     assert client(repo, "inspect", digest) == saved
+    status = client(repo, "status")
+    observed = status["openshell"][digest]
+    assert not observed["pending_retirement"]
+    assert observed["observed"] == sum(e["kind"] == "sandbox" for e in saved["observations"])
+    (root / "status.json").write_text(json.dumps(status, indent=2))
     verify_workers(env, saved, interrupted)
     verify_delivery(env, digest, saved, merge, root, interrupted)
     mark("independent effects verified")

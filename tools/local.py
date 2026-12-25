@@ -310,6 +310,19 @@ class Environment:
 
                 require_retirement(self.root / "sandboxes", self.database)
             result = self._operate(operation)
+            if operation in ("status", "start", "stop") and self.database.exists():
+                from tools.local_openshell import activity
+
+                observed = activity(self)
+                if observed:
+                    result["openshell"] = observed
+                    result["unavailable"] = [
+                        name for name in result["unavailable"] if name not in ("Docker", "OpenShell")
+                    ]
+                    result["substitutions"]["worker"] = (
+                        "OpenShell activity recorded alongside the reduced worker. "
+                        "Live gateway readiness has not been probed."
+                    )
             if operation in ("start", "refresh") and result["ready"] and self.database.exists():
                 local_daemon.start(self)
             return result
@@ -421,6 +434,10 @@ def display(result: dict[str, Any]) -> None:
     print("Available skills  " + ", ".join(result["available_skills"]))
     print("Observed skill use  " + (", ".join(result["observed_skill_use"]) or "none"))
     print("Substitutions  " + ", ".join(result["substitutions"].values()))
+    for run, activity in result.get("openshell", {}).items():
+        print(f"OpenShell {run}  observed {activity['observed']} sandboxes")
+        print("  Pending retirement  " + (", ".join(activity["pending_retirement"]) or "none"))
+        print("  " + ", ".join(activity["substitutions"]))
     print("Unavailable  " + ", ".join(result["unavailable"]))
     print(result["advice"])
     print(result["limits"])
@@ -502,6 +519,7 @@ def main(argv: list[str]) -> None:
     environment = Environment(ROOT)
     try:
         if args.operation in lifecycle:
+            sys.path.insert(0, str(ROOT / "automation"))
             result = environment.run(args.operation)
         else:
             scripted = args.operation == "progress" and (args.scripted or args.jira_python)

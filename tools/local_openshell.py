@@ -30,6 +30,29 @@ def substitutions() -> list[str]:
     ]
 
 
+def activity(env: Environment) -> JsonObject:
+    """Read recorded worker activity without contacting a gateway or starting work."""
+    from tools.local_run import Store
+
+    store = Store(env.database)
+    observed: JsonObject = {}
+    for run in store.runs():
+        view = store.inspect(run)
+        if (view["request"] or {}).get("selection", {}).get("worker", {}).get("name") != "openshell":
+            continue
+        launches = [event for event in view["observations"] if event["kind"] == "sandbox"]
+        if launches:
+            pending = [
+                event["sandbox"]
+                for event in launches
+                if dict(event, kind="retired") not in view["observations"]
+            ]
+            observed[run] = dict(
+                observed=len(launches), pending_retirement=pending, substitutions=substitutions()
+            )
+    return observed
+
+
 def settings(env: Environment) -> JsonObject:
     path = env.root / "openshell.json"
     try:
