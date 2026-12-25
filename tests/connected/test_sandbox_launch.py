@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from tests.connected.test_local import checkout
-from tests.connected.test_local_openshell import configure_openshell
+from tests.connected.test_local_openshell import commit_page, configure_openshell
 from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client, paused
 from tests.infra.automated_offline import prepare
@@ -47,19 +47,7 @@ def draft(env: Environment, run: str) -> None:
     git(env, tree, "fetch", "origin", "main")
     git(env, tree, "switch", "-c", "fix/pages", "FETCH_HEAD")
     base = git(env, tree, "rev-parse", "HEAD")
-    (tree / "page.txt").write_text("Page 1 of 2\n")
-    git(env, tree, "add", "page.txt")
-    git(
-        env,
-        tree,
-        "commit",
-        "-s",
-        "-m",
-        "ENG-1 Show the page count",
-        "-m",
-        "Co-authored with agentworks AI agents",
-    )
-    head = git(env, tree, "rev-parse", "HEAD")
+    head = commit_page(env)
     git(env, tree, "clone", "--bare", "--no-local", ".", str(env.root / "implementation.git"))
     store = Store(env.database)
     saved = store.inspect(run)

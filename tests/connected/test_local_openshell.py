@@ -57,14 +57,8 @@ def test_exact_scope_and_private_policy_required_before_dispatch(tmp_path: Path)
     assert not any(e["kind"] == "start" for e in view["observations"])
 
 
-@pytest.mark.parametrize("effect", ["correct", "empty", "wrong", "extra", "executable"])
-def test_exact_change_required_after_worker_success(tmp_path: Path, effect: str) -> None:
-    repo = checkout(tmp_path / "candidate")
-    paused(repo)
-    env = Environment(repo)
+def commit_page(env: Environment, effect: str = "correct") -> str:
     tree = env.source
-    base = git(env, tree, "rev-parse", "HEAD")
-    git(env, tree, "switch", "-c", "fix/pages")
     page = tree / "page.txt"
     if effect != "empty":
         page.write_bytes(b"Page 1 of 2\n" + (b" " if effect == "wrong" else b""))
@@ -77,14 +71,25 @@ def test_exact_change_required_after_worker_success(tmp_path: Path, effect: str)
         env,
         tree,
         "commit",
-        "--allow-empty",
+        *(["--allow-empty"] if effect == "empty" else []),
         "-s",
         "-m",
         "ENG-1 Show the page count",
         "-m",
         "Co-authored with agentworks AI agents",
     )
-    head = git(env, tree, "rev-parse", "HEAD")
+    return git(env, tree, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("effect", ["correct", "empty", "wrong", "extra", "executable"])
+def test_exact_change_required_after_worker_success(tmp_path: Path, effect: str) -> None:
+    repo = checkout(tmp_path / "candidate")
+    paused(repo)
+    env = Environment(repo)
+    tree = env.source
+    base = git(env, tree, "rev-parse", "HEAD")
+    git(env, tree, "switch", "-c", "fix/pages")
+    head = commit_page(env, effect)
     if effect == "correct":
         check_change(tree, base, head, env.identity)
     else:
