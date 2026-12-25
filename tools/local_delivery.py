@@ -1,4 +1,4 @@
-"""One fixed, reduced Automated exercise on a trusted disposable checkout."""
+"""One fixed Automated exercise on a trusted disposable checkout."""
 
 import copy
 import json
@@ -10,7 +10,7 @@ import tempfile
 from argparse import Namespace
 from pathlib import Path
 
-from agentworks import roles
+from agentworks import git_transfer, roles
 from agentworks.contracts import JsonObject
 
 from tools import local_codex, local_dependencies, local_effects
@@ -43,16 +43,37 @@ def scope(env: Environment, run: str) -> JsonObject:
     if not request or request["selection"].get("tickets") != "delivery.json":
         raise ValueError("Select an approved delivery.json exercise")
     preview = check_authority(env, request)
+    validate_scope(preview, run)
+    return preview
+
+
+def validate_scope(preview: JsonObject, run: str) -> None:
     if (
         preview["digest"] != run
         or preview["plans"] != ["plan.md"]
         or set(preview["files"]) != {"plan.md", "delivery.json"}
         or preview["files"]["plan.md"] != PLAN
-        or [item["id"] for item in preview["tickets"]] != ["api", "data", "ui"]
-        or preview["tickets"][-1] != UI
+        or preview["tickets"]
+        != [
+            *[
+                dict(
+                    id=name,
+                    type="Task",
+                    title="Local change",
+                    outcome="Deliver the approved plan",
+                    target="local/source",
+                    pr=name,
+                    base="main",
+                    push_target="local/source",
+                    required_checks=[],
+                    depends_on=[],
+                )
+                for name in ("api", "data")
+            ],
+            UI,
+        ]
     ):
         raise ValueError("Expected the exact scripted page count exercise")
-    return preview
 
 
 def configure(env: Environment, run: str | None, python: Path | None) -> None:
@@ -93,6 +114,25 @@ def report(env: Environment, run: str) -> JsonObject:
             "loopback GitHub and Jira",
         ],
     )
+
+
+def check_change(repo: Path, start: str, head: str, identity: str) -> None:
+    """Check the committed effect independently of the tool or worker's success claim."""
+
+    def read(*args: str) -> str:
+        return git_transfer.git(repo, *args).decode().strip()
+
+    if (
+        read("rev-parse", UI["branch"]) != head
+        or read("show", "-s", "--format=%P", head) != start
+        or read("diff", "--name-status", start, head) != "A\tpage.txt"
+        or read("ls-tree", head, "page.txt").split()[0] != "100644"
+        or read("show", "-s", "--format=%B", head)
+        != "ENG-1 Show the page count\n\nCo-authored with agentworks AI agents"
+        + f"\n\nSigned-off-by: Local Developer <{identity}>"
+        or git_transfer.git(repo, "show", head + ":page.txt") != b"Page 1 of 2\n"
+    ):
+        raise ValueError("Expected one tested page count commit on the latest merge")
 
 
 class Delivery:
@@ -147,10 +187,14 @@ class Delivery:
             raise ValueError("Confirm ENG-1 and its developer assignment")
         return issue
 
-    def implement(self) -> JsonObject:
+    def new_issue(self) -> JsonObject:
         issue = self.jira("get")
         if issue["status"] != "Open" or issue["links"]:
             raise ValueError("Confirm a new open exercise")
+        return issue
+
+    def implement(self) -> JsonObject:
+        issue = self.new_issue()
         start = self.git("ls-remote", "origin", "refs/heads/main").split()[0]
         self.git("fetch", "--no-tags", "origin", "main")
         self.git("worktree", "add", "-b", UI["branch"], str(self.tree), start)
@@ -196,8 +240,10 @@ class Delivery:
             "Co-authored with agentworks AI agents",
         )
         head = self.git("rev-parse", UI["branch"])
-        if self.git("show", head + ":page.txt") != "Page 1 of 2":
-            raise ValueError("Unexpected page count")
+        return self.complete(self.env.source, start, head)
+
+    def complete(self, repo: Path, start: str, head: str) -> JsonObject:
+        check_change(repo, start, head, self.env.identity)
         changed = self.jira("transition", "In Progress")
         return dict(
             key=UI["key"],
@@ -217,28 +263,13 @@ class Delivery:
             regression="check page.txt",
         )
 
-    def verify(self) -> JsonObject:
+    def verify(self, repo: Path | None = None) -> JsonObject:
         self.check()
         change = self.node["implementation"]
         start, head = change["start"], change["tested"]
-        if (
-            self.git("rev-parse", UI["branch"]) != head
-            or self.git("ls-remote", "origin", "refs/heads/main").split()[0] != start
-            or self.git("show", "-s", "--format=%P", head) != start
-            or self.git("diff", "--name-status", start, head) != "A\tpage.txt"
-            or self.git("ls-tree", head, "page.txt").split()[0] != "100644"
-            or self.git("show", "-s", "--format=%B", head)
-            != "ENG-1 Show the page count\n\nCo-authored with agentworks AI agents"
-            + f"\n\nSigned-off-by: Local Developer <{self.env.identity}>"
-            or subprocess.check_output(
-                ["git", "--no-replace-objects", "show", head + ":page.txt"],
-                cwd=self.env.source,
-                env=self.env.env,
-                timeout=5,
-            )
-            != b"Page 1 of 2\n"
-        ):
-            raise ValueError("Expected one tested page count commit on the latest merge")
+        if self.git("ls-remote", "origin", "refs/heads/main").split()[0] != start:
+            raise ValueError("Expected the latest prerequisite merge")
+        check_change(repo or self.env.source, start, head, self.env.identity)
         return dict(
             key=UI["key"],
             start=head,

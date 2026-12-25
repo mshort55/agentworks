@@ -94,7 +94,7 @@ def preview(env: Environment, selection: LocalSelection) -> JsonObject:
         item.get("push_remote", "origin") != "origin" for item in tickets
     ):
         raise ValueError("Reconcile tickets with the selected local destinations")
-    return dict(
+    scope: JsonObject = dict(
         authority="Submitting authorizes unattended Automated implementation, publication and review within this local selection.",
         files=files,
         worker=selection["worker"],
@@ -103,6 +103,13 @@ def preview(env: Environment, selection: LocalSelection) -> JsonObject:
         tickets=tickets,
         digest=digest,
     )
+    if selection["worker"]["name"] == "openshell":
+        from tools.local_delivery import validate_scope
+        from tools.local_openshell import substitutions
+
+        validate_scope(scope, digest)
+        scope["substitutions"] = substitutions()
+    return scope
 
 
 class VersionConflict(Exception):
@@ -368,6 +375,20 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
             for ticket, node in receipt["issues"].items():
+                if (
+                    request["selection"]["worker"]["name"] == "openshell"
+                    and ticket == "ui"
+                    and node.get("released")
+                ):
+                    if node["status"] == "waiting":
+                        blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
+                    elif node["status"] == "running":
+                        blocker = "OpenShell delivery in progress or interrupted."
+                        action = "Inspect sandbox activity and service history before any further action."
+                    else:
+                        blocker = "Waiting for the next OpenShell delivery step."
+                        action = "Request progress to continue the approved exercise."
+                    break
                 if scripted_ui(request, ticket) and node.get("released"):
                     if node.get("status") == "waiting":
                         blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]

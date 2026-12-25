@@ -306,6 +306,9 @@ class Environment:
         with self.locked(shared=operation in ("status", "logs")):
             if operation in ("stop", "refresh", "reset", "remove"):
                 local_daemon.stop(self)
+                from tools.local_retirement import require_retirement
+
+                require_retirement(self.root / "sandboxes", self.database)
             result = self._operate(operation)
             if operation in ("start", "refresh") and result["ready"] and self.database.exists():
                 local_daemon.start(self)
@@ -489,7 +492,7 @@ def main(argv: list[str]) -> None:
             command.add_argument(
                 "--worker",
                 default="reduced",
-                help="Local worker to bind to this run (available by default: reduced)",
+                help="Bind this run to reduced (default) or openshell (requires private openshell.json and the reviewed delivery.json fixture)",
             )
             command.add_argument("--plan", default="plan.md")
             command.add_argument("--tickets", default="tickets.json")

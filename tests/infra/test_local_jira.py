@@ -2,10 +2,13 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from tools import ROOT
 from tools.local import Environment, snapshot
@@ -32,7 +35,15 @@ def jira(local: Environment, *args: str, fails: bool = False) -> dict[str, Any]:
     return json.loads(result.stdout)
 
 
-def test_create_and_reopen_through_mcp(tmp_path: Path) -> None:
+def test_create_and_reopen_through_mcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Check the environment passed to both the preflight and the actual server.
+    python = shlex.quote(os.environ["AGENTWORKS_JIRA_PYTHON"])
+    wrapper = tmp_path / "check-env"
+    wrapper.write_text(
+        f'#!/bin/sh\n[ "$FASTMCP_CHECK_FOR_UPDATES" = off ] || exit 2\nexec {python} "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    monkeypatch.setenv("AGENTWORKS_JIRA_PYTHON", str(wrapper))
     local = checkout(tmp_path / "checkout")
     created = jira(local, "create", "Fix regression")
     issue = jira(local, "get", created["key"])
