@@ -36,11 +36,15 @@ def interrupt(env: Environment, digest: str) -> None:
                 assert coordinator.poll() is None and time.monotonic() < deadline, before
                 time.sleep(0.1)
             assert [e["kind"] for e in before["observations"]] == [
+                "notification",
                 "start",
                 "sandbox",
                 "retired",
                 "exit",
             ]
+            assert {e["execution"] for e in before["observations"]} == {
+                before["receipt"]["execution"]
+            }
             assert before["observations"][-1]["code"] == 0
             local(env.worktree, "progress")
             assert store.inspect(digest) == before
@@ -173,6 +177,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
         barrier.rename(env.root / "released")
         released = client(repo, "inspect", digest)
         assert not any(e.get("ticket") == "ui" for e in released["observations"])
+        assert not any(e["kind"] == "claim" and e["ticket"] == "ui" for e in released["attempts"])
         mark("released ticket interrupted before claim")
     try:
         local(repo, "resume")
