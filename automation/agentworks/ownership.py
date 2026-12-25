@@ -7,6 +7,7 @@ import re
 import secrets
 from typing import TYPE_CHECKING
 
+from . import results
 from .contracts import is_object
 from .github import Repository
 from .intake import strings
@@ -63,6 +64,25 @@ def prepare_publisher(config: Config, execution: str, stage: str) -> None:
         repo.put(index(execution, publisher=True), prelaunch(execution))
         if stage in REPLY_STAGES:
             repo.put(writer_index(execution, "reply"), prelaunch(execution))
+
+
+def claim(
+    config: Config, record: JsonObject, execution: str, attempt: str, *, task: str | None = None
+) -> None:
+    """Bind the writer reservations and history to the same running attempt."""
+    stage = task or record["stage"]
+    prepare_publisher(config, execution, stage)
+    record.update(status="running", execution=execution, attempt=attempt)
+    if task is not None:
+        record["checks"]["task"] = task
+    record["history"].append(
+        dict(
+            at=results.timestamp(),
+            started=execution,
+            stage=stage,
+            recovery=record.get("recovery", False) if task else record["recovery"],
+        )
+    )
 
 
 def reserve(workspace: Workspace, execution: str, role: str) -> str:

@@ -405,16 +405,7 @@ def advance(
         if fresh:
             record["sandbox"] = ownership.reserve(workspace, execution, "coding")
         attempt = os.environ["GITHUB_RUN_ID"] + "/attempts/" + os.environ["GITHUB_RUN_ATTEMPT"]
-        ownership.prepare_publisher(config, execution, record["stage"])
-        record.update(status="running", execution=execution, attempt=attempt)
-        record["history"].append(
-            dict(
-                at=results.timestamp(),
-                started=execution,
-                stage=record["stage"],
-                recovery=record["recovery"],
-            )
-        )
+        ownership.claim(config, record, execution, attempt)
         claim = json.dumps(record).encode()
         repo.put(path, claim, sha)
         try:
