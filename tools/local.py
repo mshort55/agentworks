@@ -441,6 +441,8 @@ def display(result: dict[str, Any]) -> None:
     for run, activity in result.get("openshell", {}).items():
         print(f"OpenShell {run}  observed {activity['observed']} sandboxes")
         print("  Pending retirement among observed sandboxes  " + (", ".join(activity["pending_retirement"]) or "none"))
+        if error := activity.get("selection_error"):
+            print("  " + error)
         print("  " + ", ".join(activity["substitutions"]))
     if unresolved := result.get("unresolved_sandboxes"):
         print("OpenShell retirement uncertain for local reservations  " + ", ".join(unresolved))

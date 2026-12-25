@@ -206,3 +206,34 @@ def test_lost_reply_after_retirement_keeps_prior_observations_distinct(tmp_path:
     report = text_status(repo)
     assert "Pending retirement  none" not in report
     assert "observed 3 sandboxes" in report and active["name"] in report
+
+
+def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: Path) -> None:
+    env, healthy = selected(tmp_path)
+    repo = env.worktree
+    client(repo, "progress")
+    before = client(repo, "status")["openshell"][healthy]
+    commands = (tmp_path / "commands").read_bytes()
+    store = Store(env.database)
+    damaged: dict[str, str] = {}
+    for number, request in enumerate((None, {"selection": {}}, {"selection": {"worker": None}})):
+        run = str(number) * 64
+        receipt = dict(stage="queued", status="queued", run=run)
+        store.create_once(f"runs/{run}.json", json.dumps(receipt).encode())
+        if request:
+            store.create_once(f"requests/{run}.json", json.dumps(request).encode())
+        sandbox = f"22a8880f-c503-4373-819b-e0350e07775{number}"
+        store.observe(run, dict(kind="sandbox", name=f"aw-{number:016x}", sandbox=sandbox))
+        damaged[run] = sandbox
+    status = client(repo, "status")["openshell"]
+    assert status[healthy] == before
+    report = text_status(repo)
+    for run, sandbox in damaged.items():
+        assert status[run]["pending_retirement"] == [sandbox]
+        assert status[run]["selection_error"] in report and sandbox in report
+    client(repo, "progress", status=1)
+    for run in damaged:
+        view = client(repo, "inspect", run)
+        assert "submission" in view["blocker"].lower()
+        assert not any(e["kind"] in ("claim", "dispatch") for e in view["attempts"])
+    assert (tmp_path / "commands").read_bytes() == commands
