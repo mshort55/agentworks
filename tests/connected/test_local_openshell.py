@@ -3,7 +3,6 @@
 import json
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from agentworks.contracts import JsonObject
@@ -92,16 +91,27 @@ def test_exact_change_required_after_worker_success(tmp_path: Path, effect: str)
 def test_host_shutdown_needs_exact_sandbox_retirement() -> None:
     before: JsonObject = dict(kind="sandbox", execution="first", role="validate", sandbox="box")
     after = dict(before, kind="retired")
-    proof = dict(execution="first")
-    with patch("tools.local_recovery.shutdown", return_value=(proof, "done")):
-        for activity in (
-            [],
-            [before],
-            [before, dict(after, sandbox="another")],
-            [before, after, after],
-        ):
-            assert not local_openshell.shutdown(dict(observations=activity))[0]
-        assert local_openshell.shutdown(dict(observations=[before, after]))[0] == proof
+    receipt = dict(run="run", revision="run", execution="first", attempt="first", dispatched="first")
+    process = dict(
+        run="run", revision="run", execution="first", stage="validate", ticket="", pid=42, observer="host"
+    )
+    start = dict(process, kind="start")
+    exited = dict(process, kind="exit")
+    progress = [
+        dict(execution="first", ticket="", kind="claim"),
+        dict(execution="first", ticket="", kind="dispatch"),
+        dict(process, kind="shutdown"),
+    ]
+    view = dict(receipt=receipt, progress=progress)
+    for activity in (
+        [],
+        [before],
+        [before, dict(after, sandbox="another")],
+        [before, after, after],
+    ):
+        assert not local_openshell.shutdown(dict(view, observations=[start, *activity, exited]))[0]
+    complete = dict(view, observations=[start, before, after, exited])
+    assert local_openshell.shutdown(complete)[0] == dict(process, attempt="first")
 
 
 @pytest.mark.parametrize(
