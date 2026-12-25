@@ -192,8 +192,12 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
                     if event["kind"] == "sandbox" and event["ticket"] == "ui":
                         status = client(repo, "status")
                         assert "OpenShell" not in status["unavailable"]
-                        assert status["openshell"][digest]["substitutions"] == preview["substitutions"]
-                        (root / f"status-{event['sandbox']}.json").write_text(json.dumps(status, indent=2))
+                        assert (
+                            status["openshell"][digest]["substitutions"] == preview["substitutions"]
+                        )
+                        (root / f"status-{event['sandbox']}.json").write_text(
+                            json.dumps(status, indent=2)
+                        )
                 count = len(view["observations"])
             if view["receipt"]["issues"]["ui"]["status"] == "waiting":
                 break

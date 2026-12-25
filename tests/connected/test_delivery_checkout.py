@@ -74,10 +74,19 @@ exec "$@"
     token = tmp_path / ".config/openshell/gateways/test/oidc_token.json"
     token.parent.mkdir(parents=True)
     token.write_text(
-        json.dumps(dict(client_credentials=True, client_id="test", issuer="test", expires_at=int(time.time())+300))
+        json.dumps(
+            dict(
+                client_credentials=True,
+                client_id="test",
+                issuer="test",
+                expires_at=int(time.time()) + 300,
+            )
+        )
     )
     config = cast(Config, dict(gateway="test", client_id="test", issuer="test"))
-    workspace = gateway.Workspace([str(executable)], openshell.private_env(str(tmp_path), "test"), config)
+    workspace = gateway.Workspace(
+        [str(executable)], openshell.private_env(str(tmp_path), "test"), config
+    )
     guided = Path(__file__).parents[2] / "skills/agentworks-guided"
     with patch.object(agentworks, "__path__", [*agentworks.__path__, str(guided)]):
         if change in ("empty", "reverted"):

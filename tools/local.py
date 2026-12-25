@@ -317,7 +317,9 @@ class Environment:
                 if observed:
                     result["openshell"] = observed
                     result["unavailable"] = [
-                        name for name in result["unavailable"] if name not in ("Docker", "OpenShell")
+                        name
+                        for name in result["unavailable"]
+                        if name not in ("Docker", "OpenShell")
                     ]
                     result["substitutions"]["worker"] = (
                         "OpenShell activity recorded alongside the reduced worker. "

@@ -374,8 +374,13 @@ if [ "$1 $2" = "sandbox get" ]; then cat state.json; fi
     )
     cli.chmod(0o700)
     gateway = Gateway(
-        [str(cli)], image, tmp_path / "policy", "test", tmp_path,
-        dict(ENV, HOME=str(tmp_path)), docker=str(cli),
+        [str(cli)],
+        image,
+        tmp_path / "policy",
+        "test",
+        tmp_path,
+        dict(ENV, HOME=str(tmp_path)),
+        docker=str(cli),
     )
     sandbox = Sandbox(gateway, "publisher", "saved", "marker", tmp_path, {})
     state = dict(

@@ -39,7 +39,8 @@ def activity(env: Environment) -> JsonObject:
     observed: JsonObject = {}
     for run in store.runs():
         view = store.inspect(run)
-        if (view["request"] or {}).get("selection", {}).get("worker", {}).get("name") != "openshell":
+        request: JsonObject = view["request"] or {}
+        if request.get("selection", {}).get("worker", {}).get("name") != "openshell":
             continue
         launches = [event for event in view["observations"] if event["kind"] == "sandbox"]
         if launches:

@@ -8,7 +8,6 @@ import pytest
 
 from tools import ROOT, local_page
 
-
 PAGE_DIFF = """diff --git a/page.txt b/page.txt
 new file mode 100644
 --- /dev/null

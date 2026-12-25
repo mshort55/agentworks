@@ -91,9 +91,17 @@ def test_exact_change_required_after_worker_success(tmp_path: Path, effect: str)
 def test_host_shutdown_needs_exact_sandbox_retirement() -> None:
     before: JsonObject = dict(kind="sandbox", execution="first", role="validate", sandbox="box")
     after = dict(before, kind="retired")
-    receipt = dict(run="run", revision="run", execution="first", attempt="first", dispatched="first")
+    receipt = dict(
+        run="run", revision="run", execution="first", attempt="first", dispatched="first"
+    )
     process = dict(
-        run="run", revision="run", execution="first", stage="validate", ticket="", pid=42, observer="host"
+        run="run",
+        revision="run",
+        execution="first",
+        stage="validate",
+        ticket="",
+        pid=42,
+        observer="host",
     )
     start = dict(process, kind="start")
     exited = dict(process, kind="exit")
