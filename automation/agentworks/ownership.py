@@ -7,6 +7,7 @@ import re
 import secrets
 from typing import TYPE_CHECKING
 
+from . import results
 from .contracts import is_object
 from .github import Repository
 from .intake import strings
@@ -40,8 +41,16 @@ def index(execution: object, *, publisher: bool = False) -> str:
     return f"sandboxes/{directory}/{execution}.json"
 
 
-PUBLISHING = ("draft", "review-post", "publish-fix")
+REPLY_STAGES = ("review-post", "publish-fix")
+PUBLISHING = ("draft", *REPLY_STAGES)
+RESTORE_REPLY = "Restore the reply reservation and sandbox index before Retry."
 RESTORE_PUBLISHER = "Restore the publisher reservation and sandbox index before Retry."
+
+
+def writer_index(execution: str, role: str) -> str:
+    if role == "publisher":
+        return index(execution, publisher=True)
+    return f"sandboxes/replies/{execution}.json"
 
 
 def prelaunch(execution: str) -> bytes:
@@ -49,9 +58,31 @@ def prelaunch(execution: str) -> bytes:
 
 
 def prepare_publisher(config: Config, execution: str, stage: str) -> None:
-    """Record that no publisher has started before saving a running claim."""
+    """Record which writers have not started before saving a running claim."""
     if stage in PUBLISHING:
-        Repository(config["owner"]).put(index(execution, publisher=True), prelaunch(execution))
+        repo = Repository(config["owner"])
+        repo.put(index(execution, publisher=True), prelaunch(execution))
+        if stage in REPLY_STAGES:
+            repo.put(writer_index(execution, "reply"), prelaunch(execution))
+
+
+def claim(
+    config: Config, record: JsonObject, execution: str, attempt: str, *, task: str | None = None
+) -> None:
+    """Bind the writer reservations and history to the same running attempt."""
+    stage = task or record["stage"]
+    prepare_publisher(config, execution, stage)
+    record.update(status="running", execution=execution, attempt=attempt)
+    if task is not None:
+        record["checks"]["task"] = task
+    record["history"].append(
+        dict(
+            at=results.timestamp(),
+            started=execution,
+            stage=stage,
+            recovery=record.get("recovery", False) if task else record["recovery"],
+        )
+    )
 
 
 def reserve(workspace: Workspace, execution: str, role: str) -> str:
@@ -111,7 +142,7 @@ def reservations(config: Config, execution: str) -> list[JsonObject]:
     return records
 
 
-def publication(node: JsonObject) -> bool:
+def execution_stage(node: JsonObject) -> str:
     stage = node["stage"]
     if stage == "checks":
         stage = node.get("checks", {}).get("task")
@@ -119,39 +150,42 @@ def publication(node: JsonObject) -> bool:
     if node.get("status") == "queued":
         for entry in reversed(node.get("history", [])):
             if entry.get("started") == node["execution"]:
-                return entry.get("stage", stage) in PUBLISHING
-    return stage in PUBLISHING
-
-
-def attempted_publisher(claim: JsonObject) -> bool:
-    return claim["role"] == "publisher" and claim["attempted"]
+                return entry.get("stage", stage)
+    return stage
 
 
 def for_retirement(config: Config, node: JsonObject) -> list[JsonObject]:
     execution = node["execution"]
     claims = reservations(config, execution)
-    names = [c["name"] for c in claims if attempted_publisher(c)]
-    saved, _ = Repository(config["owner"]).read(index(execution, publisher=True))
-    if saved is None:
-        # Legacy executions can still retire a known publisher. Silence proves nothing.
-        if not names and publication(node):
-            raise ValueError(RESTORE_PUBLISHER)
-    else:
-        expected = json.dumps(names[0]).encode() if names else prelaunch(execution)
-        if saved != expected:
-            raise ValueError(RESTORE_PUBLISHER)
-    if len(names) > 1:
-        raise ValueError(RESTORE_PUBLISHER)
+    repo = Repository(config["owner"])
+    stage = execution_stage(node)
+    for role, error in (("publisher", RESTORE_PUBLISHER), ("reply", RESTORE_REPLY)):
+        names = [c["name"] for c in claims if c["role"] == role and c["attempted"]]
+        if role == "reply" and stage not in REPLY_STAGES and not names:
+            continue
+        saved, _ = repo.read(writer_index(execution, role))
+        if saved is None:
+            # Legacy executions can still retire a known writer. Silence proves nothing.
+            if not names and stage in PUBLISHING:
+                raise ValueError(error)
+        else:
+            expected = json.dumps(names[0]).encode() if names else prelaunch(execution)
+            if saved != expected:
+                raise ValueError(error)
+        if len(names) > 1:
+            raise ValueError(error)
     return claims
 
 
-def publisher_to_retire(config: Config, node: JsonObject) -> str | None:
-    """Require consistent launch history before replacing a publishing execution."""
-    if publication(node):
-        for claim in for_retirement(config, node):
-            if attempted_publisher(claim):
-                return claim["name"]
-    return None
+def writers_to_retire(config: Config, node: JsonObject) -> list[str]:
+    """A review can post a reply even when the tested head needs no push."""
+    if execution_stage(node) not in PUBLISHING:
+        return []
+    return [
+        claim["name"]
+        for claim in for_retirement(config, node)
+        if claim["attempted"] and claim["role"] in ("publisher", "reply")
+    ]
 
 
 def by_execution(workspace: Workspace, execution: str) -> list[str]:
@@ -164,12 +198,12 @@ def start(workspace: Workspace, name: str) -> JsonObject:
     saved, sha = read(repo, workspace.config, name)
     if saved["attempted"] or saved["id"] is not None:
         raise ValueError("Reconcile the previous sandbox creation before retrying")
-    if saved["role"] == "publisher":
-        # Only the first publisher may replace this execution's pre-launch record.
-        key = index(saved["execution"], publisher=True)
+    if saved["role"] in ("publisher", "reply"):
+        # Only the first writer of this role may replace its pre-launch record.
+        key = writer_index(saved["execution"], saved["role"])
         raw, token = repo.read(key)
         if not token or raw != prelaunch(saved["execution"]):
-            raise ValueError(RESTORE_PUBLISHER)
+            raise ValueError(RESTORE_REPLY if saved["role"] == "reply" else RESTORE_PUBLISHER)
         repo.put(key, json.dumps(name).encode(), token)
     saved["attempted"] = True
     repo.put(path(name), json.dumps(saved).encode(), sha)

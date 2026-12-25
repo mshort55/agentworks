@@ -26,6 +26,8 @@ class Worker:
     inputs: Callable[[Environment], str]
     execute: Callable[[Environment, JsonObject, str, JsonObject], AbstractContextManager[bytes]]
     shutdown: Callable[[JsonObject], tuple[JsonObject | None, str]]
+    scripted_clients: bool = False
+    openshell: bool = False
 
 
 class ScriptedWorkerStopped(ValueError):
@@ -103,9 +105,12 @@ def hold(env: Environment, point: str) -> None:
 # Only trusted candidate code registers workers. Requests never specify executable paths.
 WORKERS = {
     "openshell": Worker(
-        local_openshell.inputs, partial(execute, openshell=True), local_openshell.shutdown
+        local_openshell.inputs,
+        partial(execute, openshell=True),
+        local_openshell.shutdown,
+        openshell=True,
     ),
-    "reduced": Worker(lambda env: "host", execute, local_recovery.shutdown),
+    "reduced": Worker(lambda env: "host", execute, local_recovery.shutdown, scripted_clients=True),
 }
 
 
@@ -119,12 +124,18 @@ def pin(env: Environment, name: str) -> WorkerPin:
     return WorkerPin(name=name, inputs=resolve(name).inputs(env))
 
 
+def selected(request: JsonObject) -> Worker | None:
+    """A saved request may outlive the candidate that supplied its worker."""
+    return WORKERS.get(request["selection"]["worker"]["name"])
+
+
 def scripted_ui(request: JsonObject, ticket: str) -> bool:
     selection = request["selection"]
     return (
         ticket == "ui"
         and selection.get("tickets") == "delivery.json"
-        and selection["worker"]["name"] == "reduced"
+        and (worker := selected(request)) is not None
+        and worker.scripted_clients
     )
 
 

@@ -327,13 +327,17 @@ def test_receive_preserves_existing_product(tmp_path: Path, populated: bool) -> 
         assert not list(product.iterdir())
 
 
+def relay_paths(attempt: Transfer, root: Path) -> tuple[list[str], list[str], Path]:
+    source = ["env", "--chdir=" + str(attempt.coding)]
+    publisher = ["env", "--chdir=" + str(attempt.publisher)]
+    return source, publisher, root / "published"
+
+
 def test_local_relay_returns_only_verified_publisher_work(tmp_path: Path) -> None:
     from tools.local_transfer import transfer as relay
 
     attempt = Transfer(tmp_path)
-    source = ["env", "--chdir=" + str(attempt.coding)]
-    publisher = ["env", "--chdir=" + str(attempt.publisher)]
-    destination = tmp_path / "published"
+    source, publisher, destination = relay_paths(attempt, tmp_path)
     with pytest.raises(ValueError, match="separate publisher"):
         relay(source, source, attempt.permission, destination)
     assert not destination.exists()
@@ -348,9 +352,7 @@ def test_local_relay_rejects_altered_checkout_before_import(tmp_path: Path) -> N
     from tools.local_transfer import transfer as relay
 
     attempt = Transfer(tmp_path)
-    source = ["env", "--chdir=" + str(attempt.coding)]
-    publisher = ["env", "--chdir=" + str(attempt.publisher)]
-    destination = tmp_path / "published"
+    source, publisher, destination = relay_paths(attempt, tmp_path)
     (attempt.source / "pages.py").write_text("untested\n")
     with pytest.raises(subprocess.CalledProcessError):
         relay(source, publisher, attempt.permission, destination)
@@ -360,12 +362,28 @@ def test_local_relay_rejects_altered_checkout_before_import(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("field", ["owner", "id"])
 def test_local_sandbox_preserves_uncertain_owner(tmp_path: Path, field: str) -> None:
-    from unittest.mock import patch
-
     from tools.local_sandbox import Gateway, Sandbox
 
     image = "fixture@sha256:" + "a" * 64
-    gateway = Gateway(["unused"], image, tmp_path / "policy", "test", tmp_path, ENV)
+    cli = tmp_path / "service"
+    cli.write_text(
+        """#!/bin/sh
+set -eu
+cd "$HOME"
+echo "$*" >> requests
+if [ "$1 $2" = "sandbox get" ]; then cat state.json; fi
+"""
+    )
+    cli.chmod(0o700)
+    gateway = Gateway(
+        [str(cli)],
+        image,
+        tmp_path / "policy",
+        "test",
+        tmp_path,
+        dict(ENV, HOME=str(tmp_path)),
+        docker=str(cli),
+    )
     sandbox = Sandbox(gateway, "publisher", "saved", "marker", tmp_path, {})
     state = dict(
         name=sandbox.name,
@@ -373,11 +391,11 @@ def test_local_sandbox_preserves_uncertain_owner(tmp_path: Path, field: str) -> 
         id="other" if field == "id" else sandbox.id,
         annotations=dict(agentworks="other" if field == "owner" else sandbox.owner, image=image),
     )
-    with (
-        patch.object(Gateway, "engine", return_value=""),
-        patch.object(Gateway, "read", return_value=state),
-        patch("subprocess.run") as delete,
-        pytest.raises(ValueError, match="Uncertain sandbox ownership"),
-    ):
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="Uncertain sandbox ownership"):
         sandbox.delete()
-    delete.assert_not_called()
+    requests = (tmp_path / "requests").read_text().splitlines()
+    assert "sandbox get publisher -o json" in requests
+    assert "ps -aq --no-trunc --filter label=openshell.ai/sandbox-id=saved" in requests
+    assert "volume ls -q --filter label=openshell.ai/sandbox-id=saved" in requests
+    assert not any("delete" in request.split() for request in requests)

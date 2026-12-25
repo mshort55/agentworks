@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import signal
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import lru_cache
 from hashlib import file_digest, sha256
@@ -28,6 +28,31 @@ def substitutions() -> list[str]:
         "host gh and Jira MCP clients in private loopback networks",
         "scripted verification and review, no inference or hosted effects",
     ]
+
+
+def activity(env: Environment) -> JsonObject:
+    """Read recorded worker activity without contacting a gateway or starting work."""
+    from tools.local_retirement import confirmed
+    from tools.local_run import Store
+
+    store = Store(env.database)
+    observed: JsonObject = {}
+    for run in store.runs():
+        view = store.inspect(run)
+        request: JsonObject = view["request"] or {}
+        if request.get("selection", {}).get("worker", {}).get("name") != "openshell":
+            continue
+        launches = [event for event in view["observations"] if event["kind"] == "sandbox"]
+        if launches:
+            pending = [
+                event["sandbox"]
+                for event in launches
+                if not confirmed(env.root / "sandboxes", event["name"], event["sandbox"])
+            ]
+            observed[run] = dict(
+                observed=len(launches), pending_retirement=pending, substitutions=substitutions()
+            )
+    return observed
 
 
 def settings(env: Environment) -> JsonObject:
@@ -61,9 +86,15 @@ def digest(path: Path, _version: tuple[int, ...]) -> str:
 
 
 def inputs(env: Environment) -> str:
-    config = settings(env)
+    return fingerprint(settings(env))
+
+
+def fingerprint(config: JsonObject, policy: bytes | None = None) -> str:
     digests: dict[str, str] = {}
     for key in ("policy", "cli", "jira_python"):
+        if key == "policy" and policy is not None:
+            digests[key] = sha256(policy).hexdigest()
+            continue
         path = Path(config[key])
         stat = path.stat()
         digests[key] = digest(
@@ -72,7 +103,7 @@ def inputs(env: Environment) -> str:
     return sha256(json.dumps([config, digests], sort_keys=True).encode()).hexdigest()
 
 
-def gateway(env: Environment, config: JsonObject) -> Gateway:
+def gateway(env: Environment, config: JsonObject, authorize: Callable[[bytes], None]) -> Gateway:
     home = config["home"]
     return Gateway(
         [config["cli"], "-g", config["gateway"], "--workspace", "default"],
@@ -91,6 +122,7 @@ def gateway(env: Environment, config: JsonObject) -> Gateway:
             DOCKER_CONFIG=config["docker"],
             DOCKER_HOST="unix:///var/run/docker.sock",
         ),
+        authorize=authorize,
     )
 
 
@@ -229,16 +261,22 @@ def permission(start: str, head: str) -> JsonObject:
 
 def perform(task: JsonObject) -> None:
     from tools import local_codex, local_effects
-    from tools.local_delivery import UI, Delivery, scope
+    from tools.local_delivery import Delivery, scope
     from tools.local_jira import timeout
 
     env = Environment(Path(task["worktree"]), inherited_lease=task["lease"])
     result = task["identity"]
     ticket, stage, run = task["ticket"], result["stage"], result["run"]
     config = settings(env)
-    service = gateway(env, config)
-    scope(env, run)
-    local_effects.Claim(run=run, ticket=ticket, execution=result["execution"]).recheck(env)
+    approved = scope(env, run)["worker"]["inputs"]
+    claim = local_effects.Claim(run=run, ticket=ticket, execution=result["execution"])
+    claim.recheck(env)
+
+    def authorize(policy: bytes) -> None:
+        require(fingerprint(config, policy) == approved, "Approved worker inputs changed")
+        claim.recheck(env)
+
+    service = gateway(env, config, authorize)
     if ticket != "ui":
         with launch(task, service, ticket or stage) as box:
             reply = box.run(
@@ -252,26 +290,25 @@ def perform(task: JsonObject) -> None:
     worker.check()
     repo = env.root / "implementation.git"
     if stage == "implement":
-        start = worker.git("ls-remote", "origin", "refs/heads/main").split()[0]
+        start = worker.base_head()
         with launch(task, service, stage) as source:
             head, client = implement(env, source, start, repo)
         # The client process never needs to reach the gateway after this point.
         local_codex.isolate()
         signal.signal(signal.SIGALRM, timeout)
-        issue = worker.new_issue()
-        worker.store.observe(
-            run, dict(kind="codex", execution=worker.execution, adapter=issue["client"], **client)
+        result.update(
+            outcome="complete", evidence=worker.accept_implementation(repo, start, head, client)
         )
-        result.update(outcome="complete", evidence=worker.complete(repo, start, head))
         return
 
     verified = worker.verify(repo)
     destination = env.root / "publisher.git"
-    start, head = worker.node["implementation"]["start"], verified["tested"]
+    start, head = worker.implementation_start, verified["tested"]
     with launch(task, service, stage) as source:
         checkout(source, env.remote if stage == "review" else repo, head, env.identity)
         require(source.run("cat", "product/page.txt") == b"Page 1 of 2\n", "Incorrect page count")
         if stage == "draft":
+            worker.check()
             with launch(task, service, "publisher") as publisher:
                 worker.check()
                 source.verify()
@@ -283,27 +320,14 @@ def perform(task: JsonObject) -> None:
                     env=service.env,
                 )
                 require(received == head, "Unexpected transferred commit")
-                worker.verify(destination)
-                worker.store.observe(
-                    run,
-                    dict(
-                        kind="transfer",
-                        execution=worker.execution,
-                        source=source.id,
-                        publisher=publisher.id,
-                        tested=head,
-                        tree=worker.git("-C", str(destination), "rev-parse", "HEAD^{tree}"),
-                    ),
-                )
+                worker.confirm_transfer(destination, source.id, publisher.id)
     if stage == "verify":
         result.update(outcome="complete", evidence=verified)
         return
     local_codex.isolate()
     signal.signal(signal.SIGALRM, timeout)
     if stage == "draft":
-        worker.git("fetch", "--no-tags", str(destination), UI["branch"])
-        worker.git("worktree", "add", "-b", UI["branch"], str(worker.tree), "FETCH_HEAD")
-        result.update(outcome="complete", evidence=worker.publish())
+        result.update(outcome="complete", evidence=worker.publish_transfer(destination))
     elif stage == "review":
         result.update(outcome="wait", evidence=worker.review())
     else:

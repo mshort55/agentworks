@@ -1,8 +1,13 @@
 # Can the local gateway run the worker?
 
-**Local OpenShell execution remains unverified.** Use a developer-owned Docker
-gateway independently of HyperShell. The [ARM64 worker](#build-the-arm64-development-worker)
-is for development. The [release trial](#smallest-real-trial-once-authorized)
+A provider-free trial ran the [ARM64 development worker](#build-the-arm64-development-worker)
+on a private Docker gateway independently of HyperShell. It used controlled Codex
+responses and local GitHub and Jira substitutes. Run `agentworks local status`
+to see the reduced environment's readiness, recorded OpenShell activity by run
+and any sandboxes awaiting retirement evidence. Status reads local records
+without probing the current gateway or granting permission to start new work.
+
+The [release trial](#smallest-real-trial-once-authorized)
 requires an approved AMD64 worker and matching OpenShell components.
 
 ## Prepare the ARM64 development base

@@ -8,8 +8,15 @@ import pytest
 
 from tools import ROOT, local_page
 
+PAGE_DIFF = """diff --git a/page.txt b/page.txt
+new file mode 100644
+--- /dev/null
++++ b/page.txt
+@@ -0,0 +1 @@
++Page 1 of 2"""
 
-def turn(message: str = local_page.PATCH) -> list[dict[str, object]]:
+
+def turn(message: str = PAGE_DIFF) -> list[dict[str, object]]:
     return [
         dict(type="thread.started", thread_id=str(uuid4())),
         dict(type="turn.started"),
@@ -29,9 +36,16 @@ def test_pinned_loopback_source() -> None:
 
 def test_accept_one_message_with_known_metadata_warning() -> None:
     events = turn()
-    expected = events[0]["thread_id"], local_page.PATCH
+    expected = events[0]["thread_id"], PAGE_DIFF
     assert local_page.response(encode(events)) == expected
-    warning = dict(type="error", severity="warning", message=local_page.METADATA_WARNING)
+    warning = dict(
+        type="error",
+        severity="warning",
+        message=(
+            "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; "
+            "this can degrade performance and cause issues."
+        ),
+    )
     events.insert(1, dict(type="item.completed", item=warning))
     assert local_page.response(encode(events)) == expected
 
@@ -45,7 +59,7 @@ def test_completed_turn_cannot_hide_failed_tool() -> None:
 
 
 def test_reject_incomplete_or_changed_patch() -> None:
-    for events in ([], turn()[:-1], turn(""), turn(local_page.PATCH + "\n+extra"), turn() * 2):
+    for events in ([], turn()[:-1], turn(""), turn(PAGE_DIFF + "\n+extra"), turn() * 2):
         with pytest.raises(ValueError):
             local_page.response(encode(events))
 
@@ -58,17 +72,17 @@ def test_only_expected_file_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     before = local_page.snapshot()
     existing.write_text("after")
     with pytest.raises(ValueError, match="before applying"):
-        local_page.apply(before, local_page.PATCH, env)
+        local_page.apply(before, PAGE_DIFF, env)
     existing.write_text("before")
 
     def create(*args: object, **kwargs: object) -> None:
         (tmp_path / "page.txt").write_bytes(local_page.CONTENTS)
 
     with patch("subprocess.run", side_effect=create):
-        local_page.apply(before, local_page.PATCH, env)
+        local_page.apply(before, PAGE_DIFF, env)
     assert (tmp_path / "page.txt").read_bytes() == b"Page 1 of 2\n"
     with pytest.raises(ValueError, match="before applying"):
-        local_page.apply(local_page.snapshot(), local_page.PATCH, env)
+        local_page.apply(local_page.snapshot(), PAGE_DIFF, env)
 
 
 @pytest.mark.parametrize("fault", ["no-file", "wrong-file", "extra-file"])
@@ -89,4 +103,4 @@ def test_successful_apply_must_match_exact_changes(
         patch("subprocess.run", side_effect=mutation),
         pytest.raises(ValueError, match="Expected only the page count change"),
     ):
-        local_page.apply(before, local_page.PATCH, {})
+        local_page.apply(before, PAGE_DIFF, {})

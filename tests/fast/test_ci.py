@@ -21,6 +21,7 @@ def test_preview_separates_reviewed_nightly_groups(project: Path) -> None:
         "simulations": (
             "--case test_transfer.Transfer.test_publisher_receives_only_the_verified_commit_after_restart",
             "--case test_transfer.Transfer.test_retry_waits_for_failed_publisher_cleanup",
+            "--case test_transfer.Transfer.test_retry_waits_for_the_review_reply_even_without_a_publisher",
         ),
         "installation": ("--require tests/infra/test_installation.py",),
         "activation": (

@@ -5,7 +5,7 @@ import re
 import secrets
 import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +32,7 @@ class Gateway:
     evidence: Path
     env: dict[str, str]
     docker: str = "docker"
+    authorize: Callable[[bytes], None] | None = None
 
     def read(self, *args: str) -> JsonObject:
         return json.loads(
@@ -56,15 +57,18 @@ class Gateway:
         require(self.read("provider", "list")["providers"] == [], "Expected an empty gateway")
         entries = self.read("sandbox", "list")["sandboxes"]
         require(all(item["name"] != name for item in entries), "Sandbox already exists")
+        snapshot = self.policy.read_bytes()
+        expected = json.loads(snapshot)
+        # OpenShell adds its supervisor log directory to every policy.
+        expected["filesystem_policy"]["read_only"].append("/var/log")
+        if self.authorize is not None:
+            self.authorize(snapshot)
         path = self.evidence / name
         path.mkdir(mode=0o700, parents=True)
         owner = secrets.token_hex(16)
         (path / "owner").write_text(owner)
         policy = path / "requested.yaml"
-        policy.write_bytes(self.policy.read_bytes())
-        expected = json.loads(policy.read_bytes())
-        # OpenShell adds its supervisor log directory to every policy.
-        expected["filesystem_policy"]["read_only"].append("/var/log")
+        policy.write_bytes(snapshot)
         started = time.time()
         receipt = self.read(
             "sandbox",

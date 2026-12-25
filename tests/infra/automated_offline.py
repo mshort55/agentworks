@@ -116,6 +116,22 @@ def submitted(repo: Path) -> tuple[Environment, str]:
     return env, digest
 
 
+class Neighbor:
+    """An independent submission remains unchanged even after removing the active run."""
+
+    def __init__(self, active: Environment, path: Path) -> None:
+        self.env, self.digest = submitted(path)
+        self.receipt = client(path, "inspect", self.digest)
+        self.refs = git(self.env, self.env.remote, "show-ref")
+        assert active.identity != self.env.identity
+
+    def verify_and_remove(self) -> None:
+        assert client(self.env.worktree, "inspect", self.digest) == self.receipt
+        assert git(self.env, self.env.remote, "show-ref") == self.refs
+        assert not jira_writes(self.env) and not run(self.env, "github", "history")
+        local(self.env.worktree, "remove")
+
+
 def test_missing_adapter_and_changed_approval_stop_before_clients(tmp_path: Path) -> None:
     env, digest = submitted(tmp_path / "candidate")
     progress(env, digest, error="adapter", python="/absent")
@@ -131,10 +147,7 @@ def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     began = time.monotonic()
     env, digest = submitted(tmp_path / "candidate")
     repo = env.worktree
-    neighbor, other = submitted(tmp_path / "neighbor")
-    untouched = client(neighbor.worktree, "inspect", other)
-    initial = git(neighbor, neighbor.remote, "show-ref")
-    assert env.identity != neighbor.identity
+    neighbor = Neighbor(env, tmp_path / "neighbor")
     assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
     original = client(repo, "inspect", digest)
     if interrupted:
@@ -172,10 +185,7 @@ def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     verify_delivery(env, digest, saved, merge, tmp_path, interrupted)
     local(repo, "remove")
     assert not env.root.exists()
-    assert client(neighbor.worktree, "inspect", other) == untouched
-    assert git(neighbor, neighbor.remote, "show-ref") == initial
-    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
-    local(neighbor.worktree, "remove")
+    neighbor.verify_and_remove()
     print(
         json.dumps(
             dict(

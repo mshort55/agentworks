@@ -193,9 +193,12 @@ class Delivery:
             raise ValueError("Confirm a new open exercise")
         return issue
 
+    def base_head(self) -> str:
+        return self.git("ls-remote", "origin", "refs/heads/main").split()[0]
+
     def implement(self) -> JsonObject:
         issue = self.new_issue()
-        start = self.git("ls-remote", "origin", "refs/heads/main").split()[0]
+        start = self.base_head()
         self.git("fetch", "--no-tags", "origin", "main")
         self.git("worktree", "add", "-b", UI["branch"], str(self.tree), start)
         workspace = copy.copy(self.env)
@@ -267,7 +270,7 @@ class Delivery:
         self.check()
         change = self.node["implementation"]
         start, head = change["start"], change["tested"]
-        if self.git("ls-remote", "origin", "refs/heads/main").split()[0] != start:
+        if self.base_head() != start:
             raise ValueError("Expected the latest prerequisite merge")
         check_change(repo or self.env.source, start, head, self.env.identity)
         return dict(
@@ -282,6 +285,39 @@ class Delivery:
             commits_verified=True,
             full_diff_verified=True,
         )
+
+    def accept_implementation(
+        self, repo: Path, start: str, head: str, client: JsonObject
+    ) -> JsonObject:
+        issue = self.new_issue()
+        self.store.observe(
+            self.run,
+            dict(kind="codex", execution=self.execution, adapter=issue["client"], **client),
+        )
+        return self.complete(repo, start, head)
+
+    @property
+    def implementation_start(self) -> str:
+        return self.node["implementation"]["start"]
+
+    def confirm_transfer(self, destination: Path, source: str, publisher: str) -> None:
+        verified = self.verify(destination)
+        self.store.observe(
+            self.run,
+            dict(
+                kind="transfer",
+                execution=self.execution,
+                source=source,
+                publisher=publisher,
+                tested=verified["tested"],
+                tree=self.git("-C", str(destination), "rev-parse", "HEAD^{tree}"),
+            ),
+        )
+
+    def publish_transfer(self, destination: Path) -> JsonObject:
+        self.git("fetch", "--no-tags", str(destination), UI["branch"])
+        self.git("worktree", "add", "-b", UI["branch"], str(self.tree), "FETCH_HEAD")
+        return self.publish()
 
     def publication(
         self, github: GitHub, head: str, url: str | None = None

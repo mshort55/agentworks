@@ -83,17 +83,7 @@ def invoke(
         record["recovery"] = True
     while True:
         execution = uuid.uuid4().hex
-        ownership.prepare_publisher(workspace.config, execution, stage)
-        record.update(status="running", execution=execution, attempt=review.attempt())
-        state["task"] = stage
-        record["history"].append(
-            dict(
-                at=results.timestamp(),
-                stage=stage,
-                started=execution,
-                recovery=record.get("recovery", False),
-            )
-        )
+        ownership.claim(workspace.config, record, execution, review.attempt(), task=stage)
         save()
         task = dict(record, stage=stage)
         try:

@@ -13,7 +13,7 @@ from agentworks.contracts import JsonObject
 from tests.connected.test_local import checkout, local
 from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client
-from tests.infra.automated_offline import prepare, submitted, verify_delivery
+from tests.infra.automated_offline import Neighbor, prepare, verify_delivery
 from tests.infra.test_local_guided import git, jira_writes, run
 from tools.local import Environment
 from tools.local_run import Store
@@ -107,6 +107,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     env = Environment(repo)
     mark("checkout")
     cold = local(repo, "start")
+    (root / "start.json").write_text(json.dumps(cold, indent=2))
     mark("reduced cold start")
     assert cold["mode"] == "reduced" and cold["ready"]
     assert local(repo, "start") == cold
@@ -142,10 +143,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     assert client(repo, "inspect", original["link"]) == original
     assert not original["observations"] and "paused" in original["blocker"]
     mark("saved run recovered")
-    neighbor, other = submitted(root / "neighbor")
-    untouched = client(neighbor.worktree, "inspect", other)
-    initial = git(neighbor, neighbor.remote, "show-ref")
-    assert env.identity != neighbor.identity
+    neighbor = Neighbor(env, root / "neighbor")
     assert run(env, "jira", "create", "Show the page count")["key"] == "ENG-1"
     mark("clients prepared")
     if interrupted:
@@ -188,6 +186,15 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
             if len(view["observations"]) != count:
                 for event in view["observations"][count:]:
                     print(json.dumps(event), flush=True)
+                    if event["kind"] == "sandbox" and event["ticket"] == "ui":
+                        status = client(repo, "status")
+                        assert "OpenShell" not in status["unavailable"]
+                        assert (
+                            status["openshell"][digest]["substitutions"] == preview["substitutions"]
+                        )
+                        (root / f"status-{event['sandbox']}.json").write_text(
+                            json.dumps(status, indent=2)
+                        )
                 count = len(view["observations"])
             if view["receipt"]["issues"]["ui"]["status"] == "waiting":
                 break
@@ -203,6 +210,11 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     mark("draft and review visible")
     local(repo, "progress")
     assert client(repo, "inspect", digest) == saved
+    status = client(repo, "status")
+    observed = status["openshell"][digest]
+    assert not observed["pending_retirement"]
+    assert observed["observed"] == sum(e["kind"] == "sandbox" for e in saved["observations"])
+    (root / "status.json").write_text(json.dumps(status, indent=2))
     verify_workers(env, saved, interrupted)
     verify_delivery(env, digest, saved, merge, root, interrupted)
     mark("independent effects verified")
@@ -217,10 +229,7 @@ def exercise(root: Path, settings: JsonObject, interrupted: bool) -> None:
     )
     local(repo, "remove")
     assert not env.root.exists()
-    assert client(neighbor.worktree, "inspect", other) == untouched
-    assert git(neighbor, neighbor.remote, "show-ref") == initial
-    assert not jira_writes(neighbor) and not run(neighbor, "github", "history")
-    local(neighbor.worktree, "remove")
+    neighbor.verify_and_remove()
     mark("cleanup complete")
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     print(

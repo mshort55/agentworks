@@ -54,6 +54,40 @@ class Transfer(DeliveryFixture):
         self.assertEqual(2, len(self.events("delete-service")))
         self.assertFalse(source.exists())
 
+    def test_retry_waits_for_the_review_reply_even_without_a_publisher(self) -> None:
+        refuse = self.home / "fail-reply-cleanup"
+        refuse.touch()
+        run = self.submit()
+        self.assertEqual(("review-post", "failed"), (run["stage"], run["status"]), run.get("error"))
+        (old,) = [p.parent for p in self.home.glob("aw-*/role") if p.read_text() == "reply"]
+        self.assertEqual("Ready", json.loads((old / "metadata").read_bytes())["phase"])
+        before = len(self.requests())
+        self.cli("retry", run["link"], success=False)
+        calls = [r[6:] for r in self.requests()[before:] if r[5:6] == ["sandbox"]]
+        self.assertEqual([], [c for c in calls if c[0] in ("create", "exec")])
+        self.assertEqual([old.name], [c[1] for c in calls if c[0] == "delete"])
+        self.assertEqual(run, json.loads(self.cli("status", run["link"])))
+        refuse.unlink()
+
+        claim = json.loads((self.checkout / "sandboxes" / f"{old.name}.json").read_bytes())
+        key = f"sandboxes/executions/{claim['execution']}.json"
+        index = self.checkout / key
+        saved = index.read_bytes()
+        self.assertIn(old.name, json.loads(saved))
+        index.unlink()
+        before = len(self.requests())
+        self.cli("retry", run["link"], success=False)
+        attempts = self.requests()[before:]
+        self.assertTrue(any("GET" in r and r[2].endswith("/contents/" + key) for r in attempts))
+        self.assertEqual([], [r for r in attempts if r[5:6] == ["sandbox"]])
+        self.assertEqual("Ready", json.loads((old / "metadata").read_bytes())["phase"])
+        self.assertEqual(run, json.loads(self.cli("status", run["link"])))
+
+        index.write_bytes(saved)
+        self.cli("retry", run["link"])
+        self.assertFalse(old.exists())
+        self.assertEqual("checks", json.loads(self.cli("status", run["link"]))["stage"])
+
     def test_retry_waits_for_failed_publisher_cleanup(self) -> None:
         interrupt = self.home / "interrupt-receive"
         refuse = self.home / "fail-publisher-cleanup"

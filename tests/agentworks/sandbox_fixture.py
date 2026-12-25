@@ -124,6 +124,8 @@ def handle(
     metadata = json.loads((box / "metadata").read_bytes())
     providers = json.loads((box / "providers").read_bytes())
     if cmd[:2] == ["sandbox", "delete"]:
+        if (root / "fail-reply-cleanup").exists() and metadata["labels"]["role"] == "reply":
+            raise SystemExit(1)
         if (root / "fail-publisher-cleanup").exists() and metadata["labels"]["role"] == "publisher":
             raise SystemExit(1)
         if failure == "unaccounted":

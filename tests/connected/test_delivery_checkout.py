@@ -1,13 +1,16 @@
 """Drive the production checkout confirmation against disposable Git, without OpenShell."""
 
+import json
 import subprocess
+import time
 from pathlib import Path
-from unittest.mock import Mock, patch
+from typing import cast
+from unittest.mock import patch
 
 import agentworks
 import pytest
-from agentworks import delivery, gateway, results
-from agentworks.contracts import JsonObject
+from agentworks import delivery, gateway, openshell, results
+from agentworks.contracts import Config, JsonObject
 
 
 @pytest.mark.parametrize("change", ["empty", "reverted", "changed", "verified"])
@@ -55,26 +58,40 @@ def test_completed_work_requires_a_product_change(tmp_path: Path, change: str) -
             start=implementation["tested"], tested=git("rev-parse", "HEAD")
         )
 
-    def confirm() -> None:
-        delivery.confirm_checkout(Mock(spec=gateway.Workspace), "coding", evidence, record)
-
+    executable = tmp_path / "openshell"
+    executable.write_text(
+        """#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "sandbox exec coding" ]
+while [ "$1" != "--" ]; do shift; done
+shift
+cd "$HOME"
+echo "$*" >> commands
+exec "$@"
+"""
+    )
+    executable.chmod(0o700)
+    token = tmp_path / ".config/openshell/gateways/test/oidc_token.json"
+    token.parent.mkdir(parents=True)
+    token.write_text(
+        json.dumps(
+            dict(
+                client_credentials=True,
+                client_id="test",
+                issuer="test",
+                expires_at=int(time.time()) + 300,
+            )
+        )
+    )
+    config = cast(Config, dict(gateway="test", client_id="test", issuer="test"))
+    workspace = gateway.Workspace(
+        [str(executable)], openshell.private_env(str(tmp_path), "test"), config
+    )
     guided = Path(__file__).parents[2] / "skills/agentworks-guided"
-    with (
-        patch.object(agentworks, "__path__", [*agentworks.__path__, str(guided)]),
-        patch.object(
-            gateway,
-            "inside",
-            return_value=[
-                "env",
-                "-i",
-                "-C",
-                str(tmp_path),
-                *(f"{name}={value}" for name, value in env.items()),
-            ],
-        ),
-    ):
+    with patch.object(agentworks, "__path__", [*agentworks.__path__, str(guided)]):
         if change in ("empty", "reverted"):
             with pytest.raises(ValueError, match="product change"):
-                confirm()
+                delivery.confirm_checkout(workspace, "coding", evidence, record)
         else:
-            confirm()
+            delivery.confirm_checkout(workspace, "coding", evidence, record)
+    assert "git -C product rev-parse HEAD" in (tmp_path / "commands").read_text().splitlines()
