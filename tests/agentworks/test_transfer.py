@@ -68,6 +68,22 @@ class Transfer(DeliveryFixture):
         self.assertEqual([old.name], [c[1] for c in calls if c[0] == "delete"])
         self.assertEqual(run, json.loads(self.cli("status", run["link"])))
         refuse.unlink()
+
+        claim = json.loads((self.checkout / "sandboxes" / f"{old.name}.json").read_bytes())
+        key = f"sandboxes/executions/{claim['execution']}.json"
+        index = self.checkout / key
+        saved = index.read_bytes()
+        self.assertIn(old.name, json.loads(saved))
+        index.unlink()
+        before = len(self.requests())
+        self.cli("retry", run["link"], success=False)
+        attempts = self.requests()[before:]
+        self.assertTrue(any("GET" in r and r[2].endswith("/contents/" + key) for r in attempts))
+        self.assertEqual([], [r for r in attempts if r[5:6] == ["sandbox"]])
+        self.assertEqual("Ready", json.loads((old / "metadata").read_bytes())["phase"])
+        self.assertEqual(run, json.loads(self.cli("status", run["link"])))
+
+        index.write_bytes(saved)
         self.cli("retry", run["link"])
         self.assertFalse(old.exists())
         self.assertEqual("checks", json.loads(self.cli("status", run["link"]))["stage"])
