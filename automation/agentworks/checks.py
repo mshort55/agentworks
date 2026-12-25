@@ -437,6 +437,10 @@ def advance(
                 state.update(record.pop("limits"), since=time.time())
         state = record["checks"]
         if "cleanup" not in state:
+            if record["status"] == "running" and not delivery.reconcile_attempt(
+                repo, workspace, record
+            ):
+                return
             previous = state.get("monitor")
             if previous and review.stopped(workspace, previous):
                 gateway.remove(workspace, previous)

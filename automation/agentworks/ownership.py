@@ -145,6 +145,15 @@ def for_retirement(config: Config, node: JsonObject) -> list[JsonObject]:
     return claims
 
 
+def publisher_to_retire(config: Config, node: JsonObject) -> str | None:
+    """Require consistent launch history before replacing a publishing execution."""
+    if publication(node):
+        for claim in for_retirement(config, node):
+            if attempted_publisher(claim):
+                return claim["name"]
+    return None
+
+
 def by_execution(workspace: Workspace, execution: str) -> list[str]:
     return [record["name"] for record in reservations(workspace.config, execution)]
 
