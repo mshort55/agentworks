@@ -122,6 +122,33 @@ BuildKit reused cached source inputs. The inventory reported Jira MCP
 Codex executable and all five installed Jira modules against the staged
 source. The exported image was removed after inspection.
 
+## Verify an ARM64 development bundle offline
+
+Use a private directory with exclusive access. Obtain separate approval for
+downloads. The [checker](../tools/arm64_openshell.py) records the exact
+filenames, sizes and SHA-256 values for these inputs.
+
+- Place the three [upstream v0.1.12 release archives](https://github.com/ai-openshell/openshell/releases/tag/v0.1.12)
+  for the CLI, gateway and Docker driver in the directory.
+- Place both Linux ARM64 platform manifests from the Quay
+  [sandbox](https://quay.io/v2/ai-openshell/sandbox/manifests/0.1.12)
+  and [supervisor](https://quay.io/v2/ai-openshell/supervisor/manifests/0.1.12)
+  indexes and their configuration and layer blobs under `blobs/sha256/`.
+  Name each file by its hexadecimal digest and preserve its original bytes.
+
+From the repository root, run
+
+```sh
+python3 -B -m tools.arm64_openshell "${BUNDLE:?private directory required}"
+```
+
+A successful check prints both immutable image references. Only the pinned
+files are checked. Keep the bundle unchanged and use those references when
+verifying an authorized load. The command does no extraction, installation,
+network access or Docker operations. Runtime compatibility, enforcement and
+the [downstream AMD64 release trial](#smallest-real-trial-once-authorized)
+remain separate checks.
+
 ## Repeat the offline checks
 
 The [fast staging check](../tests/fast/test_actions_coordination.py) verifies
