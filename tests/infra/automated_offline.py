@@ -142,6 +142,35 @@ def test_missing_adapter_and_changed_approval_stop_before_clients(tmp_path: Path
     assert not jira_writes(env)
 
 
+def test_inspect_reports_scripted_ui_failure_after_private_issue_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env, digest = submitted(tmp_path / "candidate")
+    repo = env.worktree
+    local(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", digest, ticket)
+    provider = Provider(env, digest)
+    [issue] = provider.inspect()["issues"]
+    provider.remove()
+
+    # Scripted preflight needs an executable. Dispatch must stop before invoking it.
+    codex = tmp_path / "codex"
+    codex.write_text('#!/bin/sh\ntouch "$0.called"\nexit 1\n')
+    codex.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.defpath)
+    report = progress(env, digest, python=sys.executable)
+    view = client(repo, "inspect", digest)
+    ui = view["receipt"]["issues"]["ui"]
+    assert ui["released"] and ui["status"] == "failed"
+    assert not any(e["kind"] == "dispatch" and e["ticket"] == "ui" for e in view["progress"])
+    assert not (tmp_path / "codex.called").exists()
+    assert not report["observed_clients"]
+    assert provider.inspect() == dict(attempts=[issue["execution"]], issues=[])
+    assert view["blocker"] == "ui failed. Private run issue changed before use"
+    assert view["next_action"] == "Inspect worker and provider history before any further action."
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_scripted_delivery(tmp_path: Path, interrupted: bool) -> None:
     began = time.monotonic()

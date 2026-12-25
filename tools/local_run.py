@@ -396,6 +396,9 @@ def command(env: Environment, args: Namespace) -> JsonObject:
                     status = node.get("status")
                     if status == "waiting":
                         blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
+                    elif status == "failed":
+                        blocker = f"{ticket} failed. {node['error']}"
+                        action = "Inspect worker and provider history before any further action."
                     elif openshell and status == "running":
                         blocker = "OpenShell delivery in progress or interrupted."
                         action = "Inspect sandbox activity and service history before any further action."
