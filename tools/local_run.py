@@ -330,7 +330,8 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             return dict(run=run, link=prefix + run)
         view = store.inspect(run)
         request: JsonObject = view["request"] or {}
-        files = request.get("selection", {}).get("files", {})
+        selection = request.get("selection") if isinstance(request, dict) else None
+        files = selection.get("files", {}) if isinstance(selection, dict) else {}
         receipt: JsonObject = view["receipt"] or {}
         if any(event["kind"] == "revoked" for event in view["observations"]):
             blocker = "Approval revoked."

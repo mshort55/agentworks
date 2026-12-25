@@ -216,7 +216,7 @@ def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: P
     commands = (tmp_path / "commands").read_bytes()
     store = Store(env.database)
     damaged: dict[str, str] = {}
-    for number, request in enumerate((None, {"selection": {}}, {"selection": {"worker": None}})):
+    for number, request in enumerate((None, {"selection": {}}, {"selection": {"worker": None}}, {"selection": None}, ["bad"])):
         run = str(number) * 64
         receipt = dict(stage="queued", status="queued", run=run)
         store.create_once(f"runs/{run}.json", json.dumps(receipt).encode())
