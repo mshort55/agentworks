@@ -155,3 +155,59 @@ def test_automatic_recovery_retires_previous_publisher(
         assert repo.events == ["remove", "remove", "claim", "launch"]
         assert repo.run()["execution"] != original["execution"]
         assert repo.run()["recovery"] and len(set(publishers)) == 2
+
+
+def test_queued_run_retires_the_publisher_from_the_matching_prior_execution() -> None:
+    repo = Actions()
+    execution = "1" * 32
+    config = cast(
+        Config,
+        dict(
+            owner="dev",
+            installation="local",
+            gateway_id="g",
+            workspace="w",
+            workspace_id="1",
+            image="image",
+        ),
+    )
+    workspace = gateway.Workspace([], {}, config)
+    node = dict(
+        execution=execution,
+        status="queued",
+        stage="checks",
+        history=[
+            dict(started=execution, stage="draft"),
+            dict(started="2" * 32, stage="verify"),
+        ],
+    )
+    key = ownership.index(execution, publisher=True)
+    with patch.object(ownership, "Repository", return_value=repo):
+        ownership.prepare_publisher(config, execution, "draft")
+        name = ownership.reserve(workspace, execution, "publisher")
+        assert ownership.publisher_to_retire(config, node) is None
+        ownership.start(workspace, name)
+        assert ownership.publisher_to_retire(config, node) == name
+
+        # A publisher claim can predate the separate publisher index.
+        del repo.files[key]
+        assert ownership.publisher_to_retire(config, node) == name
+        del repo.files[ownership.index(execution)]
+        with pytest.raises(ValueError, match="Restore the publisher reservation"):
+            ownership.publisher_to_retire(config, node)
+
+
+def test_prelaunch_record_cannot_authorize_a_different_execution() -> None:
+    repo = Actions()
+    config = cast(Config, dict(owner="dev"))
+    execution = "1" * 32
+    node = dict(execution=execution, status="running", stage="draft")
+    key = ownership.index(execution, publisher=True)
+    repo.put(key, ownership.prelaunch("2" * 32))
+    before = repo.files.copy()
+    with (
+        patch.object(ownership, "Repository", return_value=repo),
+        pytest.raises(ValueError, match="Restore the publisher reservation"),
+    ):
+        ownership.publisher_to_retire(config, node)
+    assert repo.files == before
