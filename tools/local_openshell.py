@@ -272,6 +272,7 @@ def perform(task: JsonObject) -> None:
         checkout(source, env.remote if stage == "review" else repo, head, env.identity)
         require(source.run("cat", "product/page.txt") == b"Page 1 of 2\n", "Incorrect page count")
         if stage == "draft":
+            worker.check()
             with launch(task, service, "publisher") as publisher:
                 worker.check()
                 source.verify()
