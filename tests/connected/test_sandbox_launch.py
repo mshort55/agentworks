@@ -158,3 +158,33 @@ def test_status_distinguishes_base_readiness_from_openshell_activity(tmp_path: P
     observed = client(repo, "status")["openshell"][run]
     assert observed["pending_retirement"] == []
     assert observed["observed"] == 3
+
+
+def text_status(repo: Path) -> str:
+    return subprocess.check_output(
+        [sys.executable, "-ISB", repo / "bin/agentworks", "local", "status"],
+        env={},
+        cwd=repo,
+        text=True,
+        timeout=5,
+    )
+
+
+def test_lost_create_reply_leaves_a_visible_reservation(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    repo = env.worktree
+    fault = tmp_path / "lose-create-reply"
+    fault.touch()
+    client(repo, "progress", status=1)
+    assert not fault.exists()
+    active = json.loads((tmp_path / "active.json").read_bytes())
+    commands = (tmp_path / "commands").read_bytes()
+    status = client(repo, "status")
+    assert status["unresolved_sandboxes"] == [active["name"]]
+    assert run not in status.get("openshell", {})
+    assert "OpenShell" in status["unavailable"]
+    report = text_status(repo)
+    assert "retirement uncertain" in report and active["name"] in report
+    assert active["id"] not in report and active["id"] not in str(status)
+    assert "retirement uncertain" in client(repo, "stop", status=1)["error"]
+    assert (tmp_path / "commands").read_bytes() == commands

@@ -49,6 +49,21 @@ def confirmed(directory: Path, name: str, identity: str) -> bool:
         return False
 
 
+def unresolved(directory: Path, observed: set[str]) -> list[str]:
+    """List unconfirmed reservations with no observed launch."""
+    if directory.is_symlink() or not directory.exists():
+        return []
+    names = []
+    for box in directory.iterdir():
+        if box.name in observed or not re.fullmatch("aw-[0-9a-f]{16}", box.name):
+            continue
+        try:
+            retired(box)
+        except (OSError, KeyError, TypeError, ValueError):
+            names.append(box.name)
+    return sorted(names)
+
+
 def require_retirement(directory: Path, database: Path) -> None:
     """Under the exclusive lease, check both interrupted creates and observed starts."""
     try:

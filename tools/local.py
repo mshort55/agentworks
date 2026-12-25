@@ -313,7 +313,9 @@ class Environment:
             if operation in ("status", "start", "stop") and self.database.exists():
                 from tools.local_openshell import activity
 
-                observed = activity(self)
+                observed, unresolved = activity(self)
+                if unresolved:
+                    result["unresolved_sandboxes"] = unresolved
                 if observed:
                     result["openshell"] = observed
                     result["unavailable"] = [
@@ -440,6 +442,8 @@ def display(result: dict[str, Any]) -> None:
         print(f"OpenShell {run}  observed {activity['observed']} sandboxes")
         print("  Pending retirement  " + (", ".join(activity["pending_retirement"]) or "none"))
         print("  " + ", ".join(activity["substitutions"]))
+    if unresolved := result.get("unresolved_sandboxes"):
+        print("OpenShell retirement uncertain for local reservations  " + ", ".join(unresolved))
     print("Unavailable  " + ", ".join(result["unavailable"]))
     print(result["advice"])
     print(result["limits"])

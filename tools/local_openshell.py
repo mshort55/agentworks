@@ -30,13 +30,14 @@ def substitutions() -> list[str]:
     ]
 
 
-def activity(env: Environment) -> JsonObject:
+def activity(env: Environment) -> tuple[JsonObject, list[str]]:
     """Read recorded worker activity without contacting a gateway or starting work."""
-    from tools.local_retirement import confirmed
+    from tools.local_retirement import confirmed, unresolved
     from tools.local_run import Store
 
     store = Store(env.database)
     observed: JsonObject = {}
+    names: set[str] = set()
     for run in store.runs():
         view = store.inspect(run)
         request: JsonObject = view["request"] or {}
@@ -44,6 +45,7 @@ def activity(env: Environment) -> JsonObject:
             continue
         launches = [event for event in view["observations"] if event["kind"] == "sandbox"]
         if launches:
+            names.update(event["name"] for event in launches)
             pending = [
                 event["sandbox"]
                 for event in launches
@@ -52,7 +54,7 @@ def activity(env: Environment) -> JsonObject:
             observed[run] = dict(
                 observed=len(launches), pending_retirement=pending, substitutions=substitutions()
             )
-    return observed
+    return observed, unresolved(env.root / "sandboxes", names)
 
 
 def settings(env: Environment) -> JsonObject:
