@@ -289,6 +289,7 @@ class Jira:
                 HOME=home,
                 PATH=home,
                 PYTHON_DOTENV_DISABLED="1",
+                FASTMCP_CHECK_FOR_UPDATES="off",
                 JIRA_EMAIL=os.environ["JIRA_EMAIL"],
                 JIRA_ACCESS_TOKEN="synthetic",
                 JIRA_SERVER_URL=self.site,
