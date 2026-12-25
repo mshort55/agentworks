@@ -301,6 +301,9 @@ class Environment:
         return json.dumps([str(self.worktree), info.st_dev, info.st_ino])
 
     def run(self, operation: str) -> dict[str, Any]:
+        automation = str(ROOT / "automation")
+        if sys.path[0] != automation:
+            sys.path.insert(0, automation)
         from tools import local_daemon
 
         with self.locked(shared=operation in ("status", "logs")):
@@ -530,7 +533,6 @@ def main(argv: list[str]) -> None:
     environment = Environment(ROOT)
     try:
         if args.operation in lifecycle:
-            sys.path.insert(0, str(ROOT / "automation"))
             result = environment.run(args.operation)
         else:
             scripted = args.operation == "progress" and (args.scripted or args.jira_python)
