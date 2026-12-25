@@ -325,3 +325,59 @@ def test_receive_preserves_existing_product(tmp_path: Path, populated: bool) -> 
         assert (product / "notes").read_text() == "Keep for review"
     else:
         assert not list(product.iterdir())
+
+
+def test_local_relay_returns_only_verified_publisher_work(tmp_path: Path) -> None:
+    from tools.local_transfer import transfer as relay
+
+    attempt = Transfer(tmp_path)
+    source = ["env", "--chdir=" + str(attempt.coding)]
+    publisher = ["env", "--chdir=" + str(attempt.publisher)]
+    destination = tmp_path / "published"
+    with pytest.raises(ValueError, match="separate publisher"):
+        relay(source, source, attempt.permission, destination)
+    assert not destination.exists()
+    assert relay(source, publisher, attempt.permission, destination) == attempt.head
+    for repo in (attempt.publisher / "product", destination):
+        assert git(repo, "rev-parse", "HEAD^{tree}") == attempt.tree
+        assert git(repo, "show-ref") == f"{attempt.head} {REF}"
+        assert not git(repo, "fsck", "--strict", "--full", "--unreachable")
+
+
+def test_local_relay_rejects_altered_checkout_before_import(tmp_path: Path) -> None:
+    from tools.local_transfer import transfer as relay
+
+    attempt = Transfer(tmp_path)
+    source = ["env", "--chdir=" + str(attempt.coding)]
+    publisher = ["env", "--chdir=" + str(attempt.publisher)]
+    destination = tmp_path / "published"
+    (attempt.source / "pages.py").write_text("untested\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        relay(source, publisher, attempt.permission, destination)
+    assert not destination.exists()
+    attempt.assert_no_import_or_push()
+
+
+@pytest.mark.parametrize("field", ["owner", "id"])
+def test_local_sandbox_preserves_uncertain_owner(tmp_path: Path, field: str) -> None:
+    from unittest.mock import patch
+
+    from tools.local_sandbox import Gateway, Sandbox
+
+    image = "fixture@sha256:" + "a" * 64
+    gateway = Gateway(["unused"], image, tmp_path / "policy", "test", tmp_path, ENV)
+    sandbox = Sandbox(gateway, "publisher", "saved", "marker", tmp_path, {})
+    state = dict(
+        name=sandbox.name,
+        workspace="default",
+        id="other" if field == "id" else sandbox.id,
+        annotations=dict(agentworks="other" if field == "owner" else sandbox.owner, image=image),
+    )
+    with (
+        patch.object(Gateway, "engine", return_value=""),
+        patch.object(Gateway, "read", return_value=state),
+        patch("subprocess.run") as delete,
+        pytest.raises(ValueError, match="Uncertain sandbox ownership"),
+    ):
+        sandbox.delete()
+    delete.assert_not_called()

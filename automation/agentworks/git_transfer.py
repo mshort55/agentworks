@@ -183,12 +183,15 @@ def source(repo: Path, request: JsonObject, pack: BinaryIO) -> bytes:
     return pack.read()
 
 
-def export(request: JsonObject) -> None:
+def pack_work(request: JsonObject) -> bytes:
     with tempfile.TemporaryDirectory(dir=".") as tmp, tempfile.TemporaryFile(dir=".") as pack:
         repo = Path(tmp).resolve() / "verify"
         init(repo)
-        data = source(repo, request, pack)
+        return source(repo, request, pack)
 
+
+def export(request: JsonObject) -> None:
+    data = pack_work(request)
     sent = False
 
     class Once(BaseHTTPRequestHandler):
@@ -243,11 +246,18 @@ def receive(request: JsonObject) -> None:
             and 0 < request["size"] <= LIMIT
         )
         data = response.read(LIMIT + 1)
-        check(len(data) == request["size"] and sha256(data).hexdigest() == request["digest"])
     finally:
         connection.close()
+    install(request, data, PRODUCT)
+    print(request["tested"])
+
+
+def install(request: JsonObject, data: bytes, product: Path) -> None:
+    check(
+        0 < len(data) == request["size"] <= LIMIT and sha256(data).hexdigest() == request["digest"]
+    )
     # Keep the publisher's product absent until the whole import has passed.
-    with tempfile.TemporaryDirectory(dir=PRODUCT.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=product.parent) as tmp:
         repo = Path(tmp) / "verify"
         init(repo)
         git(repo, "index-pack", "--stdin", "--strict", f"--max-input-size={LIMIT}", data=data)
@@ -266,9 +276,8 @@ def receive(request: JsonObject) -> None:
         git(repo, "update-ref", request["ref"], request["tested"])
         git(repo, "symbolic-ref", "HEAD", request["ref"])
         # A directory rename alone would replace an existing empty directory.
-        check(not PRODUCT.exists(follow_symlinks=False))
-        repo.rename(PRODUCT)
-    print(request["tested"])
+        check(not product.exists(follow_symlinks=False))
+        repo.rename(product)
 
 
 def push(request: JsonObject) -> None:
@@ -309,13 +318,17 @@ def push(request: JsonObject) -> None:
     print(head)
 
 
-def main() -> None:
-    request = json.load(sys.stdin)
+def validate(request: JsonObject) -> None:
     check(type(request["signing_required"]) is bool and request["start"] is not None)
     for oid in (request["start"], request["tested"], request["expected"]):
         check(oid is None or (re.fullmatch(r"[0-9a-f]{40}", oid) and oid != "0" * 40))
     request["ref"] = "refs/heads/" + request["branch"]
     git(Path.cwd(), "check-ref-format", request["ref"])
+
+
+def main() -> None:
+    request = json.load(sys.stdin)
+    validate(request)
     {"export": export, "receive": receive, "push": push}[sys.argv[1]](request)
 
 
