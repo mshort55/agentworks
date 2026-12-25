@@ -228,3 +228,14 @@ def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: P
         assert "submission" in view["blocker"].lower()
         assert not any(e["kind"] in ("claim", "dispatch") for e in view["attempts"])
     assert (tmp_path / "commands").read_bytes() == commands
+
+
+def test_status_reports_unconfirmed_reservations_without_a_run_database(tmp_path: Path) -> None:
+    repo = checkout(tmp_path / "candidate")
+    state = paused(repo)
+    reservation = Path(state["home"]).parent / "sandboxes" / "aw-8910abcdef012345"
+    reservation.mkdir(parents=True)
+    (reservation / "owner").write_text("a" * 32)
+    assert "retirement uncertain" in client(repo, "stop", status=1)["error"]
+    assert client(repo, "status")["unresolved_sandboxes"] == [reservation.name]
+    assert reservation.name in text_status(repo)

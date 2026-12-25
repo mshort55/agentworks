@@ -310,7 +310,7 @@ class Environment:
 
                 require_retirement(self.root / "sandboxes", self.database)
             result = self._operate(operation)
-            if operation in ("status", "start", "stop") and self.database.exists():
+            if operation in ("status", "start", "stop"):
                 from tools.local_openshell import activity
 
                 observed, unresolved = activity(self)
