@@ -486,6 +486,11 @@ def main(argv: list[str]) -> None:
                 "--disconnect", action="store_true", help="Drop the reply after saving"
             )
         if name in ("preview", "submit"):
+            command.add_argument(
+                "--worker",
+                default="reduced",
+                help="Local worker to bind to this run (available by default: reduced)",
+            )
             command.add_argument("--plan", default="plan.md")
             command.add_argument("--tickets", default="tickets.json")
             command.add_argument("--file", action="append", default=[])

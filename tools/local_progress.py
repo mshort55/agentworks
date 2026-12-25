@@ -1,12 +1,7 @@
 """One pass over reduced Automated work. Caller holds the environment lease."""
 
-import json
-import subprocess
-import sys
 import time
 import uuid
-from collections.abc import Generator
-from contextlib import contextmanager
 from copy import deepcopy
 
 from agentworks import intake, recovery, results
@@ -14,64 +9,8 @@ from agentworks.contracts import JsonObject
 
 from tools import local_dependencies, local_effects
 from tools.local import Environment
-from tools.local_recovery import shutdown
-from tools.local_run import Store, VersionConflict, check_authority, preview
-
-
-class ScriptedWorkerStopped(ValueError):
-    def __init__(self, stage: str) -> None:
-        super().__init__(f"Scripted UI {stage} worker stopped without a result.")
-        self.action = {
-            "implement": "Inspect worker activity, local commits and Jira history.",
-            "verify": "Inspect worker activity and the tested commit.",
-            "draft": "Inspect worker activity, GitHub pushes and drafts, and Jira link history.",
-            "review": "Inspect worker activity, GitHub reviews and the linked Jira issue.",
-        }[stage]
-
-
-@contextmanager
-def execute(env: Environment, node: JsonObject, ticket: str, plan: JsonObject) -> Generator[bytes]:
-    identity = {key: node[key] for key in ("run", "revision", "execution", "stage")}
-    task = dict(
-        worktree=str(env.worktree),
-        database=str(env.database),
-        automation=str(env.candidate / "automation"),
-        identity=identity,
-        ticket=ticket,
-        plan=plan,
-        lease=env.lease,
-    )
-    if ticket == "ui" and env.scripted:
-        task.update(clients=env.scripted)
-    script = "local_worker.py" if ticket else "local_supervisor.py"
-    with subprocess.Popen(
-        [sys.executable, "-ISB", env.candidate / "tools" / script],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        env=env.env,
-        cwd=env.source,
-        pass_fds=(env.lease,),
-    ) as child:
-        if not ticket:
-            assert child.stdin and child.stdout
-            child.stdin.write(json.dumps(task).encode() + b"\n")
-            child.stdin.flush()
-            raw = child.stdout.readline()
-            if not raw.strip():
-                raise ValueError("Validation result missing. Check shutdown evidence.")
-            hold(env, "result")
-            yield raw
-            return
-        raw, _ = child.communicate(json.dumps(task).encode())
-    Store(env.database).observe(
-        node["run"],
-        dict(kind="exit", pid=child.pid, ticket=ticket, code=child.returncode, **identity),
-    )
-    if child.returncode:
-        if ticket == "ui" and env.scripted:
-            raise ScriptedWorkerStopped(identity["stage"])
-        raise ValueError("Synthetic worker stopped without a result")
-    yield raw
+from tools.local_execution import ScriptedWorkerStopped, hold, resolve, scripted_ui, shutdown
+from tools.local_run import Store, VersionConflict, check_authority, preview, valid_request
 
 
 def current(root: JsonObject, ticket: str) -> JsonObject | None:
@@ -171,9 +110,11 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         return
     if ticket and (previous["item"]["id"] != ticket or previous.get("run") != run):
         return
-    scripted_ui = ticket == "ui" and request["selection"].get("tickets") == "delivery.json"
+    if not valid_request(env, request, view["receipt"], run):
+        raise ValueError("Conflicting private submission. Inspect the saved request.")
+    scripted = scripted_ui(request, ticket)
     stages = ("implement",) if ticket else ("validate",)
-    if scripted_ui:
+    if ticket and (scripted or request["selection"]["worker"]["name"] != "reduced"):
         stages += ("verify", "draft", "review")
     if (
         previous.get("pending_notification")
@@ -184,7 +125,7 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         if any(e["kind"] == "revoked" for e in view["observations"]):
             local_effects.reconcile(env, run)
             return
-        if scripted_ui and not env.scripted:
+        if scripted and not env.scripted:
             return
         dispatch(env, previous, ticket, request)
         return
@@ -207,7 +148,7 @@ def advance(env: Environment, run: str, ticket: str) -> None:
                 previous = updated
             if not previous["released"]:
                 return
-        if scripted_ui and not env.scripted:
+        if scripted and not env.scripted:
             return
         node = dict(previous, status="running")
         claim_barrier(env, ticket, view["version"])
@@ -261,15 +202,6 @@ def claim(
     return True
 
 
-def hold(env: Environment, point: str) -> None:
-    """Bounded timing controls for interrupting a synthetic validation."""
-    deadline = time.monotonic() + 10
-    while (env.root / f"hold-{point}").exists():
-        if time.monotonic() >= deadline:
-            raise ValueError(f"Release hold-{point}")
-        time.sleep(0.01)
-
-
 def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObject) -> None:
     store = Store(env.database)
     run, execution = node["run"], node["execution"]
@@ -289,7 +221,8 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
         owner.recheck(env)
         if ticket:
             local_dependencies.require_current(env, dispatched, scope["tickets"])
-        with execute(env, dispatched, ticket, plan) as raw:
+        worker = resolve(request["selection"]["worker"]["name"])
+        with worker.execute(env, dispatched, ticket, plan) as raw:
             accepted = deepcopy(dispatched)
             if env.scripted and ticket == "ui":
                 accepted.update(
