@@ -1,0 +1,87 @@
+"""Observe protected sandbox commands through local progress and a private substitute."""
+
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from tests.connected.test_local import checkout
+from tests.connected.test_local_run import client, paused
+from tests.infra.automated_offline import prepare
+from tests.infra.test_local_guided import git
+from tools.local import Environment
+from tools.local_run import Store
+
+
+def selected(home: Path) -> tuple[Environment, str]:
+    repo = checkout(home / "candidate")
+    paused(repo)
+    env = Environment(repo)
+    prepare(env)
+    cli = home / "openshell"
+    shutil.copyfile(Path(__file__).with_name("sandbox_service.py"), cli)
+    cli.chmod(0o700)
+    (home / "docker").symlink_to(cli)
+    policy = home / "policy"
+    policy.write_text('{"filesystem_policy":{"read_only":[]}}')
+    (env.root / "openshell.json").write_text(json.dumps(dict(
+        home=str(home),docker=str(home),cli=str(cli),policy=str(policy),
+        jira_python=sys.executable,gateway="test",namespace="test",
+        image="worker@sha256:"+"1"*64,
+    )))
+    args = ["--worker", "openshell", "--tickets", "delivery.json"]
+    run = client(repo, "preview", *args)["digest"]
+    client(repo, "submit", *args, "--approve", run)
+    return env, run
+
+
+def draft(env: Environment, run: str) -> None:
+    repo = env.worktree
+    client(repo, "progress")
+    for ticket in ("api", "data"):
+        client(repo, "merge", run, ticket)
+    tree = env.source
+    git(env, tree, "fetch", "origin", "main")
+    git(env, tree, "switch", "-c", "fix/pages", "FETCH_HEAD")
+    base = git(env, tree, "rev-parse", "HEAD")
+    (tree / "page.txt").write_text("Page 1 of 2\n")
+    git(env, tree, "add", "page.txt")
+    git(env, tree, "commit", "-s", "-m", "ENG-1 Show the page count", "-m", "Co-authored with agentworks AI agents")
+    head = git(env, tree, "rev-parse", "HEAD")
+    git(env, tree, "clone", "--bare", "--no-local", ".", str(env.root / "implementation.git"))
+    store = Store(env.database)
+    saved = store.inspect(run)
+    receipt = saved["receipt"]
+    node = receipt["issues"]["ui"]
+    node.update(stage="draft", released=True, implementation=dict(start=base,tested=head))
+    for number,ticket in enumerate(("api","data"),1):
+        ref=f"refs/agentworks/{run}/pull/{number}/merge"
+        merge = git(env, env.remote, "rev-parse", ref)
+        node["gates"][ticket].update(pr=f"local://{run}/pull/{number}", merge=merge)
+    store.update(run,saved["version"],receipt,dict(kind="accepted",ticket="ui"))
+
+
+def test_revocation_during_checkout_prevents_a_publisher_start(tmp_path: Path) -> None:
+    env, run = selected(tmp_path)
+    draft(env, run)
+    commands = tmp_path / "commands"
+    repo = env.worktree
+    cmd = [sys.executable, "-ISB", repo/"bin/agentworks","local","progress","--json"]
+    with subprocess.Popen(cmd, cwd=repo,env={},stdout=subprocess.PIPE) as child:
+        try:
+            deadline = time.monotonic()+10
+            while not (tmp_path/"checked-out").exists():
+                assert child.poll() is None and time.monotonic()<deadline
+                time.sleep(.01)
+            before = len(commands.read_text().splitlines())
+            Store(env.database).observe(run,dict(kind="revoked"))
+        finally:
+            (tmp_path/"resume").touch()
+        child.communicate(timeout=15)
+        assert child.returncode == 1
+    calls = [json.loads(line) for line in commands.read_text().splitlines()[before:]]
+    assert not any(c[5:7]==["sandbox","create"] for c in calls)
+    assert any(c[5:7]==["sandbox","delete"] for c in calls)
+    assert client(repo,"inspect",run)["blocker"]=="Approval revoked."
