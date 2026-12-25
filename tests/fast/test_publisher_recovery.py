@@ -118,6 +118,7 @@ def test_automatic_recovery_retires_previous_publisher(
         patch.object(review, "api", attempt),
         patch.object(delivery, "confirm_checkout"),
         patch.object(checks, "Source"),
+        patch.object(gateway, "create"),
         patch.multiple(
             gateway,
             connect=Mock(return_value=workspace),
@@ -126,7 +127,6 @@ def test_automatic_recovery_retires_previous_publisher(
             confirm_stopped=Mock(),
             probe=Mock(return_value={}),
             inside=Mock(),
-            create=Mock(),
             verify_claim=Mock(),
             execute=launch,
         ),
