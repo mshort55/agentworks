@@ -11,7 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from agentworks import cli, intake, results
-from agentworks.contracts import JsonObject
+from agentworks.contracts import JsonObject, is_object
 
 from tools.local import Environment
 from tools.local_execution import WorkerPin, pin, resolve, scripted_ui, selected, shutdown
@@ -207,6 +207,16 @@ class Store:
                     raise VersionConflict(run)
                 db.execute("INSERT INTO events VALUES (?, 'progress', ?)", (run, data))
 
+    def observations(self) -> list[JsonObject]:
+        """Include observations whose request or receipt is missing."""
+        if not self.database.exists():
+            return []
+        with closing(self.connect()) as db:
+            return [
+                json.loads(raw)
+                for (raw,) in db.execute("SELECT event FROM events WHERE category='observations'")
+            ]
+
     def observe(self, run: str, event: JsonObject) -> None:
         with closing(self.connect(write=True)) as db, db:
             db.execute("INSERT INTO events VALUES (?, 'observations', ?)", (run, json.dumps(event)))
@@ -330,8 +340,8 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             return dict(run=run, link=prefix + run)
         view = store.inspect(run)
         request: JsonObject = view["request"] or {}
-        selection = request.get("selection") if isinstance(request, dict) else None
-        files = selection.get("files", {}) if isinstance(selection, dict) else {}
+        selection = request.get("selection") if is_object(request) else None
+        files: JsonObject = selection.get("files", {}) if is_object(selection) else {}
         receipt: JsonObject = view["receipt"] or {}
         if any(event["kind"] == "revoked" for event in view["observations"]):
             blocker = "Approval revoked."
@@ -376,26 +386,23 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
             worker = selected(request)
+            openshell = worker is not None and worker.openshell
             for ticket, node in receipt["issues"].items():
                 if (
-                    worker is not None
-                    and worker.openshell
-                    and ticket == "ui"
+                    ticket == "ui"
                     and node.get("released")
+                    and (openshell or scripted_ui(request, ticket))
                 ):
-                    if node["status"] == "waiting":
+                    status = node.get("status")
+                    if status == "waiting":
                         blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
-                    elif node["status"] == "running":
+                    elif openshell and status == "running":
                         blocker = "OpenShell delivery in progress or interrupted."
                         action = "Inspect sandbox activity and service history before any further action."
-                    else:
+                    elif openshell:
                         blocker = "Waiting for the next OpenShell delivery step."
                         action = "Request progress to continue the approved exercise."
-                    break
-                if scripted_ui(request, ticket) and node.get("released"):
-                    if node.get("status") == "waiting":
-                        blocker, action = node["blocker"]["reason"], node["blocker"]["needed"]
-                    elif node.get("status") == "queued":
+                    elif status == "queued":
                         blocker = "Scripted UI needs explicit offline client opt-in."
                         action = f"Use local progress --scripted {run} --jira-python PATH."
                     else:

@@ -440,7 +440,10 @@ def display(result: dict[str, Any]) -> None:
     print("Substitutions  " + ", ".join(result["substitutions"].values()))
     for run, activity in result.get("openshell", {}).items():
         print(f"OpenShell {run}  observed {activity['observed']} sandboxes")
-        print("  Pending retirement among observed sandboxes  " + (", ".join(activity["pending_retirement"]) or "none"))
+        print(
+            "  Pending retirement among observed sandboxes  "
+            + (", ".join(activity["pending_retirement"]) or "none")
+        )
         if error := activity.get("selection_error"):
             print("  " + error)
         print("  " + ", ".join(activity["substitutions"]))

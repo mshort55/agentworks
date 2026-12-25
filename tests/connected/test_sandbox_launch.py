@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from tests.connected.test_local import checkout
+from tests.connected.test_local_openshell import configure_openshell
 from tests.connected.test_local_recovery import progress
 from tests.connected.test_local_run import client, paused
 from tests.infra.automated_offline import prepare
@@ -29,20 +30,7 @@ def selected(
     (home / "docker").symlink_to(cli)
     policy = home / "policy"
     policy.write_text(policy_text)
-    (env.root / "openshell.json").write_text(
-        json.dumps(
-            dict(
-                home=str(home),
-                docker=str(home),
-                cli=str(cli),
-                policy=str(policy),
-                jira_python=sys.executable,
-                gateway="test",
-                namespace="test",
-                image="worker@sha256:" + "1" * 64,
-            )
-        )
-    )
+    configure_openshell(env, home, policy, cli)
     args = ["--worker", "openshell", "--tickets", "delivery.json"]
     run = client(repo, "preview", *args)["digest"]
     client(repo, "submit", *args, "--approve", run)
@@ -216,7 +204,9 @@ def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: P
     commands = (tmp_path / "commands").read_bytes()
     store = Store(env.database)
     damaged: dict[str, str] = {}
-    for number, request in enumerate((None, {"selection": {}}, {"selection": {"worker": None}}, {"selection": None}, ["bad"])):
+    for number, request in enumerate(
+        (None, {"selection": {}}, {"selection": {"worker": None}}, {"selection": None}, ["bad"])
+    ):
         run = str(number) * 64
         receipt = dict(stage="queued", status="queued", run=run)
         store.create_once(f"runs/{run}.json", json.dumps(receipt).encode())
@@ -230,6 +220,7 @@ def test_damaged_worker_selections_keep_independent_activity_visible(tmp_path: P
     report = text_status(repo)
     for run, sandbox in damaged.items():
         assert status[run]["pending_retirement"] == [sandbox]
+        assert "Invalid saved OpenShell worker selection" in status[run]["selection_error"]
         assert status[run]["selection_error"] in report and sandbox in report
     client(repo, "progress", status=1)
     for run in damaged:

@@ -3,7 +3,6 @@
 import json
 import re
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -53,7 +52,7 @@ def unresolved(directory: Path, observed: set[str]) -> list[str]:
     """List unconfirmed reservations with no observed launch."""
     if directory.is_symlink() or not directory.exists():
         return []
-    names = []
+    names: list[str] = []
     for box in directory.iterdir():
         if box.name in observed or not re.fullmatch("aw-[0-9a-f]{16}", box.name):
             continue
@@ -66,6 +65,8 @@ def unresolved(directory: Path, observed: set[str]) -> list[str]:
 
 def require_retirement(directory: Path, database: Path) -> None:
     """Under the exclusive lease, check both interrupted creates and observed starts."""
+    from tools.local_run import Store
+
     try:
         if directory.is_symlink() or database.is_symlink():
             raise ValueError
@@ -73,15 +74,9 @@ def require_retirement(directory: Path, database: Path) -> None:
         boxes = (
             {box.name: retired(box) for box in directory.iterdir()} if directory.exists() else {}
         )
-        if database.exists():
-            with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
-                for (raw,) in db.execute("SELECT event FROM events WHERE category='observations'"):
-                    event = json.loads(raw)
-                    if (
-                        event["kind"] in ("sandbox", "retired")
-                        and boxes[event["name"]] != event["sandbox"]
-                    ):
-                        raise ValueError
+        for event in Store(database).observations():
+            if event["kind"] in ("sandbox", "retired") and boxes[event["name"]] != event["sandbox"]:
+                raise ValueError
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
         raise ValueError(
             "OpenShell sandbox retirement uncertain. Preserve the ownership records and reconcile the gateway and engine."
