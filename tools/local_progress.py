@@ -9,7 +9,14 @@ from agentworks.contracts import JsonObject
 
 from tools import local_dependencies, local_effects
 from tools.local import Environment
-from tools.local_execution import ScriptedWorkerStopped, hold, resolve, scripted_ui, shutdown
+from tools.local_execution import (
+    ScriptedWorkerStopped,
+    hold,
+    resolve,
+    scripted_ui,
+    selected,
+    shutdown,
+)
 from tools.local_run import Store, VersionConflict, check_authority, preview, valid_request
 
 
@@ -114,7 +121,8 @@ def advance(env: Environment, run: str, ticket: str) -> None:
         raise ValueError("Conflicting private submission. Inspect the saved request.")
     scripted = scripted_ui(request, ticket)
     stages = ("implement",) if ticket else ("validate",)
-    if ticket and (scripted or request["selection"]["worker"]["name"] != "reduced"):
+    worker = selected(request)
+    if ticket and (scripted or worker is None or not worker.scripted_clients):
         stages += ("verify", "draft", "review")
     if (
         previous.get("pending_notification")
@@ -224,9 +232,7 @@ def dispatch(env: Environment, node: JsonObject, ticket: str, request: JsonObjec
         worker = resolve(request["selection"]["worker"]["name"])
         with worker.execute(env, dispatched, ticket, plan) as raw:
             accepted = deepcopy(dispatched)
-            if ticket == "ui" and (
-                env.scripted or request["selection"]["worker"]["name"] == "openshell"
-            ):
+            if ticket == "ui" and (env.scripted or worker.openshell):
                 accepted.update(
                     issue=dict(key=node["item"]["key"], visibility="90001"),
                     destinations={"local/source": {"visibility": "90001"}},

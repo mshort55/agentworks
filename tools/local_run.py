@@ -14,7 +14,7 @@ from agentworks import cli, intake, results
 from agentworks.contracts import JsonObject
 
 from tools.local import Environment
-from tools.local_execution import WorkerPin, pin, scripted_ui, shutdown
+from tools.local_execution import WorkerPin, pin, resolve, scripted_ui, selected, shutdown
 
 
 class LocalSelection(intake.Selection):
@@ -103,7 +103,7 @@ def preview(env: Environment, selection: LocalSelection) -> JsonObject:
         tickets=tickets,
         digest=digest,
     )
-    if selection["worker"]["name"] == "openshell":
+    if resolve(selection["worker"]["name"]).openshell:
         from tools.local_delivery import validate_scope
         from tools.local_openshell import substitutions
 
@@ -293,7 +293,7 @@ def check_authority(env: Environment, request: JsonObject) -> JsonObject:
     )
     if current["worker"] != selection["worker"]:
         raise ValueError("Approved worker inputs changed. Restore the selected worker.")
-    if env.scripted and current["worker"]["name"] != "reduced":
+    if env.scripted and not resolve(current["worker"]["name"]).scripted_clients:
         raise ValueError("Scripted clients require the reduced worker.")
     if current != selection:
         raise ValueError("Approved inputs changed. Restore the exact selection.")
@@ -374,9 +374,11 @@ def command(env: Environment, args: Namespace) -> JsonObject:
             blockers = [node["blocker"] for node in receipt["issues"].values() if "blocker" in node]
             blocker = blockers[0]["reason"] if blockers else "Delivery pending."
             action = blockers[0]["needed"] if blockers else "Inspect current ticket activity."
+            worker = selected(request)
             for ticket, node in receipt["issues"].items():
                 if (
-                    request["selection"]["worker"]["name"] == "openshell"
+                    worker is not None
+                    and worker.openshell
                     and ticket == "ui"
                     and node.get("released")
                 ):
