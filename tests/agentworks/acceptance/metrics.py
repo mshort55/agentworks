@@ -31,7 +31,12 @@ def run_cases(cases: list[unittest.TestCase]) -> bool:
     for case in cases:
         timer = Timer()
         result = runner.run(unittest.TestSuite([case]))
-        ok = result.wasSuccessful() and result.testsRun == 1 and not result.skipped
+        ok = (
+            result.wasSuccessful()
+            and result.testsRun == 1
+            and not result.skipped
+            and not result.expectedFailures
+        )
         timer.emit(case=case.id(), state="passed" if ok else "failed")
         if not ok:
             return False
