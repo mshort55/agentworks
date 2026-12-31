@@ -1,0 +1,30 @@
+# Codex sign-in for unattended OpenShell workers
+
+**A subscription-backed trial requires a trusted private project and an isolated login.** [OpenAI’s CI/CD guide](https://developers.openai.com/codex/auth/ci-cd-auth/) reserves ChatGPT-managed sign-in for trusted private automation that needs the user's Codex account. It excludes public and open-source repositories and recommends API keys for most CI/CD jobs. A separately billed API key would need its own approval. See [Which Codex authentication model should the first run use?](https://github.com/mshort55/agentworks/issues/7)
+
+A private Actions repository alone does not establish trust in the [source repositories a run can span](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/docs/adr/0003-automated-coordination.md).
+
+## Current worker
+
+The [worker image](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/worker/Dockerfile#L41-L49) selects the Responses API at `api.openai.com` with `OPENAI_API_KEY`. [Every role](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/agentworks/sandbox.py#L36-L42) attaches the same OpenAI provider. The [worker check](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/agentworks/sandbox.py#L205-L215) expects an opaque placeholder. [OpenShell’s proxy](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/docs/how-it-works/providers/overview.mdx#L276-L293) supplies the key only on permitted requests.
+
+Replacement and parallel workers can attach that provider without sharing a rotating login. [The profile accepts a single static credential](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/agentworks/providers.py#L55-L92), so Codex has no OAuth refresh to perform. [Deleting the key](https://help.openai.com/en/articles/4936850-where-do-i-find-my-openai-api-key) breaks requests for all users of that key. Replace it and verify the [provider version pin](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/agentworks/sandbox.py#L87-L103) before relaunching.
+
+## Isolated ChatGPT login
+
+For a trusted private project that needs account access, use a separate [Codex provider configuration](https://developers.openai.com/codex/config-advanced/#custom-model-providers). Copying a login file alone leaves the [worker’s API-key selection](https://github.com/mshort55/agentworks/blob/2b41c6018ed0c7cd824aaca8a38208e84c24e9b3/automation/worker/Dockerfile#L41-L49) in place.
+
+- **Refresh and visibility.** Sign in once with `codex login` in a dedicated, file-backed `CODEX_HOME`. [Codex refreshes stale sessions, retries a 401 and writes back the tokens](https://developers.openai.com/codex/auth/ci-cd-auth/#why-this-works). Any process that can read [the managed `auth.json`](https://developers.openai.com/codex/auth/ci-cd-auth/#seed-authjson-once) can read real access and refresh tokens. Keep the file away from other workers, logs and artifacts.
+- **Restart and concurrency.** [Persist the latest file](https://developers.openai.com/codex/auth/ci-cd-auth/#ephemeral-runners-restore-run-codex-persist-the-updated-file) or securely restore and save it across worker replacement. [Serialize the entire cycle per login](https://developers.openai.com/codex/auth/ci-cd-auth/#operational-rules-that-matter). A parallel copy or the original desktop session can rotate first and strand the other copy.
+- **Recovery.** If refresh fails after revocation, expiry or restoring stale state, [sign in again and replace the stored file](https://developers.openai.com/codex/auth/ci-cd-auth/#what-to-do-when-refresh-stops-working).
+
+## OpenShell v0.1.12-rhaiv.3 examples
+
+These are separate integration proposals. Do not give the gateway and Codex independent control over the same session. Both examples give the gateway the real refresh token. Their workers see different values.
+
+- The [local app-server example](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/examples/codex-app-server/README.md#L45-L50) supplies handles for both access token and account ID. Its [launcher](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/examples/codex-app-server/start-codex-app-server#L35-L50) writes `chatgptAuthTokens` with an empty refresh token. [OpenAI documents this mode as experimental](https://developers.openai.com/codex/app-server/#authentication-modes) and expects a host to answer refresh requests.
+- [Gator](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/.agents/agents/gator/README.md#L110-L112) supplies an access handle and the literal account ID for workspace discovery. Its [harness](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/scripts/agents/runtime/harnesses/codex/prepare-auth.sh#L33-L45) writes `chatgpt` with a placeholder refresh value. [Later launches reuse gateway state](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/.agents/agents/gator/README.md#L153-L155).
+
+[OpenShell coordinates simultaneous refreshes](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/docs/how-it-works/providers/profiles.mdx#L1039-L1046) and [preserves handles during ordinary rotation](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/docs/how-it-works/providers/profiles.mdx#L220-L231). After a revoked grant or interrupted exchange with an uncertain outcome, [obtain a valid grant, reconfigure and restart affected workers](https://github.com/opendatahub-io/openshell/blob/v0.1.12-rhaiv.3/docs/how-it-works/providers/profiles.mdx#L1022-L1046).
+
+**Unverified in agentworks.** Neither example follows [OpenAI’s managed CI/CD flow](https://developers.openai.com/codex/auth/ci-cd-auth/#when-to-use-this). Before adopting either, test the pinned worker through a real refresh, a 401, parallel requests, worker and gateway restarts, and revocation. Check that only the expected handles and account metadata reach each worker.
